@@ -1867,9 +1867,11 @@ function Emit-SingleParam {
 		X "`t`t<expression>$(Esc-XmlText $parsed.expression)</expression>"
 	}
 
-	# AvailableAsField
-	if ((-not (Get-DslBool $parsed @('availableAsField') $true))) {
-		X "`t`t<availableAsField>false</availableAsField>"
+		# AvailableValues
+	if ($p -isnot [string] -and $p.availableValues) {
+		foreach ($av in $p.availableValues) {
+			Emit-AvailableValue -av $av -indent "`t`t" -paramType $parsed.type -isParam $true
+		}
 	}
 
 	# ValueListAllowed
@@ -1877,11 +1879,14 @@ function Emit-SingleParam {
 		X "`t`t<valueListAllowed>true</valueListAllowed>"
 	}
 
-	# AvailableValues
-	if ($p -isnot [string] -and $p.availableValues) {
-		foreach ($av in $p.availableValues) {
-			Emit-AvailableValue -av $av -indent "`t`t" -paramType $parsed.type -isParam $true
-		}
+	# AvailableAsField
+	if ((-not (Get-DslBool $parsed @('availableAsField') $true))) {
+		X "`t`t<availableAsField>false</availableAsField>"
+	}
+
+	# InputParameters на параметре (ФорматРедактирования и т.п.)
+	if ($null -ne $p -and $p -isnot [string] -and $p.inputParameters) {
+		Emit-InputParameters -ip $p.inputParameters -indent "`t`t"
 	}
 
 	# DenyIncompleteValues
@@ -1897,11 +1902,6 @@ function Emit-SingleParam {
 	elseif ($parsed.use) { $useVal = "$($parsed.use)" }
 	if ($useVal) {
 		X "`t`t<use>$(Esc-XmlText $useVal)</use>"
-	}
-
-	# InputParameters на параметре (ФорматРедактирования и т.п.)
-	if ($null -ne $p -and $p -isnot [string] -and $p.inputParameters) {
-		Emit-InputParameters -ip $p.inputParameters -indent "`t`t"
 	}
 
 	X "`t</parameter>"
