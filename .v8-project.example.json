@@ -1,5 +1,6 @@
 {
   "v8path": "C:\\Program Files\\1cv8\\8.3.24.1691\\bin",
+  "secureCommandLine": false,
   "databases": [
     {
       "id": "dev",
