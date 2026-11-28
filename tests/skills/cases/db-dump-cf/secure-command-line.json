@@ -1,5 +1,5 @@
 {
-  "name": "secureCommandLine: команда уходит в /@-файл, в argv — только путь",
+  "name": "secureCommandLine базы включает /@ даже при false в корне",
   "cwd": "workDir",
   "preRun": [
     {
@@ -7,6 +7,7 @@
         "path": ".v8-project.json",
         "content": {
           "v8path": "{fakePlatform}",
+          "secureCommandLine": false,
           "databases": [
             {
               "id": "t",
@@ -39,11 +40,8 @@
       "Command file: DESIGNER",
       "ARGS: DESIGNER /F"
     ],
-    "stdoutNotContains": [
-      "Running: 1cv8.exe DESIGNER"
-    ],
     "commandFileRemoved": true
   },
   "expectError": true,
-  "noSnapshot": "проверяется транспорт: /@-файл, маскированная проекция, раскрытие фейком и уборка"
+  "noSnapshot": "проверяется приоритет: true у базы сильнее false в корне"
 }

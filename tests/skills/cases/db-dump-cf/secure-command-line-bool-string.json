@@ -1,5 +1,5 @@
 {
-  "name": "secureCommandLine базы включает /@ даже при false в корне",
+  "name": "secureCommandLine строкой \"false\": ошибка, платформа не запускается",
   "cwd": "workDir",
   "preRun": [
     {
@@ -7,14 +7,13 @@
         "path": ".v8-project.json",
         "content": {
           "v8path": "{fakePlatform}",
-          "secureCommandLine": false,
           "databases": [
             {
               "id": "t",
               "name": "t",
               "type": "file",
               "path": "{workDir}/ib",
-              "secureCommandLine": true
+              "secureCommandLine": "false"
             }
           ]
         }
@@ -36,12 +35,13 @@
   },
   "expect": {
     "stdoutContains": [
-      "Running: 1cv8.exe /@",
-      "Command file: DESIGNER",
-      "ARGS: DESIGNER /F"
+      "Error: secureCommandLine in databases[] must be a JSON boolean"
     ],
-    "commandFileRemoved": true
+    "stdoutNotContains": [
+      "Running:",
+      "ARGS:"
+    ]
   },
   "expectError": true,
-  "noSnapshot": "проверяется приоритет: true у базы сильнее false в корне"
+  "noSnapshot": "проверяется строгий JSON-bool: строка \"false\" не должна включаться через bool(\"false\")"
 }
