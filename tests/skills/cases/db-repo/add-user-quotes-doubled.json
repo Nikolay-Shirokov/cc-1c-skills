@@ -39,7 +39,7 @@
     "stdoutContains": [
       "ARGS: DESIGNER",
       "/ConfigurationRepositoryN\"Адм \"\"главный\"\"\" /ConfigurationRepositoryP\"r\"\"p\" /ConfigurationRepositoryAddUser -User \"Иванов \"\"И\"\"\" -Pwd \"a\"\"b\"",
-      "/ConfigurationRepositoryP*** /ConfigurationRepositoryAddUser -User \"Иванов \"\"И\"\"\" -Pwd *** -Rights"
+      "/ConfigurationRepositoryP*** /ConfigurationRepositoryAddUser -User *** -Pwd *** -Rights"
     ]
   },
   "expectError": true,

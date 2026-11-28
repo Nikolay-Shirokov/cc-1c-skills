@@ -183,23 +183,6 @@ trap { Write-Host "Error: $($_.Exception.Message) ($($_.InvocationInfo.ScriptNam
 
 $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-function Protect-Secrets {
-    # Redact literal secret values from a display string. A secret is replaced only as the
-    # whole value of a credential key (/N"x", --user=x), never as a bare substring: replaced
-    # anywhere, a one-character password turns every matching digit of a path, comment or
-    # temporary name into *** and the printed command line can no longer be checked.
-    # Key values are already masked by Format-ArgsForDisplay; this pass also catches the
-    # user forms it does not own yet. A secret with a quote reaches the command line doubled
-    # (ConvertTo-QuotedText), so both forms are redacted. Longest first: a shorter form
-    # replaced earlier could break a longer one that contains it and leave part of that
-    # secret visible. (No -Unique: it ignores case.)
-    param([string]$Text, [string[]]$Secrets)
-    $forms = @(foreach ($s in $Secrets) { if ($s) { $s; $s.Replace('"', '""') } }) | Sort-Object -Property Length -Descending
-    foreach ($f in $forms) {
-        $Text = [regex]::Replace($Text, '((?:^|\s)(?:/\w+"|--[\w-]+=))' + [regex]::Escape($f) + '(?="|\s|$)', '$1***')
-    }
-    return $Text
-}
 
 function Get-ExitAnnotation {
     # Annotate an abnormal process exit code so a crash isn't reported as a bare number.
@@ -490,10 +473,9 @@ function Build-PlatformLaunch {
         [string]$PlatformPath,
         [string[]]$Arguments,
         [string]$Engine,
-        [bool]$Secure,
-        [string[]]$Secrets
+        [bool]$Secure
     )
-    $projection = Protect-Secrets ((Format-ArgsForDisplay $Arguments $Engine) -join ' ') $Secrets
+    $projection = (Format-ArgsForDisplay $Arguments $Engine) -join ' '
     if (-not $Secure) {
         return [pscustomobject]@{ Arguments = $Arguments; Display = $projection; CommandFile = $null; Projection = $null }
     }
@@ -629,7 +611,7 @@ $script:V8BatchKeys = @(
 )
 
 $script:IbcmdOwnedKeys = @()
-$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/ConfigurationRepositoryP', '-Pwd')
+$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N', '/ConfigurationRepositoryP', '-User', '-Pwd')
 $script:IbcmdSecretKeys = @()
 
 # Известные ключи хранилища — всё, что начинается с /ConfigurationRepository и не совпало с ними,
@@ -1551,9 +1533,8 @@ try {
     $arguments += "/DisableStartupMessages"
     $arguments += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
 
-    $secrets = @($Password, $repo.Password, $NewUserPassword, $SourcePassword)
     $secure = Test-SecureCommandLine
-    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine '1cv8' -Secure $secure -Secrets $secrets
+    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine '1cv8' -Secure $secure
     Write-Host "Running: 1cv8.exe $($plan.Display)"
     if ($plan.CommandFile) { Write-Host "Command file: $($plan.Projection)" }
     try {

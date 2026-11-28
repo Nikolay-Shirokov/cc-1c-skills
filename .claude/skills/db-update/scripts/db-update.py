@@ -92,8 +92,8 @@ IBCMD_OWNED_KEYS = [
     "--import", "--export", "--apply", "--force", "--create-database",
     "--user", "--password",
 ]
-V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/ConfigurationRepositoryP"]
-IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd"]
+V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N", "/ConfigurationRepositoryP"]
+IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd", "--user"]
 
 
 # --- Запись базы в .v8-project.json ---
@@ -603,7 +603,7 @@ def find_silent_rejections(log_text):
     return found
 
 
-def run_apply_check(exe, conn_args, extension, extra_args, secure=False, secrets=None):
+def run_apply_check(exe, conn_args, extension, extra_args, secure=False):
     """Постусловие применимости расширения: платформа отчитывается успехом и о расширении,
     которое не применит — отказ всплывает лениво, при первом вызове метода, записью в журнал
     регистрации.
@@ -632,7 +632,7 @@ def run_apply_check(exe, conn_args, extension, extra_args, secure=False, secrets
         out_file = os.path.join(temp_dir, "check_log.txt")
         a += ["/Out", f'"{out_file}"', "/DisableStartupDialogs"]
         a += [quote_if_needed(x) for x in extra_args]
-        plan = build_platform_launch(v8, a, "1cv8", secure, secrets or [])
+        plan = build_platform_launch(v8, a, "1cv8", secure)
         try:
             r = run_v8(v8, plan["arguments"])
         finally:
@@ -646,10 +646,10 @@ def run_apply_check(exe, conn_args, extension, extra_args, secure=False, secrets
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def apply_check_report(exe, conn_args, extension, extra_args, secure=False, secrets=None):
+def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
     """Проверить и напечатать. True, если платформа расширение не применит — вызывающий решает,
     поднимать ли код возврата (строгий режим)."""
-    ac = run_apply_check(exe, conn_args, extension, extra_args, secure=secure, secrets=secrets)
+    ac = run_apply_check(exe, conn_args, extension, extra_args, secure=secure)
     if ac["skipped"]:
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
@@ -717,22 +717,6 @@ def describe_exit(code):
     return ""
 
 
-def _redact(text, *secrets):
-    """Redact literal secret values (password, user) from a display string.
-
-    A secret is replaced only as the whole value of a credential key (/N"x", --user=x),
-    never as a bare substring: replaced anywhere, a one-character password turns every
-    matching digit of a path, comment or temporary name into *** and the printed command
-    line can no longer be checked. Key values are already masked by
-    format_args_for_display; this pass also catches the user forms it does not own yet.
-    A secret with a quote reaches the command line doubled (quote_text), so both forms are
-    redacted. Longest first: a shorter form replaced earlier could break a longer one that
-    contains it and leave part of that secret visible."""
-    forms = {f for s in secrets if s for f in (str(s), str(s).replace('"', '""'))}
-    for f in sorted(forms, key=len, reverse=True):
-        text = re.sub(r'((?:^|\s)(?:/\w+"|--[\w-]+=))' + re.escape(f) + r'(?="|\s|$)',
-                      r"\g<1>***", text)
-    return text
 
 
 def secure_command_line_enabled(args):
@@ -764,11 +748,11 @@ def secure_command_line_enabled(args):
     return False
 
 
-def build_platform_launch(platform_path, arguments, engine, secure, secrets):
+def build_platform_launch(platform_path, arguments, engine, secure):
     """Launch plan: what to print, what to run, what to remove. Secure (1cv8 only): the whole
     command goes into a one-line /@ file in a private temp dir; otherwise the arguments run as
     is. The display is always a masked projection."""
-    projection = _redact(" ".join(format_args_for_display(arguments, engine)), *secrets)
+    projection = " ".join(format_args_for_display(arguments, engine))
     if not secure:
         return {"arguments": arguments, "display": projection,
                 "command_file": None, "projection": None}
@@ -917,7 +901,7 @@ def main():
             arguments.append(f"--password={args.Password}")
         arguments.append(f"--data={ib_data}")
         arguments.extend(extra_args)
-        print(f"Running: ibcmd {_redact(' '.join(format_args_for_display(arguments, engine)), args.Password, args.UserName)}")
+        print(f"Running: ibcmd {' '.join(format_args_for_display(arguments, engine))}")
         result = run_ibcmd([v8path] + arguments, bool(args.UserName))
         if result.returncode == 0:
             print("Database configuration updated successfully")
@@ -932,7 +916,7 @@ def main():
                 ac_conn.append('/N' + quote_text(args.UserName))
             if args.Password:
                 ac_conn.append('/P' + quote_text(args.Password))
-            if apply_check_report(v8path, ac_conn, args.Extension, [], secure=secure, secrets=[args.Password, args.UserName]) and args.StrictLog:
+            if apply_check_report(v8path, ac_conn, args.Extension, [], secure=secure) and args.StrictLog:
                 exit_code = 1
 
         sys.exit(result.returncode)
@@ -986,7 +970,7 @@ def main():
         arguments.extend(quote_if_needed(a) for a in extra_args)
 
         # --- Execute ---
-        plan = build_platform_launch(v8path, arguments, engine, secure, [args.Password, args.UserName, repo['password']])
+        plan = build_platform_launch(v8path, arguments, engine, secure)
         print(f"Running: 1cv8.exe {plan['display']}")
         if plan["command_file"]:
             print(f"Command file: {plan['projection']}")
@@ -1035,7 +1019,7 @@ def main():
         # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
         if (exit_code == 0 and (args.Extension or args.AllExtensions)
                 and apply_check_enabled(args.NoApplyCheck)):
-            if apply_check_report(v8path, conn_args, args.Extension, extra_args, secure=secure, secrets=[args.Password, args.UserName]) and args.StrictLog:
+            if apply_check_report(v8path, conn_args, args.Extension, extra_args, secure=secure) and args.StrictLog:
                 exit_code = 1
 
         sys.exit(exit_code)

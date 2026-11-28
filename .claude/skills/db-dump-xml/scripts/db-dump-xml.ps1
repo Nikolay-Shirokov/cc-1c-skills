@@ -218,23 +218,6 @@ function Get-RepositoryArgs {
     return $a
 }
 
-function Protect-Secrets {
-    # Redact literal secret values from a display string. A secret is replaced only as the
-    # whole value of a credential key (/N"x", --user=x), never as a bare substring: replaced
-    # anywhere, a one-character password turns every matching digit of a path, comment or
-    # temporary name into *** and the printed command line can no longer be checked.
-    # Key values are already masked by Format-ArgsForDisplay; this pass also catches the
-    # user forms it does not own yet. A secret with a quote reaches the command line doubled
-    # (ConvertTo-QuotedText), so both forms are redacted. Longest first: a shorter form
-    # replaced earlier could break a longer one that contains it and leave part of that
-    # secret visible. (No -Unique: it ignores case.)
-    param([string]$Text, [string[]]$Secrets)
-    $forms = @(foreach ($s in $Secrets) { if ($s) { $s; $s.Replace('"', '""') } }) | Sort-Object -Property Length -Descending
-    foreach ($f in $forms) {
-        $Text = [regex]::Replace($Text, '((?:^|\s)(?:/\w+"|--[\w-]+=))' + [regex]::Escape($f) + '(?="|\s|$)', '$1***')
-    }
-    return $Text
-}
 
 # --- Additional platform arguments ---
 $script:V8OwnedKeys = @(
@@ -261,8 +244,8 @@ $script:IbcmdOwnedKeys = @(
     '--import', '--export', '--apply', '--force', '--create-database',
     '--user', '--password'
 )
-$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/ConfigurationRepositoryP')
-$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd')
+$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N', '/ConfigurationRepositoryP')
+$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd', '--user')
 
 function Test-ArgKeyMatch {
     # A token matches a key when it equals the key, or starts with it and the next
@@ -540,10 +523,9 @@ function Build-PlatformLaunch {
         [string]$PlatformPath,
         [string[]]$Arguments,
         [string]$Engine,
-        [bool]$Secure,
-        [string[]]$Secrets
+        [bool]$Secure
     )
-    $projection = Protect-Secrets ((Format-ArgsForDisplay $Arguments $Engine) -join ' ') $Secrets
+    $projection = (Format-ArgsForDisplay $Arguments $Engine) -join ' '
     if (-not $Secure) {
         return [pscustomobject]@{ Arguments = $Arguments; Display = $projection; CommandFile = $null; Projection = $null }
     }
@@ -1021,7 +1003,7 @@ try {
         if ($Password) { $arguments += "--password=$Password" }
         $arguments += "--data=$dataDir"
         $arguments += $extraArgs
-        Write-Host "Running: ibcmd $(Protect-Secrets ((Format-ArgsForDisplay $arguments $engine) -join ' ') @($Password, $UserName))"
+        Write-Host "Running: ibcmd $((Format-ArgsForDisplay $arguments $engine) -join ' ')"
         $__ib = Invoke-PlatformProcess $V8Path $arguments
         $output = $__ib.Output
         $exitCode = $__ib.ExitCode
@@ -1108,7 +1090,7 @@ try {
     $arguments += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
 
     # --- Execute ---
-    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine $engine -Secure $secure -Secrets @($Password, $UserName, $__repo.Password)
+    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine $engine -Secure $secure
     Write-Host "Running: 1cv8.exe $($plan.Display)"
     if ($plan.CommandFile) { Write-Host "Command file: $($plan.Projection)" }
     try {

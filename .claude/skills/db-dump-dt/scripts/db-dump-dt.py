@@ -185,8 +185,8 @@ IBCMD_OWNED_KEYS = [
     "--import", "--export", "--apply", "--force", "--create-database",
     "--user", "--password",
 ]
-V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP"]
-IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd"]
+V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N"]
+IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd", "--user"]
 
 
 def arg_key_match(token, key):
@@ -592,11 +592,11 @@ def secure_command_line_enabled(args):
     return False
 
 
-def build_platform_launch(platform_path, arguments, engine, secure, secrets):
+def build_platform_launch(platform_path, arguments, engine, secure):
     """Launch plan: what to print, what to run, what to remove. Secure (1cv8 only): the whole
     command goes into a one-line /@ file in a private temp dir; otherwise the arguments run as
     is. The display is always a masked projection."""
-    projection = _redact(" ".join(format_args_for_display(arguments, engine)), *secrets)
+    projection = " ".join(format_args_for_display(arguments, engine))
     if not secure:
         return {"arguments": arguments, "display": projection,
                 "command_file": None, "projection": None}
@@ -655,22 +655,6 @@ def output_nonempty(path):
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
-def _redact(text, *secrets):
-    """Redact literal secret values (password, user) from a display string.
-
-    A secret is replaced only as the whole value of a credential key (/N"x", --user=x),
-    never as a bare substring: replaced anywhere, a one-character password turns every
-    matching digit of a path, comment or temporary name into *** and the printed command
-    line can no longer be checked. Key values are already masked by
-    format_args_for_display; this pass also catches the user forms it does not own yet.
-    A secret with a quote reaches the command line doubled (quote_text), so both forms are
-    redacted. Longest first: a shorter form replaced earlier could break a longer one that
-    contains it and leave part of that secret visible."""
-    forms = {f for s in secrets if s for f in (str(s), str(s).replace('"', '""'))}
-    for f in sorted(forms, key=len, reverse=True):
-        text = re.sub(r'((?:^|\s)(?:/\w+"|--[\w-]+=))' + re.escape(f) + r'(?="|\s|$)',
-                      r"\g<1>***", text)
-    return text
 
 
 def main():
@@ -749,7 +733,7 @@ def main():
         atexit.register(shutil.rmtree, ib_data, ignore_errors=True)
         arguments.append(f"--data={ib_data}")
         arguments.extend(extra_args)
-        print(f"Running: ibcmd {_redact(' '.join(format_args_for_display(arguments, engine)), args.Password, args.UserName)}")
+        print(f"Running: ibcmd {' '.join(format_args_for_display(arguments, engine))}")
         result = run_ibcmd([v8path] + arguments, bool(args.UserName))
         exit_code = result.returncode
         out_missing = exit_code == 0 and not output_nonempty(args.OutputFile)
@@ -790,7 +774,7 @@ def main():
         arguments.extend(quote_if_needed(a) for a in extra_args)
 
         # --- Execute ---
-        plan = build_platform_launch(v8path, arguments, engine, secure, [args.Password, args.UserName])
+        plan = build_platform_launch(v8path, arguments, engine, secure)
         print(f"Running: 1cv8.exe {plan['display']}")
         if plan["command_file"]:
             print(f"Command file: {plan['projection']}")

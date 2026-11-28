@@ -87,8 +87,8 @@ $script:IbcmdOwnedKeys = @(
     '--import', '--export', '--apply', '--force', '--create-database',
     '--user', '--password'
 )
-$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP')
-$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd')
+$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N')
+$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd', '--user')
 
 function Test-ArgKeyMatch {
     # A token matches a key when it equals the key, or starts with it and the next

@@ -51,7 +51,7 @@ V8_BATCH_KEYS = [
 ]
 
 IBCMD_OWNED_KEYS = []
-V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/ConfigurationRepositoryP", "-Pwd"]
+V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N", "/ConfigurationRepositoryP", "-User", "-Pwd"]
 IBCMD_SECRET_KEYS = []
 
 # Известные ключи хранилища — всё, что начинается с /ConfigurationRepository и не совпало с ними,
@@ -451,22 +451,6 @@ def describe_exit(code):
     return ""
 
 
-def _redact(text, *secrets):
-    """Redact literal secret values (password, user) from a display string.
-
-    A secret is replaced only as the whole value of a credential key (/N"x", --user=x),
-    never as a bare substring: replaced anywhere, a one-character password turns every
-    matching digit of a path, comment or temporary name into *** and the printed command
-    line can no longer be checked. Key values are already masked by
-    format_args_for_display; this pass also catches the user forms it does not own yet.
-    A secret with a quote reaches the command line doubled (quote_text), so both forms are
-    redacted. Longest first: a shorter form replaced earlier could break a longer one that
-    contains it and leave part of that secret visible."""
-    forms = {f for s in secrets if s for f in (str(s), str(s).replace('"', '""'))}
-    for f in sorted(forms, key=len, reverse=True):
-        text = re.sub(r'((?:^|\s)(?:/\w+"|--[\w-]+=))' + re.escape(f) + r'(?="|\s|$)',
-                      r"\g<1>***", text)
-    return text
 
 
 
@@ -1063,11 +1047,11 @@ def secure_command_line_enabled(args):
     return False
 
 
-def build_platform_launch(platform_path, arguments, engine, secure, secrets):
+def build_platform_launch(platform_path, arguments, engine, secure):
     """Launch plan: what to print, what to run, what to remove. Secure (1cv8 only): the whole
     command goes into a one-line /@ file in a private temp dir; otherwise the arguments run as
     is. The display is always a masked projection."""
-    projection = _redact(" ".join(format_args_for_display(arguments, engine)), *secrets)
+    projection = " ".join(format_args_for_display(arguments, engine))
     if not secure:
         return {"arguments": arguments, "display": projection,
                 "command_file": None, "projection": None}
@@ -1389,9 +1373,8 @@ def main():
         arguments.append("/DisableStartupMessages")
         arguments += [quote_if_needed(a) for a in extra_args]
 
-        secrets = [args.Password, repo["password"], args.NewUserPassword, args.SourcePassword]
         secure = secure_command_line_enabled(args)
-        plan = build_platform_launch(v8path, arguments, "1cv8", secure, secrets)
+        plan = build_platform_launch(v8path, arguments, "1cv8", secure)
         print(f"Running: 1cv8.exe {plan['display']}")
         if plan["command_file"]:
             print(f"Command file: {plan['projection']}")

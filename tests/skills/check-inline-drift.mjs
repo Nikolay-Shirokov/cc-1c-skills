@@ -678,14 +678,6 @@ const FAMILIES = [
     ],
   },
   {
-    name: 'platform: redact', py: '_redact', ps1: 'Protect-Secrets',
-    variants: [
-      { id: 'base', authority: 'db-dump-cf',
-        consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt', 'db-load-git',
-          'db-load-xml', 'db-repo', 'db-run', 'db-update', 'epf-build', 'epf-dump', 'db-cfe-admin'] },
-    ],
-  },
-  {
     name: 'platform: version_key', py: '_version_key', ps1: null,
     variants: [
       { id: 'base', authority: 'db-create',
