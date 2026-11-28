@@ -1,4 +1,4 @@
-﻿# db-repo v1.26 — 1C configuration repository operations
+﻿# db-repo v1.27 — 1C configuration repository operations
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: движок только 1cv8 — ibcmd работу с хранилищем не поддерживает (нет такого режима).
 <#
@@ -454,6 +454,94 @@ function Find-ProjectV8Path {
         $dir = $parent
     }
     return $null
+}
+
+function Test-SecureCommandLine {
+    # Опция проекта: передавать командную строку 1cv8 через /@-файл, чтобы пароль не попадал
+    # в argv. Порядок: databases[].secureCommandLine, затем корень, затем false. Только
+    # JSON-bool: строка "false" и числа отвергаются — иначе bool("false") в py дал бы true.
+    $pf = Find-V8Project (Get-Location).ProviderPath
+    if (-not $pf) { return $false }
+    try { $proj = Get-Content $pf -Raw -Encoding UTF8 | ConvertFrom-Json } catch {
+        Write-Host "Error: cannot parse ${pf}: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
+    $db = Find-ProjectDatabase
+    if ($db -and $db.PSObject.Properties.Name -contains 'secureCommandLine') {
+        $v = $db.secureCommandLine
+        if ($v -is [bool]) { return $v }
+        Write-Host "Error: secureCommandLine in databases[] must be a JSON boolean (true/false), got: $v" -ForegroundColor Red
+        exit 1
+    }
+    if ($proj.PSObject.Properties.Name -contains 'secureCommandLine') {
+        $v = $proj.secureCommandLine
+        if ($v -is [bool]) { return $v }
+        Write-Host "Error: secureCommandLine in ${pf} must be a JSON boolean (true/false), got: $v" -ForegroundColor Red
+        exit 1
+    }
+    return $false
+}
+
+function Build-PlatformLaunch {
+    # План запуска: что печатать, что запускать, какой файл убирать. Secure (только 1cv8):
+    # вся команда — одной строкой в /@-файл в приватном каталоге temp; иначе аргументы
+    # запускаются как есть. «Running:» в обоих случаях — маскированная проекция.
+    param(
+        [string]$PlatformPath,
+        [string[]]$Arguments,
+        [string]$Engine,
+        [bool]$Secure,
+        [string[]]$Secrets
+    )
+    $projection = Protect-Secrets ((Format-ArgsForDisplay $Arguments $Engine) -join ' ') $Secrets
+    if (-not $Secure) {
+        return [pscustomobject]@{ Arguments = $Arguments; Display = $projection; CommandFile = $null; Projection = $null }
+    }
+    if ($Engine -ne '1cv8') {
+        Write-Host "Error: secureCommandLine is supported for 1cv8 only (ibcmd has no parameter-file mode)" -ForegroundColor Red
+        exit 1
+    }
+    $line = $Arguments -join ' '
+    if (-not $line) {
+        Write-Host "Error: empty platform command" -ForegroundColor Red
+        exit 1
+    }
+    if ($line.IndexOf([char]13) -ge 0 -or $line.IndexOf([char]10) -ge 0 -or $line.IndexOf([char]0) -ge 0) {
+        Write-Host "Error: the platform command contains a line break or NUL; a /@ file is one line. Disable secureCommandLine for this base." -ForegroundColor Red
+        exit 1
+    }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("1c-secure-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    try {
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().User,
+            'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+        Set-Acl -Path $dir -AclObject $acl
+        $enc = [System.Text.Encoding]::GetEncoding(1251,
+            [System.Text.EncoderFallback]::ExceptionFallback,
+            [System.Text.DecoderFallback]::ExceptionFallback)
+        $file = Join-Path $dir 'command.txt'
+        [System.IO.File]::WriteAllText($file, $line, $enc)
+        if ([System.IO.File]::ReadAllText($file, $enc) -ne $line) {
+            throw "read-back differs from the command built"
+        }
+    } catch {
+        Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+        Write-Host "Error: cannot prepare the /@ file: $($_.Exception.Message). It is written in cp1251 on Windows, so a password, path or comment outside cp1251 cannot be used. Disable secureCommandLine for this base or change the value." -ForegroundColor Red
+        exit 1
+    }
+    $token = '/@"' + $file + '"'
+    return [pscustomobject]@{ Arguments = @($token); Display = $token; CommandFile = $file; Projection = $projection }
+}
+
+function Remove-PlatformLaunch {
+    # Уборка /@-файла сразу после выхода платформы (синхронные навыки).
+    param($Plan)
+    if (-not $Plan -or -not $Plan.CommandFile) { return }
+    try { Remove-Item -Recurse -Force (Split-Path $Plan.CommandFile -Parent) -ErrorAction SilentlyContinue } catch {}
 }
 
 if (-not $V8Path) {
@@ -1464,9 +1552,16 @@ try {
     $arguments += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
 
     $secrets = @($Password, $repo.Password, $NewUserPassword, $SourcePassword)
-    Write-Host "Running: 1cv8.exe $(Protect-Secrets ((Format-ArgsForDisplay $arguments '1cv8') -join ' ') $secrets)"
-    $proc = Invoke-PlatformProcess $V8Path $arguments -PreQuoted
-    $exitCode = $proc.ExitCode
+    $secure = Test-SecureCommandLine
+    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine '1cv8' -Secure $secure -Secrets $secrets
+    Write-Host "Running: 1cv8.exe $($plan.Display)"
+    if ($plan.CommandFile) { Write-Host "Command file: $($plan.Projection)" }
+    try {
+        $proc = Invoke-PlatformProcess $V8Path $plan.Arguments -PreQuoted
+        $exitCode = $proc.ExitCode
+    } finally {
+        Remove-PlatformLaunch $plan
+    }
 
     $logText = ''
     if (Test-Path $logFile) {
