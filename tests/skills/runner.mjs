@@ -408,8 +408,8 @@ function buildArgs(skillConfig, caseData, workDir, inputFilePath, runtime) {
 //
 // Разбор общий (Node-хелпер): он же раскрывает опциональный /@-файл (issue #143) — иначе в
 // защищённом режиме argv содержит только /@"путь", и /Out фейку не виден. Кодировка файла —
-// как у платформы: windows-1251 на Windows, utf-8 на POSIX (spec.commandFileEncoding
-// переопределяет). Обёртки .cmd/.sh остаются точками входа.
+// по умолчанию windows-1251 на Windows (на Windows с другой ANSI-кодировкой задайте
+// spec.commandFileEncoding) и utf-8 на POSIX. Обёртки .cmd/.sh остаются точками входа.
 const FAKE_PLATFORM_HELPER = String.raw`import { readFileSync, copyFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -6,7 +6,6 @@ import argparse
 import atexit
 import glob
 import json
-import locale
 import os
 import random
 import re
@@ -828,7 +827,7 @@ def build_platform_launch(platform_path, arguments, engine, secure):
         elif not d.isascii() or " " in d:
             raise RuntimeError("the /@ path must be ASCII without spaces: %s" % d)
         file = os.path.join(d, "command.txt")
-        enc = locale.getpreferredencoding(False) if os.name == "nt" else "utf-8"
+        enc = "mbcs" if os.name == "nt" else "utf-8"
         data = line.encode(enc)  # strict: a UnicodeEncodeError of the ANSI codepage is meaningful
         fd = os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "wb") as f:
