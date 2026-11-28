@@ -557,14 +557,20 @@ def output_nonempty(path):
 
 
 def _redact(text, *secrets):
-    """Redact literal secret values (password, user) from a display string —
-    precise, never touches lookalike paths."""
-    # A secret with a quote reaches the command line doubled (quote_text), so both forms
-    # are redacted. Longest first: a shorter form replaced earlier could break a longer one
-    # that contains it and leave part of that secret visible.
+    """Redact literal secret values (password, user) from a display string.
+
+    A secret is replaced only as the whole value of a credential key (/N"x", --user=x),
+    never as a bare substring: replaced anywhere, a one-character password turns every
+    matching digit of a path, comment or temporary name into *** and the printed command
+    line can no longer be checked. Key values are already masked by
+    format_args_for_display; this pass also catches the user forms it does not own yet.
+    A secret with a quote reaches the command line doubled (quote_text), so both forms are
+    redacted. Longest first: a shorter form replaced earlier could break a longer one that
+    contains it and leave part of that secret visible."""
     forms = {f for s in secrets if s for f in (str(s), str(s).replace('"', '""'))}
     for f in sorted(forms, key=len, reverse=True):
-        text = text.replace(f, "***")
+        text = re.sub(r'((?:^|\s)(?:/\w+"|--[\w-]+=))' + re.escape(f) + r'(?="|\s|$)',
+                      r"\g<1>***", text)
     return text
 
 

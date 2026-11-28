@@ -91,13 +91,20 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Protect-Secrets {
-    # Redact literal secret values from a display string (String.Replace is literal, not regex).
+    # Redact literal secret values from a display string. A secret is replaced only as the
+    # whole value of a credential key (/N"x", --user=x), never as a bare substring: replaced
+    # anywhere, a one-character password turns every matching digit of a path, comment or
+    # temporary name into *** and the printed command line can no longer be checked.
+    # Key values are already masked by Format-ArgsForDisplay; this pass also catches the
+    # user forms it does not own yet. A secret with a quote reaches the command line doubled
+    # (ConvertTo-QuotedText), so both forms are redacted. Longest first: a shorter form
+    # replaced earlier could break a longer one that contains it and leave part of that
+    # secret visible. (No -Unique: it ignores case.)
     param([string]$Text, [string[]]$Secrets)
-    # A secret with a quote reaches the command line doubled (ConvertTo-QuotedText), so both
-    # forms are redacted. Longest first: a shorter form replaced earlier could break a longer
-    # one that contains it and leave part of that secret visible. (No -Unique: it ignores case.)
     $forms = @(foreach ($s in $Secrets) { if ($s) { $s; $s.Replace('"', '""') } }) | Sort-Object -Property Length -Descending
-    foreach ($f in $forms) { $Text = $Text.Replace($f, '***') }
+    foreach ($f in $forms) {
+        $Text = [regex]::Replace($Text, '((?:^|\s)(?:/\w+"|--[\w-]+=))' + [regex]::Escape($f) + '(?="|\s|$)', '$1***')
+    }
     return $Text
 }
 
