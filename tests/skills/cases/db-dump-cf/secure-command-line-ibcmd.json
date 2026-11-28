@@ -1,0 +1,53 @@
+{
+  "name": "secureCommandLine + ibcmd: жёсткая ошибка, платформа не запускается",
+  "cwd": "workDir",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": ".v8-project.json",
+        "content": {
+          "v8path": "{workDir}/ibcmd.cmd",
+          "databases": [
+            {
+              "id": "t",
+              "name": "t",
+              "type": "file",
+              "path": "{workDir}/ib",
+              "secureCommandLine": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "writeFile": {
+        "path": "ibcmd.cmd",
+        "content": "@echo off\r\nexit /b 1\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "ib/1Cv8.1CD",
+        "content": "stub"
+      }
+    }
+  ],
+  "args_extra": [
+    "-V8Path",
+    "{workDir}/ibcmd.cmd",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-OutputFile",
+    "{workDir}/out.cf"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "Error: secureCommandLine is supported for 1cv8 only"
+    ],
+    "stdoutNotContains": [
+      "Running:"
+    ]
+  },
+  "expectError": true,
+  "noSnapshot": "проверяется отказ до запуска: у ibcmd нет режима файла параметров"
+}
