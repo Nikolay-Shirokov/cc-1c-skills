@@ -617,7 +617,11 @@ def build_platform_launch(platform_path, arguments, engine, secure):
     try:
         if os.name == "nt":
             user = os.environ.get("USERNAME", "")
-            r = subprocess.run(["icacls", d, "/inheritance:r", "/grant:r", user + ":F"],
+            # Только владелец: снимаем наследование, убираем SYSTEM, Администраторов и
+            # OWNER RIGHTS (по SID — имена локализованы) и выдаём доступ владельцу.
+            r = subprocess.run(["icacls", d, "/inheritance:r",
+                                "/grant:r", user + ":F",
+                                "/remove:g", "*S-1-5-18", "*S-1-5-32-544", "*S-1-3-4"],
                                capture_output=True)
             if r.returncode != 0:
                 raise RuntimeError("icacls failed: " + r.stderr.decode("cp866", "replace").strip())
