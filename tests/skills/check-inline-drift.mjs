@@ -631,19 +631,19 @@ const FAMILIES = [
     name: 'platform: secure_command_line', py: 'secure_command_line_enabled', ps1: 'Test-SecureCommandLine',
     variants: [{ id: 'base', authority: 'db-dump-cf',
       consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-dt', 'epf-dump',
-        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin'] }],
+        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin', 'db-run'] }],
   },
   {
     name: 'platform: build_platform_launch', py: 'build_platform_launch', ps1: 'Build-PlatformLaunch',
     variants: [{ id: 'base', authority: 'db-dump-cf',
       consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-dt', 'epf-dump',
-        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin'] }],
+        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin', 'db-run'] }],
   },
   {
     name: 'platform: remove_platform_launch', py: 'remove_platform_launch', ps1: 'Remove-PlatformLaunch',
     variants: [{ id: 'base', authority: 'db-dump-cf',
       consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-dt', 'epf-dump',
-        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin'] }],
+        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin', 'db-run'] }],
   },
   // Списки ключей — не функции, но копируются так же: в них расхождение значит, что навык
   // маскирует не тот набор ключей. Варианты различаются набором ключей (хранилище, -Pwd).

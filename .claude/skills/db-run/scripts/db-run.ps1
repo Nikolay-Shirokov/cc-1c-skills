@@ -1,4 +1,4 @@
-﻿# db-run v1.18 — Launch 1C:Enterprise
+﻿# db-run v1.19 — Launch 1C:Enterprise
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -378,6 +378,103 @@ function Find-ProjectV8Path {
     return $null
 }
 
+function Test-SecureCommandLine {
+    # Опция проекта: передавать командную строку 1cv8 через /@-файл, чтобы пароль не попадал
+    # в argv. Порядок: databases[].secureCommandLine, затем корень, затем false. Только
+    # JSON-bool: строка "false" и числа отвергаются — иначе bool("false") в py дал бы true.
+    $pf = Find-V8Project (Get-Location).ProviderPath
+    if (-not $pf) { return $false }
+    try { $proj = Get-Content $pf -Raw -Encoding UTF8 | ConvertFrom-Json } catch {
+        Write-Host "Error: cannot parse ${pf}: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
+    $db = Find-ProjectDatabase
+    if ($db -and $db.PSObject.Properties.Name -contains 'secureCommandLine') {
+        $v = $db.secureCommandLine
+        if ($v -is [bool]) { return $v }
+        Write-Host "Error: secureCommandLine in databases[] must be a JSON boolean (true/false), got: $v" -ForegroundColor Red
+        exit 1
+    }
+    if ($proj.PSObject.Properties.Name -contains 'secureCommandLine') {
+        $v = $proj.secureCommandLine
+        if ($v -is [bool]) { return $v }
+        Write-Host "Error: secureCommandLine in ${pf} must be a JSON boolean (true/false), got: $v" -ForegroundColor Red
+        exit 1
+    }
+    return $false
+}
+
+function Build-PlatformLaunch {
+    # План запуска: что печатать, что запускать, какой файл убирать. Secure (только 1cv8):
+    # вся команда — одной строкой в /@-файл в приватном каталоге temp; иначе аргументы
+    # запускаются как есть. «Running:» в обоих случаях — маскированная проекция.
+    param(
+        [string]$PlatformPath,
+        [string[]]$Arguments,
+        [string]$Engine,
+        [bool]$Secure,
+        [string[]]$Secrets
+    )
+    $projection = Protect-Secrets ((Format-ArgsForDisplay $Arguments $Engine) -join ' ') $Secrets
+    if (-not $Secure) {
+        return [pscustomobject]@{ Arguments = $Arguments; Display = $projection; CommandFile = $null; Projection = $null }
+    }
+    if ($Engine -ne '1cv8') {
+        Write-Host "Error: secureCommandLine is supported for 1cv8 only (ibcmd has no parameter-file mode)" -ForegroundColor Red
+        exit 1
+    }
+    $line = $Arguments -join ' '
+    if (-not $line) {
+        Write-Host "Error: empty platform command" -ForegroundColor Red
+        exit 1
+    }
+    if ($line.IndexOf([char]13) -ge 0 -or $line.IndexOf([char]10) -ge 0 -or $line.IndexOf([char]0) -ge 0) {
+        Write-Host "Error: the platform command contains a line break or NUL; a /@ file is one line. Disable secureCommandLine for this base." -ForegroundColor Red
+        exit 1
+    }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("1c-secure-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    try {
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().User,
+            'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+        Set-Acl -Path $dir -AclObject $acl
+        $enc = [System.Text.Encoding]::GetEncoding(1251,
+            [System.Text.EncoderFallback]::ExceptionFallback,
+            [System.Text.DecoderFallback]::ExceptionFallback)
+        $file = Join-Path $dir 'command.txt'
+        [System.IO.File]::WriteAllText($file, $line, $enc)
+        if ([System.IO.File]::ReadAllText($file, $enc) -ne $line) {
+            throw "read-back differs from the command built"
+        }
+    } catch {
+        Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+        Write-Host "Error: cannot prepare the /@ file: $($_.Exception.Message). It is written in cp1251 on Windows, so a password, path or comment outside cp1251 cannot be used. Disable secureCommandLine for this base or change the value." -ForegroundColor Red
+        exit 1
+    }
+    $token = '/@"' + $file + '"'
+    return [pscustomobject]@{ Arguments = @($token); Display = $token; CommandFile = $file; Projection = $projection }
+}
+
+function Remove-PlatformLaunch {
+    # Уборка /@-файла сразу после выхода платформы (синхронные навыки).
+    param($Plan)
+    if (-not $Plan -or -not $Plan.CommandFile) { return }
+    try { Remove-Item -Recurse -Force (Split-Path $Plan.CommandFile -Parent) -ErrorAction SilentlyContinue } catch {}
+}
+
+function Remove-StaleSecureCommandDirs {
+    # Фоновый запуск не ждёт GUI: /@-файл нельзя удалить сразу, платформа могла его ещё
+    # не прочитать. Устаревшие каталоги (старше суток) подметаем при следующем запуске.
+    $root = [IO.Path]::GetTempPath()
+    Get-ChildItem -LiteralPath $root -Directory -Filter '1c-secure-*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-24) } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 if (-not $V8Path) {
     $V8Path = Find-ProjectV8Path
 }
@@ -440,21 +537,22 @@ if (-not $InfoBasePath -and (-not $InfoBaseServer -or -not $InfoBaseRef)) {
     Write-Host "Error: specify -InfoBasePath or -InfoBaseServer + -InfoBaseRef" -ForegroundColor Red
     exit 1
 }
+Remove-StaleSecureCommandDirs
 
 # --- Build arguments as single string ---
 # Note: Start-Process without -NoNewWindow uses ShellExecute.
 # Passing ArgumentList as array can corrupt Cyrillic when ShellExecute
 # re-joins elements. Single string avoids this.
-$argString = "ENTERPRISE"
+$arguments = @("ENTERPRISE")
 
 if ($InfoBaseServer -and $InfoBaseRef) {
-    $argString += " /S `"$InfoBaseServer/$InfoBaseRef`""
+    $arguments += "/S", "`"$InfoBaseServer/$InfoBaseRef`""
 } else {
-    $argString += " /F `"$InfoBasePath`""
+    $arguments += "/F", "`"$InfoBasePath`""
 }
 
-if ($UserName) { $argString += " /N" + (ConvertTo-QuotedText $UserName) }
-if ($Password) { $argString += " /P" + (ConvertTo-QuotedText $Password) }
+if ($UserName) { $arguments += ("/N" + (ConvertTo-QuotedText $UserName)) }
+if ($Password) { $arguments += ("/P" + (ConvertTo-QuotedText $Password)) }
 
 # --- Optional params ---
 if ($Execute) {
@@ -467,29 +565,27 @@ if ($Execute) {
     }
 }
 if ($Execute) {
-    $argString += " /Execute `"$Execute`""
+    $arguments += "/Execute", "`"$Execute`""
 }
 if ($CParam) {
     # Параметр запуска — свободный текст (часто JSON): кавычка внутри удваивается, иначе
     # Предприятие молча обрезает его на ней (замер 2026-11-14).
-    $argString += " /C " + (ConvertTo-QuotedText $CParam)
+    $arguments += "/C", (ConvertTo-QuotedText $CParam)
 }
 if ($URL) {
-    $argString += " /URL `"$URL`""
+    $arguments += "/URL", "`"$URL`""
 }
 
-$argString += " /DisableStartupDialogs"
-
-# The display string is built from the same tokens with secret-prone values redacted.
-$displayString = $argString
-foreach ($tok in $extraArgs) { $argString += (Format-ArgToken $tok) }
-foreach ($tok in (Format-ArgsForDisplay $extraArgs $engine)) { $displayString += (Format-ArgToken $tok) }
+$arguments += "/DisableStartupDialogs"
+$arguments += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
 
 # --- Execute (background) ---
-# Redact the password/user before printing the command line — never leak secrets.
-$displayArg = Protect-Secrets $displayString @($Password, $UserName)
-Write-Host "Running: 1cv8.exe $displayArg"
-$proc = Start-Process -FilePath $V8Path -ArgumentList $argString -PassThru
+# ShellExecute получает строку целиком: массив там пересобирается и портит кириллицу.
+$secure = Test-SecureCommandLine
+$plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine '1cv8' -Secure $secure -Secrets @($Password, $UserName)
+Write-Host "Running: 1cv8.exe $($plan.Display)"
+if ($plan.CommandFile) { Write-Host "Command file: $($plan.Projection)" }
+$proc = Start-Process -FilePath $V8Path -ArgumentList ($plan.Arguments -join ' ') -PassThru
 
 # --- Bounded early-exit check ---
 # The launch is a background GUI process, so we don't wait for completion. But a process
@@ -500,8 +596,16 @@ while ((Get-Date) -lt $deadline -and -not $proc.HasExited) {
     Start-Sleep -Milliseconds 200
 }
 if ($proc.HasExited) {
+    if ($plan.CommandFile) { Remove-PlatformLaunch $plan }
     Write-Host "Error: 1C:Enterprise exited immediately (code: $($proc.ExitCode))" -ForegroundColor Red
     if ($proc.ExitCode -ne 0) { exit $proc.ExitCode } else { exit 1 }
+}
+if ($plan.CommandFile) {
+    if ($proc.HasExited) {
+        Remove-PlatformLaunch $plan
+    } else {
+        Write-Host "[note] the /@ file stays until the platform has read it; stale 1c-secure-* dirs are removed on the next run" -ForegroundColor Yellow
+    }
 }
 Write-Host "PID: $($proc.Id)"
 Write-Host "1C:Enterprise launched" -ForegroundColor Green
