@@ -629,15 +629,15 @@ const FAMILIES = [
   // Прототип опционального /@-транспорта (issue #143): пока только в db-dump-cf.
   {
     name: 'platform: secure_command_line', py: 'secure_command_line_enabled', ps1: 'Test-SecureCommandLine',
-    variants: [{ id: 'base', authority: 'db-dump-cf', consumers: [] }],
+    variants: [{ id: 'base', authority: 'db-dump-cf', consumers: ['db-dump-dt', 'db-dump-xml'] }],
   },
   {
     name: 'platform: build_platform_launch', py: 'build_platform_launch', ps1: 'Build-PlatformLaunch',
-    variants: [{ id: 'base', authority: 'db-dump-cf', consumers: [] }],
+    variants: [{ id: 'base', authority: 'db-dump-cf', consumers: ['db-dump-dt', 'db-dump-xml'] }],
   },
   {
     name: 'platform: remove_platform_launch', py: 'remove_platform_launch', ps1: 'Remove-PlatformLaunch',
-    variants: [{ id: 'base', authority: 'db-dump-cf', consumers: [] }],
+    variants: [{ id: 'base', authority: 'db-dump-cf', consumers: ['db-dump-dt', 'db-dump-xml'] }],
   },
   // Списки ключей — не функции, но копируются так же: в них расхождение значит, что навык
   // маскирует не тот набор ключей. Варианты различаются набором ключей (хранилище, -Pwd).
