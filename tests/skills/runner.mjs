@@ -401,14 +401,86 @@ function buildArgs(skillConfig, caseData, workDir, inputFilePath, runtime) {
 
 // ─── Фейковая платформа ─────────────────────────────────────────────────────
 // Кейс объявляет ЛОГ и код возврата, а не механику запуска. Раннер сам кладёт .cmd или .sh
-// под текущую ОС, поэтому один кейс проверяется на обеих. Раньше каждый такой сценарий
-// приходилось дублировать -posix двойником, и забытый двойник означал дыру: у db-repo на
-// маке выполнялся 1 кейс из 12, и заметили это случайно.
-// Второй ответ — на проверку применимости расширения: навык запускает её ОТДЕЛЬНЫМ процессом
-// (в одной командной строке платформа выполнила бы только последнюю команду), поэтому фейк
-// отличает проверку по составу аргументов, а не по номеру вызова.
-const FAKE_PLATFORM_CMD = "@echo off\r\nrem SELF запоминаем ДО цикла: shift сдвигает и %0, после него %~dp0 указывает не на скрипт\r\nset SELF=%~dp0\r\nset KIND=main\r\n:loop\r\nif \"%~1\"==\"\" goto done\r\nif /i \"%~1\"==\"/Out\" set OUT=%~2\r\nif /i \"%~1\"==\"/CheckCanApplyConfigurationExtensions\" set KIND=check\r\nif /i \"%~1\"==\"/CheckConfig\" set KIND=check\r\nshift\r\ngoto loop\r\n:done\r\nLINGERif \"%KIND%\"==\"check\" if exist \"%SELF%log_check.txt\" (copy /y \"%SELF%log_check.txt\" \"%OUT%\" >nul & exit /b CHECKCODE)\r\ncopy /y \"%SELF%log.txt\" \"%OUT%\" >nul\r\nexit /b EXITCODE\r\n";
-const FAKE_PLATFORM_SH = "#!/bin/sh\n# Фейк платформы для *nix: вычитывает путь из /Out и кладёт туда готовый лог.\n# Значение /Out несёт кавычки ВНУТРИ токена (соглашение 1С, см. run_v8) — в batch их\n# снимает %~2, в sh их надо снять руками, иначе cp целится в имя с кавычками.\nSELF=$(dirname \"$0\")\nOUT=\"\"\nKIND=main\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"/CheckCanApplyConfigurationExtensions\" ] || [ \"$1\" = \"/CheckConfig\" ]; then\n    KIND=check\n  fi\n  if [ \"$1\" = \"/Out\" ]; then\n    OUT=\"$2\"\n    OUT=\"${OUT#\\\"}\"\n    OUT=\"${OUT%\\\"}\"\n  fi\n  shift\ndone\nLINGERif [ \"$KIND\" = check ] && [ -f \"$SELF/log_check.txt\" ]; then\n  cp \"$SELF/log_check.txt\" \"$OUT\"\n  exit CHECKCODE\nfi\ncp \"$SELF/log.txt\" \"$OUT\"\nexit EXITCODE\n";
+// под текущую ОС, поэтому один кейс проверяется на обеих. Второй ответ — на проверку
+// применимости расширения: навык запускает её ОТДЕЛЬНЫМ процессом (в одной командной строке
+// платформа выполнила бы только последнюю команду), поэтому фейк отличает проверку по составу
+// аргументов, а не по номеру вызова.
+//
+// Разбор общий (Node-хелпер): он же раскрывает опциональный /@-файл (issue #143) — иначе в
+// защищённом режиме argv содержит только /@"путь", и /Out фейку не виден. Кодировка файла —
+// как у платформы: windows-1251 на Windows, utf-8 на POSIX (spec.commandFileEncoding
+// переопределяет). Обёртки .cmd/.sh остаются точками входа.
+const FAKE_PLATFORM_HELPER = String.raw`import { readFileSync, copyFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+
+const SELF = dirname(fileURLToPath(import.meta.url));
+const EXITCODE = Number('@@EXIT@@');
+const CHECKCODE = Number('@@CHECK@@');
+const LINGER = Number('@@LINGER@@');
+const ECHOARGS = @@ECHO@@;
+const ENCODING = '@@ENC@@';
+
+// Разбиение командной строки 1С: пробел вне кавычек — разделитель, удвоенная кавычка
+// внутри значения — литеральная кавычка. Кавычки в токене снимаются.
+function splitLine(line) {
+  const out = [];
+  let cur = '';
+  let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+      else inQ = !inQ;
+    } else if (!inQ && (c === ' ' || c === '\t' || c === '\r' || c === '\n')) {
+      if (cur) { out.push(cur); cur = ''; }
+    } else {
+      cur += c;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function expand(argv) {
+  const out = [];
+  for (const a of argv) {
+    if (!a.startsWith('/@')) { out.push(a); continue; }
+    let file = a.slice(2);
+    if (file.length > 1 && file[0] === '"' && file[file.length - 1] === '"') file = file.slice(1, -1);
+    out.push(...splitLine(new TextDecoder(ENCODING).decode(readFileSync(file))));
+  }
+  return out;
+}
+
+const args = expand(process.argv.slice(2));
+if (ECHOARGS) console.log('ARGS: ' + args.join(' '));
+let out = '';
+let kind = 'main';
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '/Out') out = args[i + 1] || '';
+  if (args[i] === '/CheckCanApplyConfigurationExtensions' || args[i] === '/CheckConfig') kind = 'check';
+}
+if (LINGER > 0) {
+  spawn(process.execPath, ['-e', 'setTimeout(()=>{},' + (LINGER * 1000) + ')'],
+        { detached: true, stdio: 'inherit' }).unref();
+}
+// /Out может отсутствовать (например, при создании стаб-базы): старый фейк копировал
+// в пустое имя, получал ошибку copy и всё равно возвращал код — сохраняем эту терпимость.
+if (kind === 'check' && existsSync(join(SELF, 'log_check.txt'))) {
+  if (out) copyFileSync(join(SELF, 'log_check.txt'), out);
+  process.exit(CHECKCODE);
+}
+if (out) copyFileSync(join(SELF, 'log.txt'), out);
+process.exit(EXITCODE);
+`;
+
+function fakeWrapper(isWin) {
+  return isWin
+    ? `@echo off\r\n"${process.execPath}" "%~dp0fake-platform.mjs" %*\r\nexit /b %ERRORLEVEL%\r\n`
+    : `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/fake-platform.mjs" "$@"\n`;
+}
 
 function writeFakePlatform(workDir, spec) {
   const isWin = process.platform === 'win32';
@@ -420,15 +492,16 @@ function writeFakePlatform(workDir, spec) {
   // каналы вывода: так ведёт себя crashpad_handler платформы 8.5 (#128). Навык обязан ждать
   // выхода платформы, а не закрытия канала.
   const linger = Number.isInteger(spec.linger) ? spec.linger : 0;
-  const lingerLine = !linger ? ''
-    : isWin ? `start "" /b ping -n ${linger + 1} 127.0.0.1 >nul\r\n`
-    : `sleep ${linger} &\n`;
-  const body = (isWin ? FAKE_PLATFORM_CMD : FAKE_PLATFORM_SH)
-    .replaceAll('LINGER', lingerLine)
-    .replaceAll('EXITCODE', String(code))
-    .replaceAll('CHECKCODE', String(checkCode));
+  const enc = spec.commandFileEncoding || (isWin ? 'windows-1251' : 'utf-8');
+  const helper = FAKE_PLATFORM_HELPER
+    .replaceAll('@@EXIT@@', String(code))
+    .replaceAll('@@CHECK@@', String(checkCode))
+    .replaceAll('@@LINGER@@', String(linger))
+    .replaceAll('@@ECHO@@', spec.echoArgs ? 'true' : 'false')
+    .replaceAll('@@ENC@@', enc);
+  writeFileSync(join(workDir, 'fake-platform.mjs'), helper, 'utf8');
   const exe = join(workDir, isWin ? 'fake.cmd' : 'fake.sh');
-  writeFileSync(exe, body, 'utf8');
+  writeFileSync(exe, fakeWrapper(isWin), 'utf8');
   // Бит исполнения: на *nix навык запускает платформу через exec, без +x фейк не стартует.
   if (!isWin) chmodSync(exe, 0o755);
   // Лог пишется как есть — вместе с BOM и CRLF, если кейс их объявил: /Out платформы
@@ -441,6 +514,18 @@ function writeFakePlatform(workDir, spec) {
     mkdirSync(ib, { recursive: true });
     writeFileSync(join(ib, '1Cv8.1CD'), 'stub', 'utf8');
   }
+}
+
+// expect.commandFileRemoved: после выхода навыка /@-файла и его приватного каталога быть не
+// должно. Путь берём из строки «Running:» — в кавычках на Windows, без них на POSIX.
+function checkCommandFileRemoved(stdout) {
+  const m = /\/@"([^"]+)"|\/@(\S+)/.exec(stdout);
+  const file = m && (m[1] || m[2]);
+  if (!file) return 'commandFileRemoved: no /@ command file in stdout';
+  if (existsSync(file)) return `commandFileRemoved: ${file} still exists`;
+  const dir = dirname(file);
+  if (existsSync(dir)) return `commandFileRemoved: ${dir} still exists`;
+  return null;
 }
 
 // ─── Snapshot normalization ─────────────────────────────────────────────────
@@ -526,7 +611,7 @@ function checkFileContains(workDir, spec, expectPresent) {
 // поэтому он ошибка, а не игнор.
 const KNOWN_EXPECT_KEYS = new Set([
   'files', 'filesAbsent', 'stdoutContains', 'stdoutNotContains', 'stderrContains', 'stderrNotContains', 'preserves',
-  'fileContains', 'fileNotContains', 'filesEqual', 'maxDurationMs',
+  'fileContains', 'fileNotContains', 'filesEqual', 'maxDurationMs', 'commandFileRemoved',
 ]);
 
 // Сверка stderr (expectError, stderrContains/NotContains) без переводов строк: PS 5.1 режет
@@ -1036,6 +1121,10 @@ async function runCaseAsync(testCase, opts) {
           if (stdout.includes(substPlaceholders(needle, workDir))) errors.push(`stdout unexpectedly contains "${needle}"`);
         }
       }
+      if (caseData.expect?.commandFileRemoved) {
+        const err = checkCommandFileRemoved(stdout);
+        if (err) errors.push(err);
+      }
       // Предупреждение — не отказ: навык печатает его в stderr и продолжает работу. Без
       // отдельного ключа такой кейс проверял бы только exit 0, то есть молчание вместо текста.
       if (caseData.expect?.stderrContains) {
@@ -1289,6 +1378,10 @@ function runCase(testCase, opts) {
         for (const needle of needles) {
           if (stdout.includes(substPlaceholders(needle, workDir))) errors.push(`stdout unexpectedly contains "${needle}"`);
         }
+      }
+      if (caseData.expect?.commandFileRemoved) {
+        const err = checkCommandFileRemoved(stdout);
+        if (err) errors.push(err);
       }
       // Предупреждение — не отказ: навык печатает его в stderr и продолжает работу. Без
       // отдельного ключа такой кейс проверял бы только exit 0, то есть молчание вместо текста.

@@ -1,0 +1,49 @@
+{
+  "name": "secureCommandLine: команда уходит в /@-файл, в argv — только путь",
+  "cwd": "workDir",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": ".v8-project.json",
+        "content": {
+          "v8path": "{fakePlatform}",
+          "databases": [
+            {
+              "id": "t",
+              "name": "t",
+              "type": "file",
+              "path": "{workDir}/ib",
+              "secureCommandLine": true
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-OutputFile",
+    "{workDir}/out.cf"
+  ],
+  "fakePlatform": {
+    "log": "ok",
+    "exit": 1,
+    "echoArgs": true
+  },
+  "expect": {
+    "stdoutContains": [
+      "Running: 1cv8.exe /@",
+      "Command file: DESIGNER",
+      "ARGS: DESIGNER /F"
+    ],
+    "stdoutNotContains": [
+      "Running: 1cv8.exe DESIGNER"
+    ],
+    "commandFileRemoved": true
+  },
+  "expectError": true,
+  "noSnapshot": "проверяется транспорт: /@-файл, маскированная проекция, раскрытие фейком и уборка"
+}
