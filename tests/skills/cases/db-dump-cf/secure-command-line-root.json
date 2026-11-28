@@ -36,7 +36,7 @@
   "expect": {
     "stdoutContains": [
       "Running: 1cv8.exe /@",
-      "Command file: DESIGNER",
+      "Command: DESIGNER",
       "ARGS: DESIGNER /F"
     ],
     "commandFileRemoved": true

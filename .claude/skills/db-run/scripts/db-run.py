@@ -5,6 +5,7 @@
 import argparse
 import glob
 import json
+import locale
 import os
 import re
 import shutil
@@ -406,10 +407,21 @@ def quote_text(value):
 
 
 def v8_value(value):
-    """A value for the 1cv8 command line. On Windows the line is joined here verbatim (see
-    main), so the value is framed; on POSIX it goes as its own argv element, unframed. A quote
-    inside is doubled on both: 1cv8 parses quotes inside an argv element too."""
-    return quote_text(value) if os.name == "nt" else str(value).replace('"', '""')
+    """A value in 1C command-line syntax: framed in quotes, an inner quote doubled. Windows joins
+    the line verbatim; on POSIX the framing quotes are stripped for argv (strip_framing_quotes).
+    The /@ file, when secureCommandLine is on, keeps the framed form — it is 1C syntax there."""
+    return quote_text(value)
+
+
+def strip_framing_quotes(a):
+    """Снять с токена один слой обрамляющих кавычек для POSIX argv. Склеенные ключи
+    (/N"user") теряют только кавычки значения; кавычка внутри значения уже удвоена."""
+    if len(a) > 1 and a[0] == '"' and a[-1] == '"':
+        return a[1:-1]
+    if a[0:1] == "/" and a[-1:] == '"' and '"' in a[:-1]:
+        i = a.index('"')
+        return a[:i] + a[i + 1:-1]
+    return a
 
 
 def secure_command_line_enabled(args):
@@ -473,8 +485,8 @@ def build_platform_launch(platform_path, arguments, engine, secure):
         elif not d.isascii() or " " in d:
             raise RuntimeError("the /@ path must be ASCII without spaces: %s" % d)
         file = os.path.join(d, "command.txt")
-        enc = "cp1251" if os.name == "nt" else "utf-8"
-        data = line.encode(enc)  # strict: a cp1251 UnicodeEncodeError is meaningful
+        enc = locale.getpreferredencoding(False) if os.name == "nt" else "utf-8"
+        data = line.encode(enc)  # strict: a UnicodeEncodeError of the ANSI codepage is meaningful
         fd = os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -483,8 +495,8 @@ def build_platform_launch(platform_path, arguments, engine, secure):
                 raise RuntimeError("read-back differs from the command built")
     except Exception as e:
         shutil.rmtree(d, ignore_errors=True)
-        hint = (" It is written in cp1251 on Windows, so a password, path or comment outside "
-                "cp1251 cannot be used." if os.name == "nt" else "")
+        hint = (" It is written in the system ANSI codepage on Windows, so a password, path "
+                "or comment outside it cannot be used." if os.name == "nt" else "")
         print("Error: cannot prepare the /@ file: %s.%s Disable secureCommandLine for this base "
               "or change the value." % (e, hint))
         sys.exit(1)
@@ -602,7 +614,7 @@ def main():
         arguments.extend(["/URL", v8_value(args.URL)])
 
     arguments.append("/DisableStartupDialogs")
-    arguments.extend(quote_if_needed(a) if os.name == "nt" else a for a in extra_args)
+    arguments.extend(quote_if_needed(a) for a in extra_args)
 
     # --- Execute (background) ---
     # Redact the password/user before printing the command line — never leak secrets.
@@ -610,13 +622,19 @@ def main():
     plan = build_platform_launch(v8path, arguments, engine, secure)
     print(f"Running: 1cv8.exe {plan['display']}")
     if plan["command_file"]:
-        print(f"Command file: {plan['projection']}")
+        print(f"Command: {plan['projection']}")
     # On Windows list2cmdline would turn a quote inside a value into «\\"», which 1cv8 does not
     # read (замер 2026-11-14) — the command line is handed over ready-made, as in run_v8.
-    if os.name == "nt":
-        proc = subprocess.Popen('"' + v8path + '" ' + " ".join(plan["arguments"]))
-    else:
-        proc = subprocess.Popen([v8path] + plan["arguments"])
+    try:
+        if os.name == "nt":
+            proc = subprocess.Popen('"' + v8path + '" ' + " ".join(plan["arguments"]))
+        else:
+            proc = subprocess.Popen([v8path] + [strip_framing_quotes(a) for a in plan["arguments"]])
+    except Exception as e:
+        if plan["command_file"]:
+            remove_platform_launch(plan)
+        print(f"Error: cannot start 1C:Enterprise: {e}")
+        sys.exit(1)
 
     # --- Bounded early-exit check ---
     # The launch is a background GUI process, so we don't wait for completion. But a process

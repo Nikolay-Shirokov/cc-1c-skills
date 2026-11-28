@@ -11,6 +11,7 @@
 import argparse
 import glob
 import json
+import locale
 import os
 import random
 import re
@@ -51,7 +52,7 @@ V8_BATCH_KEYS = [
 ]
 
 IBCMD_OWNED_KEYS = []
-V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N", "/ConfigurationRepositoryP", "-User", "-Pwd"]
+V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N", "/ConfigurationRepositoryN", "/ConfigurationRepositoryP", "-User", "-Pwd"]
 IBCMD_SECRET_KEYS = []
 
 # Известные ключи хранилища — всё, что начинается с /ConfigurationRepository и не совпало с ними,
@@ -1079,8 +1080,8 @@ def build_platform_launch(platform_path, arguments, engine, secure):
         elif not d.isascii() or " " in d:
             raise RuntimeError("the /@ path must be ASCII without spaces: %s" % d)
         file = os.path.join(d, "command.txt")
-        enc = "cp1251" if os.name == "nt" else "utf-8"
-        data = line.encode(enc)  # strict: a cp1251 UnicodeEncodeError is meaningful
+        enc = locale.getpreferredencoding(False) if os.name == "nt" else "utf-8"
+        data = line.encode(enc)  # strict: a UnicodeEncodeError of the ANSI codepage is meaningful
         fd = os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -1089,8 +1090,8 @@ def build_platform_launch(platform_path, arguments, engine, secure):
                 raise RuntimeError("read-back differs from the command built")
     except Exception as e:
         shutil.rmtree(d, ignore_errors=True)
-        hint = (" It is written in cp1251 on Windows, so a password, path or comment outside "
-                "cp1251 cannot be used." if os.name == "nt" else "")
+        hint = (" It is written in the system ANSI codepage on Windows, so a password, path "
+                "or comment outside it cannot be used." if os.name == "nt" else "")
         print("Error: cannot prepare the /@ file: %s.%s Disable secureCommandLine for this base "
               "or change the value." % (e, hint))
         sys.exit(1)
@@ -1377,7 +1378,7 @@ def main():
         plan = build_platform_launch(v8path, arguments, "1cv8", secure)
         print(f"Running: 1cv8.exe {plan['display']}")
         if plan["command_file"]:
-            print(f"Command file: {plan['projection']}")
+            print(f"Command: {plan['projection']}")
         try:
             result = run_v8(v8path, plan["arguments"])
         finally:

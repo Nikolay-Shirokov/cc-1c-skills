@@ -296,7 +296,7 @@ $script:IbcmdOwnedKeys = @(
     '--import', '--export', '--apply', '--force', '--create-database',
     '--user', '--password'
 )
-$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N', '/ConfigurationRepositoryP')
+$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N', '/ConfigurationRepositoryN', '/ConfigurationRepositoryP')
 $script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd', '--user')
 
 function Test-ArgKeyMatch {
@@ -606,7 +606,8 @@ function Build-PlatformLaunch {
             'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
         $acl.AddAccessRule($rule)
         Set-Acl -Path $dir -AclObject $acl
-        $enc = [System.Text.Encoding]::GetEncoding(1251,
+        $enc = [System.Text.Encoding]::GetEncoding(
+            [System.Text.Encoding]::Default.CodePage,
             [System.Text.EncoderFallback]::ExceptionFallback,
             [System.Text.DecoderFallback]::ExceptionFallback)
         $file = Join-Path $dir 'command.txt'
@@ -616,7 +617,7 @@ function Build-PlatformLaunch {
         }
     } catch {
         Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
-        Write-Host "Error: cannot prepare the /@ file: $($_.Exception.Message). It is written in cp1251 on Windows, so a password, path or comment outside cp1251 cannot be used. Disable secureCommandLine for this base or change the value." -ForegroundColor Red
+        Write-Host "Error: cannot prepare the /@ file: $($_.Exception.Message). It is written in the system ANSI codepage on Windows, so a password, path or comment outside it cannot be used. Disable secureCommandLine for this base or change the value." -ForegroundColor Red
         exit 1
     }
     $token = '/@"' + $file + '"'
@@ -1242,7 +1243,7 @@ try {
     # --- Execute ---
     $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine $engine -Secure $secure
     Write-Host "Running: 1cv8.exe $($plan.Display)"
-    if ($plan.CommandFile) { Write-Host "Command file: $($plan.Projection)" }
+    if ($plan.CommandFile) { Write-Host "Command: $($plan.Projection)" }
     try {
         $__v8 = Invoke-PlatformProcess $V8Path $plan.Arguments -PreQuoted
         $exitCode = $__v8.ExitCode

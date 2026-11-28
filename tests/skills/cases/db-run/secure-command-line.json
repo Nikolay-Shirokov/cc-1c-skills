@@ -18,6 +18,18 @@
           ]
         }
       }
+    },
+    {
+      "writeFile": {
+        "path": "fake.cmd",
+        "content": "@echo off\r\nexit /b 0\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "fake.sh",
+        "content": "#!/bin/sh\nexit 0\n"
+      }
     }
   ],
   "args_extra": [
@@ -32,13 +44,12 @@
   ],
   "fakePlatform": {
     "log": "",
-    "exit": 0,
-    "echoArgs": true
+    "exit": 0
   },
   "expect": {
     "stdoutContains": [
       "Running: 1cv8.exe /@",
-      "Command file: ENTERPRISE",
+      "Command: ENTERPRISE",
       "/P***"
     ],
     "stdoutNotContains": [

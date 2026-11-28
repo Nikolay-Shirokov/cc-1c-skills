@@ -41,7 +41,7 @@
     ],
     "stdoutNotContains": [
       "Running: 1cv8.exe /@",
-      "Command file:"
+      "Command:"
     ]
   },
   "expectError": true,

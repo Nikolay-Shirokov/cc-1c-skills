@@ -424,7 +424,8 @@ function Build-PlatformLaunch {
             'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
         $acl.AddAccessRule($rule)
         Set-Acl -Path $dir -AclObject $acl
-        $enc = [System.Text.Encoding]::GetEncoding(1251,
+        $enc = [System.Text.Encoding]::GetEncoding(
+            [System.Text.Encoding]::Default.CodePage,
             [System.Text.EncoderFallback]::ExceptionFallback,
             [System.Text.DecoderFallback]::ExceptionFallback)
         $file = Join-Path $dir 'command.txt'
@@ -434,7 +435,7 @@ function Build-PlatformLaunch {
         }
     } catch {
         Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
-        Write-Host "Error: cannot prepare the /@ file: $($_.Exception.Message). It is written in cp1251 on Windows, so a password, path or comment outside cp1251 cannot be used. Disable secureCommandLine for this base or change the value." -ForegroundColor Red
+        Write-Host "Error: cannot prepare the /@ file: $($_.Exception.Message). It is written in the system ANSI codepage on Windows, so a password, path or comment outside it cannot be used. Disable secureCommandLine for this base or change the value." -ForegroundColor Red
         exit 1
     }
     $token = '/@"' + $file + '"'
@@ -566,8 +567,14 @@ $arguments += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
 $secure = Test-SecureCommandLine
 $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine '1cv8' -Secure $secure
 Write-Host "Running: 1cv8.exe $($plan.Display)"
-if ($plan.CommandFile) { Write-Host "Command file: $($plan.Projection)" }
-$proc = Start-Process -FilePath $V8Path -ArgumentList ($plan.Arguments -join ' ') -PassThru
+if ($plan.CommandFile) { Write-Host "Command: $($plan.Projection)" }
+try {
+    $proc = Start-Process -FilePath $V8Path -ArgumentList ($plan.Arguments -join ' ') -PassThru
+} catch {
+    Remove-PlatformLaunch $plan
+    Write-Host "Error: cannot start 1C:Enterprise: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
 
 # --- Bounded early-exit check ---
 # The launch is a background GUI process, so we don't wait for completion. But a process

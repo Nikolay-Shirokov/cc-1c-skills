@@ -57,7 +57,8 @@
   "expect": {
     "stdoutContains": [
       "Running: 1cv8.exe /@",
-      "Command file: DESIGNER",
+      "Command: DESIGNER",
+      "/ConfigurationRepositoryN***",
       "/ConfigurationRepositoryP***",
       "ARGS: DESIGNER"
     ],

@@ -38,6 +38,7 @@
   "expect": {
     "stdoutContains": [
       "ARGS: DESIGNER",
+      "/ConfigurationRepositoryN***",
       "/ConfigurationRepositoryN\"Адм \"\"главный\"\"\" /ConfigurationRepositoryP\"r\"\"p\" /ConfigurationRepositoryAddUser -User \"Иванов \"\"И\"\"\" -Pwd \"a\"\"b\"",
       "/ConfigurationRepositoryP*** /ConfigurationRepositoryAddUser -User *** -Pwd *** -Rights"
     ]
