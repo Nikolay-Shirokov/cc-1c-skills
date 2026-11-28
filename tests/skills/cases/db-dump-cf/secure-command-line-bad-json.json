@@ -1,0 +1,36 @@
+{
+  "name": "Битый .v8-project.json: понятная ошибка до запуска платформы",
+  "cwd": "workDir",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": ".v8-project.json",
+        "content": "{ не json"
+      }
+    }
+  ],
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-OutputFile",
+    "{workDir}/out.cf"
+  ],
+  "fakePlatform": {
+    "log": "ok",
+    "exit": 1,
+    "echoArgs": true
+  },
+  "expect": {
+    "stdoutContains": [
+      "Error: cannot parse"
+    ],
+    "stdoutNotContains": [
+      "Running:",
+      "ARGS:"
+    ]
+  },
+  "expectError": true,
+  "noSnapshot": "проверяется жёсткая ошибка на битом конфиге: платформа не запускается"
+}

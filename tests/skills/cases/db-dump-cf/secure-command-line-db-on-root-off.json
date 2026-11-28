@@ -1,0 +1,47 @@
+{
+  "name": "secureCommandLine базы включает /@ даже при false в корне",
+  "cwd": "workDir",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": ".v8-project.json",
+        "content": {
+          "v8path": "{fakePlatform}",
+          "secureCommandLine": false,
+          "databases": [
+            {
+              "id": "t",
+              "name": "t",
+              "type": "file",
+              "path": "{workDir}/ib",
+              "secureCommandLine": true
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-OutputFile",
+    "{workDir}/out.cf"
+  ],
+  "fakePlatform": {
+    "log": "ok",
+    "exit": 1,
+    "echoArgs": true
+  },
+  "expect": {
+    "stdoutContains": [
+      "Running: 1cv8.exe /@",
+      "Command file: DESIGNER",
+      "ARGS: DESIGNER /F"
+    ],
+    "commandFileRemoved": true
+  },
+  "expectError": true,
+  "noSnapshot": "проверяется приоритет: true у базы сильнее false в корне"
+}
