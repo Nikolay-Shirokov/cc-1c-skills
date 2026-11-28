@@ -589,6 +589,67 @@ const FAMILIES = [
           'db-load-xml', 'db-repo', 'db-update', 'epf-build', 'epf-dump', 'db-cfe-admin'] },
     ],
   },
+  // ─── обвязка запуска платформы и маскировка: копии были без гарда ──────────
+  // Initialize-PlatformProcess (встроенный C#) и run_platform_process — нижний слой запуска;
+  // расхождение здесь означает разное поведение портов на одном и том же сценарии.
+  {
+    name: 'platform: initialize_process', py: null, ps1: 'Initialize-PlatformProcess',
+    variants: [
+      // db-run запускает Предприятие через Start-Process: захват вывода и stdin ему не нужны.
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-repo', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  {
+    name: 'platform: run_platform_process', py: 'run_platform_process', ps1: null,
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-repo', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  {
+    name: 'platform: run_ibcmd', py: 'run_ibcmd', ps1: null,
+    variants: [
+      // db-repo работает только через 1cv8: у хранилища нет режима ibcmd.
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  {
+    name: 'platform: format_args_for_display', py: 'format_args_for_display', ps1: 'Format-ArgsForDisplay',
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-repo', 'db-run', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  // Списки ключей — не функции, но копируются так же: в них расхождение значит, что навык
+  // маскирует не тот набор ключей. Варианты различаются набором ключей (хранилище, -Pwd).
+  {
+    name: 'platform: V8 secret keys', kind: 'const', py: 'V8_SECRET_KEYS', ps1: 'V8SecretKeys',
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-dump-cf', 'db-dump-dt', 'db-load-cf', 'db-load-dt', 'db-run', 'epf-build', 'epf-dump'] },
+      { id: 'repository', authority: 'db-update',
+        why: 'навыки хранилища маскируют ещё и /ConfigurationRepositoryP',
+        consumers: ['db-cfe-admin', 'db-dump-xml', 'db-load-git', 'db-load-xml'] },
+      { id: 'repository-pwd', authority: 'db-repo',
+        why: 'db-repo добавляет -Pwd — пароль пользователя хранилища',
+        consumers: [] },
+    ],
+  },
+  {
+    name: 'platform: ibcmd secret keys', kind: 'const', py: 'IBCMD_SECRET_KEYS', ps1: 'IbcmdSecretKeys',
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-run', 'db-update', 'epf-build', 'epf-dump'] },
+      { id: 'empty', authority: 'db-repo', why: 'db-repo не запускает ibcmd', consumers: [] },
+    ],
+  },
   {
     name: 'platform: decode_platform_bytes', py: 'decode_platform_bytes', ps1: 'ConvertFrom-PlatformBytes',
     variants: [
@@ -1251,9 +1312,55 @@ function copiesOf(index, skill, lang, name) {
   return index.get(`${skill}|${lang}`)?.get(name) || [];
 }
 
+// ─── Индекс констант (списки секретных ключей) ──────────────────────────────
+// Присваивание верхнего уровня: `$script:V8SecretKeys = @(...)` / `V8_SECRET_KEYS = [...]`.
+// Значение — одна строка, поэтому тело = эта строка; многострочные присваивания здесь не живут.
+function extractConsts(text, lang) {
+  const out = new Map();
+  const re = lang === 'py'
+    ? /^([A-Z_][A-Z0-9_]*)\s*=\s*(.+)$/
+    : /^\$script:([A-Za-z_]\w*)\s*=\s*(.+)$/;
+  for (const line of text.split('\n')) {
+    const m = re.exec(line);
+    if (m && !out.has(m[1])) out.set(m[1], [line]);
+  }
+  return out;
+}
+
+function buildConstIndex() {
+  const index = new Map();
+  for (const skill of readdirSync(SKILLS)) {
+    const dir = join(SKILLS, skill, 'scripts');
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir)) {
+      const lang = file.endsWith('.py') ? 'py' : file.endsWith('.ps1') ? 'ps1' : null;
+      if (!lang) continue;
+      const text = readFileSync(join(dir, file), 'utf8').replace(/^﻿/, '');
+      const key = `${skill}|${lang}`;
+      const acc = index.get(key) || new Map();
+      for (const [n, b] of extractConsts(text, lang)) {
+        acc.set(n, [...(acc.get(n) || []), { file, body: b }]);
+      }
+      index.set(key, acc);
+    }
+  }
+  return index;
+}
+
+function constCopiesOf(index, skill, lang, name) {
+  return index.get(`${skill}|${lang}`)?.get(name) || [];
+}
+
+// Сигнатуру не отбрасываем: у константы значима вся строка, включая имя.
+function hashConst(body) {
+  const sig = body.map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
+  return createHash('md5').update(sig.join(' ').replace(/\s+/g, ' ')).digest('hex').slice(0, 8);
+}
+
 // ─── Проверка ───────────────────────────────────────────────────────────────
 
 const index = buildIndex();
+const constIndex = buildConstIndex();
 const errors = [];
 const warns = [];
 
@@ -1277,6 +1384,7 @@ for (const family of FAMILIES) {
   for (const lang of ['py', 'ps1']) {
     const fnName = family[lang];
     if (!fnName) continue;
+    const isConst = family.kind === 'const';
     const effective = variantsFor(family, lang);
     const declared = new Set(effective.flatMap((e) => e.members));
 
@@ -1285,9 +1393,12 @@ for (const family of FAMILIES) {
     for (const { v, members } of effective) {
       const hashes = new Map(); // `${skill}` или `${skill} (${file})` -> хеш
       for (const skill of members) {
-        const copies = copiesOf(index, skill, lang, fnName);
+        const copies = isConst
+          ? constCopiesOf(constIndex, skill, lang, fnName)
+          : copiesOf(index, skill, lang, fnName);
         if (!copies.length) {
-          errors.push(`${family.name} [${lang}]: ${skill} объявлен в варианте '${v.id}', но функции ${fnName} в нём нет`);
+          const what = isConst ? 'константы' : 'функции';
+          errors.push(`${family.name} [${lang}]: ${skill} объявлен в варианте '${v.id}', но ${what} ${fnName} в нём нет`);
           continue;
         }
         for (const { file, body } of copies) {
@@ -1295,7 +1406,8 @@ for (const family of FAMILIES) {
           // его скрипты — такие же копии и сверяются наравне.
           const main = file.startsWith(`${skill}.`);
           const label = main ? skill : `${skill} (${file})`;
-          hashes.set(label, { hash: hashBody(body, lang), main, skill });
+          const hash = isConst ? hashConst(body) : hashBody(body, lang);
+          hashes.set(label, { hash, main, skill });
         }
       }
       const authorityHash = hashes.get(v.authority)?.hash;
@@ -1317,19 +1429,21 @@ for (const family of FAMILIES) {
       seen.set(h, id);
     }
 
-    // 3. Навык содержит функцию, но в реестре не объявлен — новая копия проехала мимо.
-    for (const [key, fns] of index) {
+    // 3. Навык содержит функцию/константу, но в реестре не объявлен — новая копия проехала мимо.
+    for (const [key, fns] of (isConst ? constIndex : index)) {
       const [skill, l] = key.split('|');
       if (l !== lang || declared.has(skill) || !fns.has(fnName)) continue;
       errors.push(`${family.name} [${lang}]: ${skill} содержит ${fnName}, но в реестре не объявлен`);
     }
 
     // 4. Копия обязана быть не только ИДЕНТИЧНОЙ, но и РАЗРЕШИМОЙ: всё, что её тело зовёт,
+    // (для констант проверка неприменима — они ничего не вызывают).
     // должно быть определено в том же навыке. Иначе получаем вызов несуществующей функции —
     // в PowerShell это тихий ложный успех (CommandNotFoundException, но код возврата 0),
     // а в python трейсбек, то есть ещё и расхождение потоков ошибок между портами.
     // Что считать «вызовом своей функции»: имя, определённое в НАВЫКЕ-ЭТАЛОНЕ. Командлеты и
     // встроенные функции в эталоне не определены, поэтому список исключений не нужен.
+    if (isConst) continue;
     for (const { v, members } of effective) {
       const authorityFns = index.get(`${v.authority}|${lang}`);
       if (!authorityFns) continue;
