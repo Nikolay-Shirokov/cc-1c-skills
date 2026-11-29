@@ -1,0 +1,27 @@
+{
+  "name": "itemsViewMode на table/chart не эмитится — XSD и платформа его там отвергают; на группе остаётся",
+  "params": { "outputPath": "Template.xml" },
+  "input": {
+    "dataSets": [{
+      "name": "Основной",
+      "query": "ВЫБРАТЬ Т.Поле1 ИЗ Регистр КАК Т",
+      "fields": ["Поле1: decimal(10,0)"]
+    }],
+    "settingsVariants": [{
+      "name": "Основной",
+      "settings": {
+        "selection": ["Поле1"],
+        "structure": [
+          { "type": "group", "groupBy": ["Поле1"], "itemsViewMode": "Normal" },
+          { "type": "table", "name": "Таблица", "groupBy": ["Поле1"], "columnsViewMode": "Normal", "rowsViewMode": "Normal", "itemsViewMode": "Normal" },
+          { "type": "chart", "name": "Диаграмма", "groupBy": ["Поле1"], "pointsViewMode": "Normal", "seriesViewMode": "Normal", "itemsViewMode": "Normal" }
+        ]
+      }
+    }]
+  },
+  "validatePath": "Template.xml",
+  "expect": {
+    "files": ["Template.xml"],
+    "fileContains": [{ "file": "Template.xml", "text": ["<dcsset:itemsViewMode>Normal</dcsset:itemsViewMode>"] }]
+  }
+}

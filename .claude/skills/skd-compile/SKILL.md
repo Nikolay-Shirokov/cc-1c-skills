@@ -102,8 +102,10 @@ powershell.exe -NoProfile -File "${CLAUDE_SKILL_DIR}/scripts/skd-compile.ps1" -V
 
 Роли (shorthand или объект):
 
-- `@`-флаги: `@dimension`, `@account`, `@balance`, `@period`, `@required`, `@autoOrder`, `@ignoreNullValues`
-- KV: `balanceGroupName`, `balanceType` (`OpeningBalance`/`ClosingBalance`), `parentDimension`, `accountTypeExpression`, `expression`, `orderType` (`Asc`/`Desc`), `periodNumber`, `periodType`
+- `@`-флаги: `@dimension`, `@account`, `@balance`, `@period`, `@required`, `@ignoreNullValues`
+- KV: `balanceGroupName`, `balanceType` (`OpeningBalance`/`ClosingBalance`), `parentDimension`, `accountTypeExpression`, `periodNumber`, `periodType`
+
+`autoOrder`, `expression`, `orderType` — не дети роли, а поля `orderExpression`; в роль их писать нельзя (платформа отвергает загрузку).
 
 ```
 "Сумма: decimal(15,2) @balance balanceGroupName=Сумма balanceType=OpeningBalance"

@@ -1,4 +1,4 @@
-# skd-edit v1.51 — Atomic 1C DCS editor (Python port)
+# skd-edit v1.52 — Atomic 1C DCS editor (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import json
@@ -1259,13 +1259,20 @@ def patch_mltext_ru(raw_outer_xml, new_ru_text, indent):
 def build_role_xml(roles, indent):
     if not roles:
         return ""
-    lines = [f"{indent}<role>"]
+    # Дети <role> — в порядке XSD DataSetFieldRole, как переставляет платформа
+    role_map = {}
     for role in roles:
         if role == "period":
-            lines.append(f"{indent}\t<dcscom:periodNumber>1</dcscom:periodNumber>")
-            lines.append(f"{indent}\t<dcscom:periodType>Main</dcscom:periodType>")
+            role_map.setdefault("periodNumber", "1")
+            role_map.setdefault("periodType", "Main")
         else:
-            lines.append(f"{indent}\t<dcscom:{role}>true</dcscom:{role}>")
+            role_map.setdefault(role, "true")
+    lines = [f"{indent}<role>"]
+    for k in XSD_CHILD_ORDER['DataSetFieldRole']:
+        if k in role_map:
+            lines.append(f"{indent}\t<dcscom:{k}>{esc_xml_text(role_map.pop(k))}</dcscom:{k}>")
+    for k, v in role_map.items():  # неизвестные имена — в конце, в порядке ввода
+        lines.append(f"{indent}\t<dcscom:{k}>{esc_xml_text(v)}</dcscom:{k}>")
     lines.append(f"{indent}</role>")
     return "\n".join(lines)
 
@@ -1440,16 +1447,19 @@ def build_param_fragment(parsed, indent):
             for vl in build_param_value_xml(parsed.get("type", ""), parsed["value"], f"{i}\t"):
                 lines.append(vl)
 
+    # Порядок XSD Parameter: useRestriction, availableValue*, valueListAllowed, availableAsField, use
     if parsed.get("hidden"):
         lines.append(f"{i}\t<useRestriction>true</useRestriction>")
-        lines.append(f"{i}\t<availableAsField>false</availableAsField>")
-
-    if vla:
-        lines.append(f"{i}\t<valueListAllowed>true</valueListAllowed>")
 
     for av in parsed.get("availableValues", []) or []:
         for l in build_available_value_fragment(av, parsed.get("type", ""), f"{i}\t"):
             lines.append(l)
+
+    if vla:
+        lines.append(f"{i}\t<valueListAllowed>true</valueListAllowed>")
+
+    if parsed.get("hidden"):
+        lines.append(f"{i}\t<availableAsField>false</availableAsField>")
 
     if parsed.get("always"):
         lines.append(f"{i}\t<use>Always</use>")
@@ -2168,6 +2178,22 @@ def resolve_variant_settings():
 # поэтому новый узел встаёт перед первым соседом, который по схеме идёт позже. Ключ — вид
 # контейнера: settings, поле набора или xsi:type элемента структуры (без xsi:type — группа).
 XSD_CHILD_ORDER = {
+    'DataCompositionSchema': ['dataSource', 'dataSet', 'dataSetLink', 'calculatedField', 'totalField', 'parameter',
+                              'nestedSchema', 'template', 'fieldTemplate', 'groupTemplate', 'groupHeaderTemplate',
+                              'totalFieldsTemplate', 'defaultSettings', 'settingsVariant'],
+    'Parameter': ['name', 'title', 'valueType', 'value', 'useRestriction', 'expression', 'availableValue',
+                  'valueListAllowed', 'availableAsField', 'functionalOptionsParameter', 'inputParameters',
+                  'denyIncompleteValues', 'use'],
+    'selection': ['item', 'viewMode', 'userSettingID', 'userSettingPresentation'],
+    'filter': ['item', 'viewMode', 'userSettingID', 'userSettingPresentation'],
+    'order': ['item', 'viewMode', 'userSettingID', 'userSettingPresentation'],
+    'conditionalAppearance': ['item', 'viewMode', 'userSettingID', 'userSettingPresentation'],
+    'DataSetQuery': ['name', 'field', 'dataSource', 'query', 'autoFillFields', 'useQueryGroupIfPossible'],
+    'DataSetObject': ['name', 'field', 'dataSource', 'objectName'],
+    'DataSetUnion': ['name', 'field', 'item'],
+    'DataSetFieldRole': ['periodNumber', 'periodType', 'dimension', 'parentDimension', 'account', 'accountTypeExpression',
+                         'balance', 'balanceGroupName', 'balanceType', 'accountingBalanceType', 'accountField',
+                         'ignoreNullValues', 'required', 'dimensionAttribute', 'isMain'],
     'settings': ['userFields', 'selection', 'filter', 'dataParameters', 'order', 'conditionalAppearance', 'outputParameters',
                  'item', 'additionalProperties', 'itemsViewMode', 'itemsUserSettingID', 'itemsUserSettingPresentation'],
     'StructureItemGroup': ['use', 'name', 'groupItems', 'filter', 'order', 'selection', 'conditionalAppearance', 'outputParameters',
@@ -2186,20 +2212,32 @@ XSD_CHILD_ORDER = {
 
 
 def get_xsd_child_order(container):
-    if local_name(container) == 'settings':
+    ln = local_name(container)
+    if ln == 'DataCompositionSchema':
+        return XSD_CHILD_ORDER['DataCompositionSchema']
+    if ln == 'settings':
         return XSD_CHILD_ORDER['settings']
-    if local_name(container) == 'field':
+    if ln == 'field':
         return XSD_CHILD_ORDER['DataSetFieldField']
+    if ln == 'parameter':
+        return XSD_CHILD_ORDER['Parameter']
+    if ln == 'role':
+        return XSD_CHILD_ORDER['DataSetFieldRole']
+    if ln in ('selection', 'filter', 'order', 'conditionalAppearance'):
+        return XSD_CHILD_ORDER[ln]
     xt = (container.get('{http://www.w3.org/2001/XMLSchema-instance}type') or '').split(':')[-1]
     if xt in XSD_CHILD_ORDER:
         return XSD_CHILD_ORDER[xt]
-    return XSD_CHILD_ORDER['StructureItemGroup']
+    # Группа структуры часто без xsi:type — для неё остаётся порядок StructureItemGroup.
+    if ln == 'item':
+        return XSD_CHILD_ORDER['StructureItemGroup']
+    return None
 
 
 def find_ordered_insert_ref(container, child_name):
     """Первый сосед, который по XSD идёт после child_name; None — вставлять в конец."""
     order = get_xsd_child_order(container)
-    if child_name not in order:
+    if not order or child_name not in order:
         return None
     rank = order.index(child_name)
     for ch in container:
@@ -2312,7 +2350,10 @@ if operation == "add-field":
         frag_xml = build_field_fragment(parsed, child_indent)
         nodes = import_fragment(xml_doc, frag_xml)
 
-        ref_node = find_first_element(ds_node, ["dataSource"], SCH_NS)
+        # Поле — после <name>, до dataSource/query (query) или до item* (union)
+        ref_node = find_ordered_insert_ref(ds_node, "field")
+        if ref_node is None:
+            ref_node = find_first_element(ds_node, ["dataSource"], SCH_NS)
         for node in nodes:
             insert_before_element(ds_node, node, ref_node, child_indent)
 
@@ -2330,7 +2371,7 @@ if operation == "add-field":
                 sel_xml = build_selection_item_fragment(parsed["dataPath"], sel_indent)
                 sel_nodes = import_fragment(xml_doc, sel_xml)
                 for node in sel_nodes:
-                    insert_before_element(selection, node, None, sel_indent)
+                    insert_before_element(selection, node, find_ordered_insert_ref(selection, "item"), sel_indent)
                 dirty = True; print(f'[OK] Field "{parsed["dataPath"]}" added to selection of variant "{var_name}"')
 
 elif operation == "add-total":
@@ -2358,7 +2399,7 @@ elif operation == "add-total":
                 if ch is last_total:
                     found = True
         else:
-            ref_node = find_first_element(xml_doc, ["parameter", "template", "groupTemplate", "settingsVariant"], SCH_NS)
+            ref_node = find_ordered_insert_ref(xml_doc, "totalField")
 
         for node in nodes:
             insert_before_element(xml_doc, node, ref_node, child_indent)
@@ -2389,7 +2430,7 @@ elif operation == "add-calculated-field":
                 if ch is last_calc:
                     found = True
         else:
-            ref_node = find_first_element(xml_doc, ["totalField", "parameter", "template", "groupTemplate", "settingsVariant"], SCH_NS)
+            ref_node = find_ordered_insert_ref(xml_doc, "calculatedField")
 
         for node in nodes:
             insert_before_element(xml_doc, node, ref_node, child_indent)
@@ -2408,7 +2449,7 @@ elif operation == "add-calculated-field":
                 sel_xml = build_selection_item_fragment(parsed["dataPath"], sel_indent)
                 sel_nodes = import_fragment(xml_doc, sel_xml)
                 for node in sel_nodes:
-                    insert_before_element(selection, node, None, sel_indent)
+                    insert_before_element(selection, node, find_ordered_insert_ref(selection, "item"), sel_indent)
                 dirty = True; print(f'[OK] Field "{parsed["dataPath"]}" added to selection of variant "{var_name}"')
 
 elif operation == "add-parameter":
@@ -2434,7 +2475,7 @@ elif operation == "add-parameter":
                 if ch is last_param:
                     found = True
         else:
-            ref_node = find_first_element(xml_doc, ["template", "groupTemplate", "settingsVariant"], SCH_NS)
+            ref_node = find_ordered_insert_ref(xml_doc, "parameter")
 
         for frag_xml in fragments:
             nodes = import_fragment(xml_doc, frag_xml)
@@ -2548,7 +2589,7 @@ elif operation == "modify-parameter":
                         for ve in all_value_els:
                             remove_node_with_whitespace(ve)
                     else:
-                        ref_node = next((ch for ch in param_el if isinstance(ch.tag, str) and local_name(ch) in ("useRestriction", "availableValue", "denyIncompleteValues", "use")), None)
+                        ref_node = find_ordered_insert_ref(param_el, "value")
                     if frag_xml:
                         nodes = import_fragment(xml_doc, frag_xml)
                         for node in nodes:
@@ -2559,10 +2600,8 @@ elif operation == "modify-parameter":
                     existing.text = value
                     dirty = True; print(f'[OK] Parameter "{param_name}": {key} updated to {value}')
                 else:
-                    # Schema order: ...value, useRestriction, availableValue*, denyIncompleteValues, use
-                    ref_node = None
-                    if key == "denyIncompleteValues":
-                        ref_node = next((ch for ch in param_el if isinstance(ch.tag, str) and local_name(ch) == "use"), None)
+                    # Место по XSD Parameter: перед первым соседом, который идёт позже
+                    ref_node = find_ordered_insert_ref(param_el, key)
                     frag_xml = f"{child_indent}<{key}>{esc_xml_text(value)}</{key}>"
                     nodes = import_fragment(xml_doc, frag_xml)
                     for node in nodes:
@@ -2586,7 +2625,7 @@ elif operation == "modify-parameter":
                 for ve in value_els:
                     remove_node_with_whitespace(ve)
             else:
-                ref_node = next((ch for ch in param_el if isinstance(ch.tag, str) and local_name(ch) in ("useRestriction", "availableValue", "denyIncompleteValues", "use")), None)
+                ref_node = find_ordered_insert_ref(param_el, "value")
             for v in value_list_items:
                 frag_xml = "\n".join(build_param_value_xml(declared_type, v, child_indent))
                 for node in import_fragment(xml_doc, frag_xml):
@@ -2597,7 +2636,7 @@ elif operation == "modify-parameter":
                 if (vla_el.text or "").strip() != "true":
                     vla_el.text = "true"
             else:
-                ref_vla = next((ch for ch in param_el if isinstance(ch.tag, str) and local_name(ch) in ("availableValue", "denyIncompleteValues", "use")), None)
+                ref_vla = find_ordered_insert_ref(param_el, "valueListAllowed")
                 for node in import_fragment(xml_doc, f"{child_indent}<valueListAllowed>true</valueListAllowed>"):
                     insert_before_element(param_el, node, ref_vla, child_indent)
             dirty = True; print(f'[OK] Parameter "{param_name}": value set to list of {len(value_list_items)} item(s)')
@@ -2625,12 +2664,8 @@ elif operation == "modify-parameter":
             for el in to_remove:
                 remove_node_with_whitespace(el)
 
-            # Insert each new <availableValue> before (denyIncompleteValues, use)
-            ref_node = None
-            for child in param_el:
-                if isinstance(child.tag, str) and local_name(child) in ("denyIncompleteValues", "use"):
-                    ref_node = child
-                    break
+            # Insert each new <availableValue> — после expression, до valueListAllowed/availableAsField
+            ref_node = find_ordered_insert_ref(param_el, "availableValue")
             for av in av_items:
                 av_lines = build_available_value_fragment(av, declared_type, child_indent)
                 frag_xml = "\n".join(av_lines)
@@ -2645,7 +2680,7 @@ elif operation == "modify-parameter":
                 if (ur_el.text or "").strip() != "true":
                     ur_el.text = "true"
             else:
-                ref_node = next((ch for ch in param_el if isinstance(ch.tag, str) and local_name(ch) in ("expression", "availableAsField", "availableValue", "denyIncompleteValues", "use")), None)
+                ref_node = find_ordered_insert_ref(param_el, "useRestriction")
                 for node in import_fragment(xml_doc, f"{child_indent}<useRestriction>true</useRestriction>"):
                     insert_before_element(param_el, node, ref_node, child_indent)
 
@@ -2654,7 +2689,7 @@ elif operation == "modify-parameter":
                 if (af_el.text or "").strip() != "false":
                     af_el.text = "false"
             else:
-                ref_node = next((ch for ch in param_el if isinstance(ch.tag, str) and local_name(ch) in ("availableValue", "denyIncompleteValues", "use")), None)
+                ref_node = find_ordered_insert_ref(param_el, "availableAsField")
                 for node in import_fragment(xml_doc, f"{child_indent}<availableAsField>false</availableAsField>"):
                     insert_before_element(param_el, node, ref_node, child_indent)
 
@@ -2800,7 +2835,7 @@ elif operation == "add-filter":
         frag_xml = build_filter_item_fragment(parsed, filter_indent)
         nodes = import_fragment(xml_doc, frag_xml)
         for node in nodes:
-            insert_before_element(filter_el, node, None, filter_indent)
+            insert_before_element(filter_el, node, find_ordered_insert_ref(filter_el, "item"), filter_indent)
         dirty = True; print(f'[OK] Filter "{parsed["field"]} {parsed["op"]}" added to variant "{var_name}"')
 
 elif operation == "add-dataParameter":
@@ -2844,7 +2879,7 @@ elif operation == "add-order":
         frag_xml = build_order_item_fragment(parsed, order_indent)
         nodes = import_fragment(xml_doc, frag_xml)
         for node in nodes:
-            insert_before_element(order_el, node, None, order_indent)
+            insert_before_element(order_el, node, find_ordered_insert_ref(order_el, "item"), order_indent)
 
         desc = "Auto" if parsed["field"] == "Auto" else f"{parsed['field']} {parsed['direction']}"
         dirty = True; print(f'[OK] Order "{desc}" added to variant "{var_name}"')
@@ -2898,7 +2933,7 @@ elif operation == "add-selection":
         sel_xml = build_selection_item_fragment(field_name, sel_indent)
         sel_nodes = import_fragment(xml_doc, sel_xml)
         for node in sel_nodes:
-            insert_before_element(selection, node, None, sel_indent)
+            insert_before_element(selection, node, find_ordered_insert_ref(selection, "item"), sel_indent)
         target = f'group "{group_name}"' if group_name else f'variant "{var_name}"'
         dirty = True; print(f'[OK] Selection "{field_name}" added to {target}')
 
@@ -3085,7 +3120,7 @@ elif operation == "add-dataSetLink":
                 if ch is last_link:
                     found = True
         else:
-            ref_node = find_first_element(xml_doc, ["calculatedField", "totalField", "parameter", "template", "groupTemplate", "settingsVariant"], SCH_NS)
+            ref_node = find_ordered_insert_ref(xml_doc, "dataSetLink")
 
         for node in nodes:
             insert_before_element(xml_doc, node, ref_node, child_indent)
@@ -3130,7 +3165,7 @@ elif operation == "add-dataSet":
                 if ch is last_ds:
                     found = True
         else:
-            ref_node = find_first_element(xml_doc, ["dataSetLink", "calculatedField", "totalField", "parameter", "template", "groupTemplate", "settingsVariant"], SCH_NS)
+            ref_node = find_ordered_insert_ref(xml_doc, "dataSet")
 
         for node in nodes:
             insert_before_element(xml_doc, node, ref_node, child_indent)
@@ -3186,7 +3221,7 @@ elif operation == "add-conditionalAppearance":
         frag_xml = build_conditional_appearance_item_fragment(parsed, ca_indent)
         nodes = import_fragment(xml_doc, frag_xml)
         for node in nodes:
-            insert_before_element(ca_el, node, None, ca_indent)
+            insert_before_element(ca_el, node, find_ordered_insert_ref(ca_el, "item"), ca_indent)
 
         desc = f"{parsed['param']} = {parsed['value']}"
         if parsed.get("filter"):
@@ -3430,8 +3465,8 @@ elif operation == "set-field-role":
         # Remove existing <role> — but first capture OuterXml of sub-children that the
         # rebuild won't re-emit (custom <dcscom:groupFields>, <dcscom:addition>, etc.).
         old_role = next((ch for ch in field_el if isinstance(ch.tag, str) and local_name(ch) == "role" and etree.QName(ch.tag).namespace == SCH_NS), None)
-        known_role_children = {"periodNumber", "periodType", "dimension", "ignoreNullsInGroups",
-                               "balance", "account", "accountTypeExpression", "additionType", "addition"}
+        # Набор XSD DataSetFieldRole: не упомянутые здесь дети роли считаются чужими и сохраняются.
+        known_role_children = set(XSD_CHILD_ORDER['DataSetFieldRole'])
         kv_keys = {k for k, _ in kv}
         preserved_role_children = []
         if old_role is not None:
@@ -3453,15 +3488,21 @@ elif operation == "set-field-role":
             dirty = True; print(f'[OK] Field "{data_path}" role cleared')
             continue
 
-        # Build new <role>
-        lines = [f"{field_indent}<role>"]
+        # Build new <role> — известные дети в порядке XSD, чужие сохранённые — в конце
+        role_map = {}
         for flag in flags:
             if flag == "period":
-                lines.append(f"{field_indent}\t<dcscom:periodNumber>1</dcscom:periodNumber>")
-                lines.append(f"{field_indent}\t<dcscom:periodType>Main</dcscom:periodType>")
+                role_map.setdefault("periodNumber", "1")
+                role_map.setdefault("periodType", "Main")
             else:
-                lines.append(f"{field_indent}\t<dcscom:{flag}>true</dcscom:{flag}>")
+                role_map.setdefault(flag, "true")
         for k, v in kv:
+            role_map[k] = v
+        lines = [f"{field_indent}<role>"]
+        for k in XSD_CHILD_ORDER['DataSetFieldRole']:
+            if k in role_map:
+                lines.append(f"{field_indent}\t<dcscom:{k}>{esc_xml_text(role_map.pop(k))}</dcscom:{k}>")
+        for k, v in role_map.items():
             lines.append(f"{field_indent}\t<dcscom:{k}>{esc_xml_text(v)}</dcscom:{k}>")
         for raw in preserved_role_children:
             lines.append(f"{field_indent}\t" + raw)

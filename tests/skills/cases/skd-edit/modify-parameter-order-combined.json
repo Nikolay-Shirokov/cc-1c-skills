@@ -1,0 +1,32 @@
+{
+  "name": "modify-parameter: availableValue и value встают в порядок XSD — до valueListAllowed и до useRestriction",
+  "preRun": [
+    {
+      "script": "skd-compile/scripts/skd-compile",
+      "input": {
+        "dataSets": [{
+          "name": "Основной",
+          "query": "ВЫБРАТЬ Т.Поле ИЗ Регистр КАК Т",
+          "fields": ["Поле: string(20)"]
+        }],
+        "parameters": [{
+          "name": "П1",
+          "type": "string(20)",
+          "value": "A",
+          "availableValues": [{ "value": "A", "presentation": "А" }],
+          "valueListAllowed": true,
+          "availableAsField": false,
+          "inputParameters": [{ "parameter": "ФорматРедактирования", "value": "ЧДЦ=2" }],
+          "denyIncompleteValues": true,
+          "use": "Always"
+        }]
+      },
+      "args": { "-DefinitionFile": "{inputFile}", "-OutputPath": "{workDir}/Template.xml" }
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml",
+    "operation": "modify-parameter",
+    "value": "П1 availableValue=C:В,D:Г ;; П1 value=Q"
+  }
+}

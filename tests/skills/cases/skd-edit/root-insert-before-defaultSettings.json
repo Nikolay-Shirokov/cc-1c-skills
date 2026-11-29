@@ -1,0 +1,27 @@
+{
+  "name": "Корневые add-* встают до defaultSettings/settingsVariant (порядок XSD), а не после них",
+  "setup": "fixture:root-default-settings",
+  "preRun": [
+    {
+      "script": "skd-edit/scripts/skd-edit",
+      "args": { "-TemplatePath": "{workDir}/Template.xml", "-Operation": "add-dataSet", "-Value": "Н2: ВЫБРАТЬ 1 КАК Поле1" }
+    },
+    {
+      "script": "skd-edit/scripts/skd-edit",
+      "args": { "-TemplatePath": "{workDir}/Template.xml", "-Operation": "add-dataSetLink", "-Value": "Н > Н2 on Поле1 = Поле1" }
+    },
+    {
+      "script": "skd-edit/scripts/skd-edit",
+      "args": { "-TemplatePath": "{workDir}/Template.xml", "-Operation": "add-calculated-field", "-Value": "Итого: decimal(10,0) = 1" }
+    },
+    {
+      "script": "skd-edit/scripts/skd-edit",
+      "args": { "-TemplatePath": "{workDir}/Template.xml", "-Operation": "add-total", "-Value": "Поле1: Sum" }
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml",
+    "operation": "add-parameter",
+    "value": "П: string(10)"
+  }
+}

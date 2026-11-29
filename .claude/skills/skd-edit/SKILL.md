@@ -337,8 +337,10 @@ Shorthand: `"<dataPath> [@флаги] [kv=значение]"`. **Полност�
 "Период @period"                                                        # роль периода
 ```
 
-Флаги: `@balance`, `@dimension`, `@account`, `@period`, `@required`, `@autoOrder`, `@ignoreNullValues`.
-KV: `balanceGroupName`, `balanceType` (OpeningBalance/ClosingBalance), `parentDimension`, `accountTypeExpression`, `orderType` (Asc/Desc), `expression`, `periodNumber`, `periodType`.
+Флаги: `@balance`, `@dimension`, `@account`, `@period`, `@required`, `@ignoreNullValues`.
+KV: `balanceGroupName`, `balanceType` (OpeningBalance/ClosingBalance), `parentDimension`, `accountTypeExpression`, `periodNumber`, `periodType`.
+
+`autoOrder`, `expression`, `orderType` — не дети роли, а поля `orderExpression`; в роль их писать нельзя (платформа отвергает загрузку).
 
 Поддерживает пакетный режим (`;;`).
 

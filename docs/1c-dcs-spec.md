@@ -514,8 +514,11 @@ DataCompositionSchema
 | `value` | нет | Значение по умолчанию |
 | `useRestriction` | нет | `true` — параметр скрыт от пользователя, `false` — доступен |
 | `expression` | нет | Выражение для автоматического вычисления (например, `&Период.ДатаНачала`) |
-| `availableAsField` | нет | `false` — параметр недоступен как поле в отчёте |
+| `availableValue` | нет | Допустимое значение параметра с представлением (может повторяться) |
 | `valueListAllowed` | нет | `true` — разрешает передавать список значений в параметр |
+| `availableAsField` | нет | `false` — параметр недоступен как поле в отчёте |
+| `inputParameters` | нет | Параметры ввода (например, `ФорматРедактирования`) |
+| `denyIncompleteValues` | нет | `true` — запретить произвольные значения, только из `availableValue` |
 | `use` | нет | Режим: `Always` (всегда), `Auto` (автоматически) |
 
 ### Типы значений параметров
@@ -548,7 +551,7 @@ DataCompositionSchema
 </parameter>
 ```
 
-Порядок элементов: `name, title, valueType, value*, useRestriction, …, valueListAllowed`.
+Порядок элементов (`xs:sequence` XSD): `name, title, valueType, value*, useRestriction, expression, availableValue*, valueListAllowed, availableAsField, functionalOptionsParameter, inputParameters, denyIncompleteValues, use`. Порядок обязателен: платформа переписывает его при выгрузке, а XDTO-чтение отчёта отвергает файл с нарушенным порядком.
 
 ---
 

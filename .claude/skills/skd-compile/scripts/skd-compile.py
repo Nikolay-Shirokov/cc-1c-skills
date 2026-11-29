@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# skd-compile v1.146 — Compile 1C DCS from JSON
+# skd-compile v1.147 — Compile 1C DCS from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import json
@@ -1423,22 +1423,32 @@ def emit_field(lines, field_def, indent):
         emit_restriction_flags(lines, resolve_restrict_flags(f['attrRestrict']), f'{indent}\t\t')
         lines.append(f'{indent}\t</attributeUseRestriction>')
 
-    # Role
+    # Role — дети в порядке XSD DataSetFieldRole, а не в порядке ввода DSL.
+    # Платформа переставляет так же (замер 8.3.24/8.3.27/8.5.1); имена вне XSD она отвергает.
+    ROLE_ORDER = ['periodNumber', 'periodType', 'dimension', 'parentDimension', 'account',
+                  'accountTypeExpression', 'balance', 'balanceGroupName', 'balanceType',
+                  'accountingBalanceType', 'accountField', 'ignoreNullValues', 'required',
+                  'dimensionAttribute', 'isMain']
     extras = f.get('roleExtras') or {}
     has_extras = len(extras) > 0
     if (f.get('roles') and len(f['roles']) > 0) or has_extras:
-        lines.append(f'{indent}\t<role>')
+        role_map = {}
         for role in f.get('roles', []):
             if role == 'period':
-                # @period — sugar для periodNumber=1 + periodType=Main; extras могут переопределить.
-                if 'periodNumber' not in extras:
-                    lines.append(f'{indent}\t\t<dcscom:periodNumber>1</dcscom:periodNumber>')
-                if 'periodType' not in extras:
-                    lines.append(f'{indent}\t\t<dcscom:periodType>Main</dcscom:periodType>')
+                # @period — sugar для periodNumber=1 + periodType=Main; extras переопределяют ниже.
+                role_map.setdefault('periodNumber', '1')
+                role_map.setdefault('periodType', 'Main')
             else:
-                lines.append(f'{indent}\t\t<dcscom:{role}>true</dcscom:{role}>')
+                role_map.setdefault(role, 'true')
         for k, v in extras.items():
-            lines.append(f'{indent}\t\t<dcscom:{k}>{esc_xml_text(str(v))}</dcscom:{k}>')
+            role_map[k] = str(v)
+        lines.append(f'{indent}\t<role>')
+        for k in ROLE_ORDER:
+            if k in role_map:
+                lines.append(f'{indent}\t\t<dcscom:{k}>{esc_xml_text(role_map[k])}</dcscom:{k}>')
+                del role_map[k]
+        for k, v in role_map.items():  # неизвестные имена — в конце, в порядке ввода
+            lines.append(f'{indent}\t\t<dcscom:{k}>{esc_xml_text(v)}</dcscom:{k}>')
         lines.append(f'{indent}\t</role>')
 
     # PresentationExpression — сразу после role, до orderExpression (порядок XSD DataSetFieldField)
@@ -1558,10 +1568,11 @@ def emit_data_set_links(lines, defn):
             lines.append(f'\t\t<parameter>{esc_xml_text(str(link["parameter"]))}</parameter>')
         if link.get('parameterListAllowed'):
             lines.append('\t\t<parameterListAllowed>true</parameterListAllowed>')
-        if link.get('startExpression') is not None:
-            lines.append(f'\t\t<startExpression>{esc_xml_text(str(link["startExpression"]))}</startExpression>')
+        # Порядок XSD DataSetLink: linkConditionExpression, затем startExpression
         if link.get('linkConditionExpression') is not None:
             lines.append(f'\t\t<linkConditionExpression>{esc_xml_text(str(link["linkConditionExpression"]))}</linkConditionExpression>')
+        if link.get('startExpression') is not None:
+            lines.append(f'\t\t<startExpression>{esc_xml_text(str(link["startExpression"]))}</startExpression>')
         lines.append('\t</dataSetLink>')
 
 
@@ -1845,18 +1856,22 @@ def emit_single_param(lines, p, parsed):
     if parsed.get('hidden'):
         parsed['availableAsField'] = False
 
-    # AvailableAsField
-    if (not get_dsl_bool(parsed, ['availableAsField'], True)):
-        lines.append('\t\t<availableAsField>false</availableAsField>')
+    # AvailableValues — после expression, до valueListAllowed/availableAsField (порядок XSD Parameter)
+    if p is not None and not isinstance(p, str) and p.get('availableValues'):
+        for av in p['availableValues']:
+            emit_available_value(lines, av, '\t\t', parsed.get('type', ''), True)
 
     # ValueListAllowed
     if parsed.get('valueListAllowed'):
         lines.append('\t\t<valueListAllowed>true</valueListAllowed>')
 
-    # AvailableValues
-    if p is not None and not isinstance(p, str) and p.get('availableValues'):
-        for av in p['availableValues']:
-            emit_available_value(lines, av, '\t\t', parsed.get('type', ''), True)
+    # AvailableAsField
+    if (not get_dsl_bool(parsed, ['availableAsField'], True)):
+        lines.append('\t\t<availableAsField>false</availableAsField>')
+
+    # InputParameters на параметре (ФорматРедактирования и т.п.) — до denyIncompleteValues/use
+    if p is not None and not isinstance(p, str) and p.get('inputParameters'):
+        emit_input_parameters(lines, p['inputParameters'], '\t\t')
 
     # DenyIncompleteValues
     deny = get_dsl_bool(parsed, ['denyIncompleteValues'], False) or (
@@ -1872,10 +1887,6 @@ def emit_single_param(lines, p, parsed):
         use_val = str(parsed['use'])
     if use_val:
         lines.append(f'\t\t<use>{esc_xml_text(use_val)}</use>')
-
-    # InputParameters на параметре (ФорматРедактирования и т.п.)
-    if p is not None and not isinstance(p, str) and p.get('inputParameters'):
-        emit_input_parameters(lines, p['inputParameters'], '\t\t')
 
     lines.append('\t</parameter>')
 
@@ -3223,7 +3234,7 @@ def emit_structure_item(lines, item, indent, short_group=False):
             emit_conditional_appearance(lines, item['conditionalAppearance'], f'{indent}\t')
         if item.get('outputParameters'):
             emit_output_parameters(lines, item['outputParameters'], f'{indent}\t')
-        # viewMode / userSettingID / userSettingPresentation / itemsViewMode на самой таблице
+        # viewMode / userSettingID / userSettingPresentation на самой таблице (itemsViewMode здесь XSD не разрешает)
         if item.get('viewMode'):
             lines.append(f'{indent}\t<dcsset:viewMode>{esc_xml_text(str(item["viewMode"]))}</dcsset:viewMode>')
         if item.get('userSettingID'):
@@ -3236,8 +3247,6 @@ def emit_structure_item(lines, item, indent, short_group=False):
             lines.append(f'{indent}\t<dcsset:columnsViewMode>{esc_xml_text(str(item["columnsViewMode"]))}</dcsset:columnsViewMode>')
         if item.get('rowsViewMode'):
             lines.append(f'{indent}\t<dcsset:rowsViewMode>{esc_xml_text(str(item["rowsViewMode"]))}</dcsset:rowsViewMode>')
-        if item.get('itemsViewMode'):
-            lines.append(f'{indent}\t<dcsset:itemsViewMode>{esc_xml_text(str(item["itemsViewMode"]))}</dcsset:itemsViewMode>')
 
         lines.append(f'{indent}</dcsset:item>')
 
@@ -3277,7 +3286,7 @@ def emit_structure_item(lines, item, indent, short_group=False):
         if item.get('outputParameters'):
             emit_output_parameters(lines, item['outputParameters'], f'{indent}\t')
 
-        # viewMode / userSettingID / userSettingPresentation / itemsViewMode на самой диаграмме
+        # viewMode / userSettingID / userSettingPresentation на самой диаграмме (itemsViewMode здесь XSD не разрешает)
         if item.get('viewMode'):
             lines.append(f'{indent}\t<dcsset:viewMode>{esc_xml_text(str(item["viewMode"]))}</dcsset:viewMode>')
         if item.get('userSettingID'):
@@ -3290,8 +3299,6 @@ def emit_structure_item(lines, item, indent, short_group=False):
             lines.append(f'{indent}\t<dcsset:pointsViewMode>{esc_xml_text(str(item["pointsViewMode"]))}</dcsset:pointsViewMode>')
         if item.get('seriesViewMode'):
             lines.append(f'{indent}\t<dcsset:seriesViewMode>{esc_xml_text(str(item["seriesViewMode"]))}</dcsset:seriesViewMode>')
-        if item.get('itemsViewMode'):
-            lines.append(f'{indent}\t<dcsset:itemsViewMode>{esc_xml_text(str(item["itemsViewMode"]))}</dcsset:itemsViewMode>')
 
         lines.append(f'{indent}</dcsset:item>')
 

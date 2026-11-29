@@ -1,0 +1,32 @@
+{
+  "name": "Параметр со всеми флагами — порядок по XSD: availableValue до valueListAllowed, availableAsField после, inputParameters до deny/use",
+  "params": { "outputPath": "Template.xml" },
+  "input": {
+    "dataSets": [{
+      "name": "Основной",
+      "query": "ВЫБРАТЬ Т.Поле ИЗ Регистр КАК Т",
+      "fields": ["Поле: string(20)"]
+    }],
+    "parameters": [{
+      "name": "П1",
+      "title": "Параметр 1",
+      "type": "string(20)",
+      "value": "A",
+      "useRestriction": true,
+      "expression": "\"\"",
+      "availableValues": [
+        { "value": "A", "presentation": "А" },
+        { "value": "B", "presentation": "Б" }
+      ],
+      "valueListAllowed": true,
+      "availableAsField": false,
+      "inputParameters": [
+        { "parameter": "ФорматРедактирования", "value": "ЧДЦ=2" }
+      ],
+      "denyIncompleteValues": true,
+      "use": "Always"
+    }]
+  },
+  "validatePath": "Template.xml",
+  "expect": { "files": ["Template.xml"] }
+}

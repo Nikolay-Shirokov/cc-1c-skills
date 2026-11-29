@@ -227,10 +227,12 @@ Shorthand-формат может быть встроен прямо в shorthan
 
 | Категория | Ключи |
 |-----------|-------|
-| `@`-флаги (boolean) | `@dimension`, `@account`, `@balance`, `@period`, `@required`, `@autoOrder`, `@ignoreNullValues` |
-| Строковые KV | `balanceGroupName`, `balanceType` (`OpeningBalance`/`ClosingBalance`), `parentDimension`, `accountTypeExpression`, `expression`, `orderType` (`Asc`/`Desc`), `periodNumber`, `periodType` |
+| `@`-флаги (boolean) | `@dimension`, `@account`, `@balance`, `@period`, `@required`, `@ignoreNullValues` |
+| Строковые KV | `balanceGroupName`, `balanceType` (`OpeningBalance`/`ClosingBalance`), `parentDimension`, `accountTypeExpression`, `periodNumber`, `periodType` |
 
-Whitelist'а нет — любой `<dcscom:KEY>` принимается; перечисленные — типичные. `@period` — sugar для `periodNumber=1` + `periodType=Main` (можно переопределить явно).
+`autoOrder`, `expression`, `orderType` — не дети `<role>`, а поля `orderExpression` (см. раздел 7). В роль их писать нельзя: XSD `DataSetFieldRole` таких элементов не знает, и платформа отвергает загрузку.
+
+Whitelist'а нет — любой `<dcscom:KEY>` принимается; перечисленные — типичные. `@period` — sugar для `periodNumber=1` + `periodType=Main` (можно переопределить явно). Дети `<role>` эмитятся в порядке XSD `DataSetFieldRole` (`periodNumber, periodType, dimension, parentDimension, account, accountTypeExpression, balance, balanceGroupName, balanceType, accountingBalanceType, accountField, ignoreNullValues, required, dimensionAttribute, isMain`) независимо от порядка ввода.
 
 **XML-выход**: `<dcscom:KEY>true</dcscom:KEY>` для флагов; `<dcscom:KEY>VALUE</dcscom:KEY>` для KV.
 
@@ -944,7 +946,7 @@ Platform-pattern: `startDate`/`endDate`/`date` эмитятся ТОЛЬКО д�
 
 Каждая `column`/`row` принимает те же поля что и `group`: `name`, `groupBy`/`groupFields`, `filter`, `order`, `selection`, `outputParameters`, `conditionalAppearance`, `children` (вложенные `StructureItemGroup`), плюс user-settings — `viewMode`, `userSettingID`, `userSettingPresentation`, `itemsViewMode` (регистрация column/row как пункта «Изменить вариант»).
 
-На самой `table` (отдельно от column/row) также допустимы `selection`, `conditionalAppearance`, `outputParameters`, плюс user-settings: `viewMode`, `userSettingID`, `userSettingPresentation`, `itemsViewMode`, `columnsViewMode`, `rowsViewMode`, `use` (`false` = таблица отключена).
+На самой `table` (отдельно от column/row) также допустимы `selection`, `conditionalAppearance`, `outputParameters`, плюс user-settings: `viewMode`, `userSettingID`, `userSettingPresentation`, `columnsViewMode`, `rowsViewMode`, `use` (`false` = таблица отключена). `itemsViewMode` на самой таблице XSD не разрешает (элемент есть только у группы и у column/row) — платформа отвергает загрузку; compile его молча не эмитит.
 - `columnsViewMode` / `rowsViewMode` — режим доступности секции колонок / строк в пользовательских настройках (значения: `Normal` / `QuickAccess` / `Inaccessible`).
 
 > **Внутренний паттерн**: `<dcsset:item xsi:type="dcsset:StructureItemGroup">` внутри `<dcsset:row>`/`<dcsset:column>`/`<dcsset:points>`/`<dcsset:series>` платформа всегда сериализует в **короткой форме** `<dcsset:item>` без `xsi:type`. Compile эмитит этот вариант автоматически для `children` table axis.
@@ -962,7 +964,7 @@ Platform-pattern: `startDate`/`endDate`/`date` эмитятся ТОЛЬКО д�
 
 `points` и `series` принимают те же поля что table column/row (включая `name` и user-settings).
 
-На самой chart-item: `viewMode`, `userSettingID`, `userSettingPresentation`, `itemsViewMode`, `pointsViewMode`, `seriesViewMode`, `use: false` (диаграмма отключена). `pointsViewMode`/`seriesViewMode` — аналоги `columnsViewMode`/`rowsViewMode` у таблицы.
+На самой chart-item: `viewMode`, `userSettingID`, `userSettingPresentation`, `pointsViewMode`, `seriesViewMode`, `use: false` (диаграмма отключена). `pointsViewMode`/`seriesViewMode` — аналоги `columnsViewMode`/`rowsViewMode` у таблицы. `itemsViewMode` на самой диаграмме XSD не разрешает — compile его молча не эмитит.
 
 **Multi-series / multi-points** — `points` и `series` могут быть массивом объектов, тогда генерируется несколько `<dcsset:point>` или `<dcsset:series>` подряд (каждый со своими `groupBy`, `filter`, user-settings). Используется например для разделения данных диаграммы на несколько серий по разным фильтрам:
 

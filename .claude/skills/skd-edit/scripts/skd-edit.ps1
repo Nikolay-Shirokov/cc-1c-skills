@@ -1,4 +1,4 @@
-﻿# skd-edit v1.51 — Atomic 1C DCS editor
+﻿# skd-edit v1.52 — Atomic 1C DCS editor
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: парный .py собирает выражения автодат вне f-string ради совместимости с python 3.9 (PEP 701).
 [CmdletBinding(PositionalBinding=$false)]
@@ -1241,15 +1241,27 @@ function Build-RoleXml {
 
 	if (-not $roles -or $roles.Count -eq 0) { return "" }
 
-	$lines = @()
-	$lines += "$indent<role>"
+	# Дети <role> — в порядке XSD DataSetFieldRole, как переставляет платформа
+	$roleMap = [ordered]@{}
 	foreach ($role in $roles) {
 		if ($role -eq "period") {
-			$lines += "$indent`t<dcscom:periodNumber>1</dcscom:periodNumber>"
-			$lines += "$indent`t<dcscom:periodType>Main</dcscom:periodType>"
-		} else {
-			$lines += "$indent`t<dcscom:$role>true</dcscom:$role>"
+			if (-not $roleMap.Contains('periodNumber')) { $roleMap['periodNumber'] = '1' }
+			if (-not $roleMap.Contains('periodType')) { $roleMap['periodType'] = 'Main' }
+		} elseif (-not $roleMap.Contains($role)) {
+			$roleMap[$role] = 'true'
 		}
+	}
+	$order = $script:XsdChildOrder['DataSetFieldRole']
+	$lines = @()
+	$lines += "$indent<role>"
+	foreach ($k in $order) {
+		if ($roleMap.Contains($k)) {
+			$lines += "$indent`t<dcscom:$k>$(Esc-XmlText "$($roleMap[$k])")</dcscom:$k>"
+			$roleMap.Remove($k)
+		}
+	}
+	foreach ($k in $roleMap.Keys) {
+		$lines += "$indent`t<dcscom:$k>$(Esc-XmlText "$($roleMap[$k])")</dcscom:$k>"
 	}
 	$lines += "$indent</role>"
 	return $lines -join "`n"
@@ -1490,13 +1502,9 @@ function Build-ParamFragment {
 		}
 	}
 
+	# Порядок XSD Parameter: useRestriction, availableValue*, valueListAllowed, availableAsField, use
 	if ($parsed.hidden) {
 		$lines += "$i`t<useRestriction>true</useRestriction>"
-		$lines += "$i`t<availableAsField>false</availableAsField>"
-	}
-
-	if ($vla) {
-		$lines += "$i`t<valueListAllowed>true</valueListAllowed>"
 	}
 
 	if ($parsed.availableValues -and $parsed.availableValues.Count -gt 0) {
@@ -1504,6 +1512,14 @@ function Build-ParamFragment {
 			$avLines = Build-AvailableValueFragment -item $av -declaredType $parsed.type -indent "$i`t"
 			foreach ($l in $avLines) { $lines += $l }
 		}
+	}
+
+	if ($vla) {
+		$lines += "$i`t<valueListAllowed>true</valueListAllowed>"
+	}
+
+	if ($parsed.hidden) {
+		$lines += "$i`t<availableAsField>false</availableAsField>"
 	}
 
 	if ($parsed.always) {
@@ -2335,6 +2351,21 @@ function Resolve-VariantSettings {
 # поэтому новый узел встаёт перед первым соседом, который по схеме идёт позже. Ключ — вид
 # контейнера: settings, поле набора или xsi:type элемента структуры (без xsi:type — группа).
 $script:XsdChildOrder = @{
+	'DataCompositionSchema' = @('dataSource','dataSet','dataSetLink','calculatedField','totalField','parameter',
+		'nestedSchema','template','fieldTemplate','groupTemplate','groupHeaderTemplate','totalFieldsTemplate',
+		'defaultSettings','settingsVariant')
+	'Parameter' = @('name','title','valueType','value','useRestriction','expression','availableValue','valueListAllowed',
+		'availableAsField','functionalOptionsParameter','inputParameters','denyIncompleteValues','use')
+	'selection' = @('item','viewMode','userSettingID','userSettingPresentation')
+	'filter' = @('item','viewMode','userSettingID','userSettingPresentation')
+	'order' = @('item','viewMode','userSettingID','userSettingPresentation')
+	'conditionalAppearance' = @('item','viewMode','userSettingID','userSettingPresentation')
+	'DataSetQuery' = @('name','field','dataSource','query','autoFillFields','useQueryGroupIfPossible')
+	'DataSetObject' = @('name','field','dataSource','objectName')
+	'DataSetUnion' = @('name','field','item')
+	'DataSetFieldRole' = @('periodNumber','periodType','dimension','parentDimension','account','accountTypeExpression',
+		'balance','balanceGroupName','balanceType','accountingBalanceType','accountField','ignoreNullValues',
+		'required','dimensionAttribute','isMain')
 	'settings' = @('userFields','selection','filter','dataParameters','order','conditionalAppearance','outputParameters',
 		'item','additionalProperties','itemsViewMode','itemsUserSettingID','itemsUserSettingPresentation')
 	'StructureItemGroup' = @('use','name','groupItems','filter','order','selection','conditionalAppearance','outputParameters',
@@ -2350,17 +2381,28 @@ $script:XsdChildOrder = @{
 }
 
 function Get-XsdChildOrder($container) {
-	if ($container.LocalName -eq 'settings') { return $script:XsdChildOrder['settings'] }
-	if ($container.LocalName -eq 'field') { return $script:XsdChildOrder['DataSetFieldField'] }
+	$ln = $container.LocalName
+	if ($ln -eq 'DataCompositionSchema') { return $script:XsdChildOrder['DataCompositionSchema'] }
+	if ($ln -eq 'settings') { return $script:XsdChildOrder['settings'] }
+	if ($ln -eq 'field') { return $script:XsdChildOrder['DataSetFieldField'] }
+	if ($ln -eq 'parameter') { return $script:XsdChildOrder['Parameter'] }
+	if ($ln -eq 'role') { return $script:XsdChildOrder['DataSetFieldRole'] }
+	if ($ln -eq 'selection' -or $ln -eq 'filter' -or $ln -eq 'order' -or $ln -eq 'conditionalAppearance') {
+		return $script:XsdChildOrder[$ln]
+	}
 	$xt = $container.GetAttribute("type", "http://www.w3.org/2001/XMLSchema-instance")
 	$xt = ($xt -split ':')[-1]
 	if ($xt -and $script:XsdChildOrder.ContainsKey($xt)) { return $script:XsdChildOrder[$xt] }
-	return $script:XsdChildOrder['StructureItemGroup']
+	# Группа структуры часто без xsi:type — для неё остаётся порядок StructureItemGroup.
+	if ($ln -eq 'item') { return $script:XsdChildOrder['StructureItemGroup'] }
+	return $null
 }
 
 # Первый сосед, который по XSD идёт после $childName; $null — вставлять в конец
 function Find-OrderedInsertRef($container, [string]$childName) {
-	$order = [string[]](Get-XsdChildOrder $container)
+	$order = Get-XsdChildOrder $container
+	if (-not $order) { return $null }
+	$order = [string[]]$order
 	$rank = [array]::IndexOf($order, $childName)
 	if ($rank -lt 0) { return $null }
 	foreach ($ch in $container.ChildNodes) {
@@ -2487,7 +2529,9 @@ switch ($Operation) {
 			$fragXml = Build-FieldFragment -parsed $parsed -indent $childIndent
 			$nodes = Import-Fragment $xmlDoc $fragXml
 
-			$refNode = Find-FirstElement $dsNode @("dataSource") $schNs
+			# Поле — после <name>, до dataSource/query (query) или до item* (union)
+			$refNode = Find-OrderedInsertRef $dsNode "field"
+			if (-not $refNode) { $refNode = Find-FirstElement $dsNode @("dataSource") $schNs }
 			foreach ($node in $nodes) {
 				Insert-BeforeElement $dsNode $node $refNode $childIndent
 			}
@@ -2506,7 +2550,7 @@ switch ($Operation) {
 					$selXml = Build-SelectionItemFragment -fieldName $parsed.dataPath -indent $selIndent
 					$selNodes = Import-Fragment $xmlDoc $selXml
 					foreach ($node in $selNodes) {
-						Insert-BeforeElement $selection $node $null $selIndent
+						Insert-BeforeElement $selection $node (Find-OrderedInsertRef $selection "item") $selIndent
 					}
 					$script:Dirty = $true; Write-Host "[OK] Field `"$($parsed.dataPath)`" added to selection of variant `"$varName`""
 				}
@@ -2537,7 +2581,7 @@ switch ($Operation) {
 					$refNode = $refNode.NextSibling
 				}
 			} else {
-				$refNode = Find-FirstElement $root @("parameter","template","groupTemplate","settingsVariant") $schNs
+				$refNode = Find-OrderedInsertRef $root "totalField"
 			}
 
 			foreach ($node in $nodes) {
@@ -2571,7 +2615,7 @@ switch ($Operation) {
 					$refNode = $refNode.NextSibling
 				}
 			} else {
-				$refNode = Find-FirstElement $root @("totalField","parameter","template","groupTemplate","settingsVariant") $schNs
+				$refNode = Find-OrderedInsertRef $root "calculatedField"
 			}
 
 			foreach ($node in $nodes) {
@@ -2592,7 +2636,7 @@ switch ($Operation) {
 					$selXml = Build-SelectionItemFragment -fieldName $parsed.dataPath -indent $selIndent
 					$selNodes = Import-Fragment $xmlDoc $selXml
 					foreach ($node in $selNodes) {
-						Insert-BeforeElement $selection $node $null $selIndent
+						Insert-BeforeElement $selection $node (Find-OrderedInsertRef $selection "item") $selIndent
 					}
 					$script:Dirty = $true; Write-Host "[OK] Field `"$($parsed.dataPath)`" added to selection of variant `"$varName`""
 				}
@@ -2622,7 +2666,7 @@ switch ($Operation) {
 					$refNode = $refNode.NextSibling
 				}
 			} else {
-				$refNode = Find-FirstElement $root @("template","groupTemplate","settingsVariant") $schNs
+				$refNode = Find-OrderedInsertRef $root "parameter"
 			}
 
 			foreach ($fragXml in $fragments) {
@@ -2790,13 +2834,7 @@ switch ($Operation) {
 							}
 							foreach ($ve in $allValueEls) { Remove-NodeWithWhitespace $ve }
 						} else {
-							# Insert before useRestriction/availableValue/denyIncompleteValues/use
-							$refNode = $null
-							foreach ($child in $paramEl.ChildNodes) {
-								if ($child.NodeType -eq 'Element' -and $child.LocalName -in @('useRestriction','availableValue','denyIncompleteValues','use')) {
-									$refNode = $child; break
-								}
-							}
+							$refNode = Find-OrderedInsertRef $paramEl "value"
 						}
 						if ($fragXml) {
 							$nodes = Import-Fragment $xmlDoc $fragXml
@@ -2810,15 +2848,8 @@ switch ($Operation) {
 						$existing.InnerText = $value
 						$script:Dirty = $true; Write-Host "[OK] Parameter `"$paramName`": $key updated to $value"
 					} else {
-						# Schema order: ...value, useRestriction, availableValue*, denyIncompleteValues, use
-						$refNode = $null
-						if ($key -eq "denyIncompleteValues") {
-							foreach ($child in $paramEl.ChildNodes) {
-								if ($child.NodeType -eq 'Element' -and $child.LocalName -eq 'use') {
-									$refNode = $child; break
-								}
-							}
-						}
+						# Место по XSD Parameter: перед первым соседом, который идёт позже
+						$refNode = Find-OrderedInsertRef $paramEl $key
 						$fragXml = "$childIndent<$key>$(Esc-XmlText $value)</$key>"
 						$nodes = Import-Fragment $xmlDoc $fragXml
 						foreach ($node in $nodes) {
@@ -2856,16 +2887,14 @@ switch ($Operation) {
 					while ($refNode -and ($refNode.NodeType -eq 'Whitespace' -or $refNode.NodeType -eq 'SignificantWhitespace')) { $refNode = $refNode.NextSibling }
 					foreach ($ve in $valueEls) { Remove-NodeWithWhitespace $ve }
 				} else {
-					foreach ($child in $paramEl.ChildNodes) {
-						if ($child.NodeType -eq 'Element' -and $child.LocalName -in @('useRestriction','availableValue','denyIncompleteValues','use')) { $refNode = $child; break }
-					}
+					$refNode = Find-OrderedInsertRef $paramEl "value"
 				}
 				foreach ($v in $valueListItems) {
 					$fragXml = (Build-ParamValueXml -type $declaredType -value $v -indent $childIndent) -join "`n"
 					$nodes = Import-Fragment $xmlDoc $fragXml
 					foreach ($node in $nodes) { Insert-BeforeElement $paramEl $node $refNode $childIndent }
 				}
-				# Ensure <valueListAllowed>true</valueListAllowed> (schema order: after useRestriction, before availableValue/use)
+				# Ensure <valueListAllowed>true</valueListAllowed> — после availableValue*, до availableAsField
 				$vlaEl = $null
 				foreach ($ch in $paramEl.ChildNodes) {
 					if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'valueListAllowed' -and $ch.NamespaceURI -eq $schNs) { $vlaEl = $ch; break }
@@ -2873,10 +2902,7 @@ switch ($Operation) {
 				if ($vlaEl) {
 					if ($vlaEl.InnerText.Trim() -ne 'true') { $vlaEl.InnerText = 'true' }
 				} else {
-					$refVla = $null
-					foreach ($child in $paramEl.ChildNodes) {
-						if ($child.NodeType -eq 'Element' -and $child.LocalName -in @('availableValue','denyIncompleteValues','use')) { $refVla = $child; break }
-					}
+					$refVla = Find-OrderedInsertRef $paramEl "valueListAllowed"
 					$nodes = Import-Fragment $xmlDoc "$childIndent<valueListAllowed>true</valueListAllowed>"
 					foreach ($node in $nodes) { Insert-BeforeElement $paramEl $node $refVla $childIndent }
 				}
@@ -2912,13 +2938,8 @@ switch ($Operation) {
 				}
 				foreach ($el in $toRemove) { Remove-NodeWithWhitespace $el }
 
-				# Insert each new <availableValue> before (denyIncompleteValues, use)
-				$refNode = $null
-				foreach ($child in $paramEl.ChildNodes) {
-					if ($child.NodeType -eq 'Element' -and ($child.LocalName -eq 'denyIncompleteValues' -or $child.LocalName -eq 'use')) {
-						$refNode = $child; break
-					}
-				}
+				# Insert each new <availableValue> — после expression, до valueListAllowed/availableAsField
+				$refNode = Find-OrderedInsertRef $paramEl "availableValue"
 				foreach ($av in $avItems) {
 					$avLines = Build-AvailableValueFragment -item $av -declaredType $declaredType -indent $childIndent
 					$fragXml = $avLines -join "`n"
@@ -2940,15 +2961,12 @@ switch ($Operation) {
 				if ($urEl) {
 					if ($urEl.InnerText.Trim() -ne 'true') { $urEl.InnerText = 'true' }
 				} else {
-					$refNode = $null
-					foreach ($child in $paramEl.ChildNodes) {
-						if ($child.NodeType -eq 'Element' -and $child.LocalName -in @('expression','availableAsField','availableValue','denyIncompleteValues','use')) { $refNode = $child; break }
-					}
+					$refNode = Find-OrderedInsertRef $paramEl "useRestriction"
 					$nodes = Import-Fragment $xmlDoc "$childIndent<useRestriction>true</useRestriction>"
 					foreach ($node in $nodes) { Insert-BeforeElement $paramEl $node $refNode $childIndent }
 				}
 
-				# availableAsField → false (insert after <expression>, before <availableValue>/<denyIncompleteValues>/<use>)
+				# availableAsField → false — после valueListAllowed, до inputParameters/deny/use
 				$afEl = $null
 				foreach ($ch in $paramEl.ChildNodes) {
 					if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'availableAsField' -and $ch.NamespaceURI -eq $schNs) { $afEl = $ch; break }
@@ -2956,10 +2974,7 @@ switch ($Operation) {
 				if ($afEl) {
 					if ($afEl.InnerText.Trim() -ne 'false') { $afEl.InnerText = 'false' }
 				} else {
-					$refNode = $null
-					foreach ($child in $paramEl.ChildNodes) {
-						if ($child.NodeType -eq 'Element' -and $child.LocalName -in @('availableValue','denyIncompleteValues','use')) { $refNode = $child; break }
-					}
+					$refNode = Find-OrderedInsertRef $paramEl "availableAsField"
 					$nodes = Import-Fragment $xmlDoc "$childIndent<availableAsField>false</availableAsField>"
 					foreach ($node in $nodes) { Insert-BeforeElement $paramEl $node $refNode $childIndent }
 				}
@@ -3150,7 +3165,7 @@ switch ($Operation) {
 			$fragXml = Build-FilterItemFragment -parsed $parsed -indent $filterIndent
 			$nodes = Import-Fragment $xmlDoc $fragXml
 			foreach ($node in $nodes) {
-				Insert-BeforeElement $filterEl $node $null $filterIndent
+				Insert-BeforeElement $filterEl $node (Find-OrderedInsertRef $filterEl "item") $filterIndent
 			}
 
 			$script:Dirty = $true; Write-Host "[OK] Filter `"$($parsed.field) $($parsed.op)`" added to variant `"$varName`""
@@ -3211,7 +3226,7 @@ switch ($Operation) {
 			$fragXml = Build-OrderItemFragment -parsed $parsed -indent $orderIndent
 			$nodes = Import-Fragment $xmlDoc $fragXml
 			foreach ($node in $nodes) {
-				Insert-BeforeElement $orderEl $node $null $orderIndent
+				Insert-BeforeElement $orderEl $node (Find-OrderedInsertRef $orderEl "item") $orderIndent
 			}
 
 			$desc = if ($parsed.field -eq "Auto") { "Auto" } else { "$($parsed.field) $($parsed.direction)" }
@@ -3274,7 +3289,7 @@ switch ($Operation) {
 			$selXml = Build-SelectionItemFragment -fieldName $fieldName -indent $selIndent
 			$selNodes = Import-Fragment $xmlDoc $selXml
 			foreach ($node in $selNodes) {
-				Insert-BeforeElement $selection $node $null $selIndent
+				Insert-BeforeElement $selection $node (Find-OrderedInsertRef $selection "item") $selIndent
 			}
 
 			$target = if ($groupName) { "group `"$groupName`"" } else { "variant `"$varName`"" }
@@ -3514,7 +3529,7 @@ switch ($Operation) {
 					$refNode = $refNode.NextSibling
 				}
 			} else {
-				$refNode = Find-FirstElement $root @("calculatedField","totalField","parameter","template","groupTemplate","settingsVariant") $schNs
+				$refNode = Find-OrderedInsertRef $root "dataSetLink"
 			}
 
 			foreach ($node in $nodes) {
@@ -3568,7 +3583,7 @@ switch ($Operation) {
 					$refNode = $refNode.NextSibling
 				}
 			} else {
-				$refNode = Find-FirstElement $root @("dataSetLink","calculatedField","totalField","parameter","template","groupTemplate","settingsVariant") $schNs
+				$refNode = Find-OrderedInsertRef $root "dataSet"
 			}
 
 			foreach ($node in $nodes) {
@@ -3638,7 +3653,7 @@ switch ($Operation) {
 			$fragXml = Build-ConditionalAppearanceItemFragment -parsed $parsed -indent $caIndent
 			$nodes = Import-Fragment $xmlDoc $fragXml
 			foreach ($node in $nodes) {
-				Insert-BeforeElement $caEl $node $null $caIndent
+				Insert-BeforeElement $caEl $node (Find-OrderedInsertRef $caEl "item") $caIndent
 			}
 
 			$desc = "$($parsed.param) = $($parsed.value)"
@@ -3937,7 +3952,8 @@ switch ($Operation) {
 			foreach ($ch in $fieldEl.ChildNodes) {
 				if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'role' -and $ch.NamespaceURI -eq $schNs) { $oldRole = $ch; break }
 			}
-			$knownRoleChildren = @('periodNumber','periodType','dimension','ignoreNullsInGroups','balance','account','accountTypeExpression','additionType','addition')
+			# Набор XSD DataSetFieldRole: не упомянутые здесь дети роли считаются чужими и сохраняются.
+			$knownRoleChildren = $script:XsdChildOrder['DataSetFieldRole']
 			$preservedRoleChildren = @()
 			if ($oldRole) {
 				foreach ($gc in $oldRole.ChildNodes) {
@@ -3959,19 +3975,27 @@ switch ($Operation) {
 				continue
 			}
 
-			# Build new <role>
-			$lines = @()
-			$lines += "$fieldIndent<role>"
+			# Build new <role> — известные дети в порядке XSD, чужие сохранённые — в конце
+			$roleMap = [ordered]@{}
 			foreach ($flag in $flags) {
 				if ($flag -eq 'period') {
-					$lines += "$fieldIndent`t<dcscom:periodNumber>1</dcscom:periodNumber>"
-					$lines += "$fieldIndent`t<dcscom:periodType>Main</dcscom:periodType>"
-				} else {
-					$lines += "$fieldIndent`t<dcscom:$flag>true</dcscom:$flag>"
+					if (-not $roleMap.Contains('periodNumber')) { $roleMap['periodNumber'] = '1' }
+					if (-not $roleMap.Contains('periodType')) { $roleMap['periodType'] = 'Main' }
+				} elseif (-not $roleMap.Contains($flag)) {
+					$roleMap[$flag] = 'true'
 				}
 			}
-			foreach ($k in $kv.Keys) {
-				$lines += "$fieldIndent`t<dcscom:$k>$(Esc-XmlText $kv[$k])</dcscom:$k>"
+			foreach ($k in $kv.Keys) { $roleMap[$k] = $kv[$k] }
+			$lines = @()
+			$lines += "$fieldIndent<role>"
+			foreach ($k in $knownRoleChildren) {
+				if ($roleMap.Contains($k)) {
+					$lines += "$fieldIndent`t<dcscom:$k>$(Esc-XmlText "$($roleMap[$k])")</dcscom:$k>"
+					$roleMap.Remove($k)
+				}
+			}
+			foreach ($k in $roleMap.Keys) {
+				$lines += "$fieldIndent`t<dcscom:$k>$(Esc-XmlText "$($roleMap[$k])")</dcscom:$k>"
 			}
 			foreach ($raw in $preservedRoleChildren) {
 				$lines += "$fieldIndent`t" + $raw

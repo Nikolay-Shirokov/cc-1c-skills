@@ -1,0 +1,40 @@
+{
+  "name": "Новый item в selection/filter/order встаёт до хвостового viewMode (порядок XSD), а не в конец блока",
+  "preRun": [
+    {
+      "script": "skd-compile/scripts/skd-compile",
+      "input": {
+        "dataSets": [{
+          "name": "Основной",
+          "query": "ВЫБРАТЬ Т.Поле1, Т.Поле2 ИЗ Регистр КАК Т",
+          "fields": ["Поле1: decimal(10,0)", "Поле2: decimal(10,0)"]
+        }],
+        "settingsVariants": [{
+          "name": "Основной",
+          "settings": {
+            "selection": ["Поле1"],
+            "selectionViewMode": "Normal",
+            "filter": ["Поле1 = 1"],
+            "filterViewMode": "Normal",
+            "order": ["Поле1"],
+            "orderViewMode": "Normal"
+          }
+        }]
+      },
+      "args": { "-DefinitionFile": "{inputFile}", "-OutputPath": "{workDir}/Template.xml" }
+    },
+    {
+      "script": "skd-edit/scripts/skd-edit",
+      "args": { "-TemplatePath": "{workDir}/Template.xml", "-Operation": "add-selection", "-Value": "Поле2" }
+    },
+    {
+      "script": "skd-edit/scripts/skd-edit",
+      "args": { "-TemplatePath": "{workDir}/Template.xml", "-Operation": "add-order", "-Value": "Поле2 desc" }
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml",
+    "operation": "add-filter",
+    "value": "Поле2 = 2"
+  }
+}
