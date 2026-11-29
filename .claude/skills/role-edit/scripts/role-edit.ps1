@@ -314,13 +314,18 @@ $script:rightAliases = @{
 	"МобильныйКлиент" = "MobileClient"
 }
 
-# Translate Russian object name to English (e.g. "Справочник.Контрагенты" → "Catalog.Контрагенты")
+# Translate Russian type names in an object path (e.g. "Справочник.Контрагенты.Реквизит.ИНН" →
+# "Catalog.Контрагенты.Attribute.ИНН"); name segments stay as-is.
 function Translate-ObjectName {
 	param([string]$name)
+	# Имя чередует тип и имя: Тип.Имя[.Тип.Имя...]. Переводим только позиции типа: иначе объект
+	# или реквизит с именем, совпадающим с русским типом («Документ», «Обработка»), уходит как
+	# Document/DataProcessor — узел не находится или пишется под чужим именем.
 	$parts = $name.Split(".")
 	$result = @()
-	foreach ($p in $parts) {
-		if ($script:typeAliases.ContainsKey($p)) {
+	for ($i = 0; $i -lt $parts.Count; $i++) {
+		$p = $parts[$i]
+		if ($i % 2 -eq 0 -and $script:typeAliases.ContainsKey($p)) {
 			$result += $script:typeAliases[$p]
 		} else {
 			$result += $p

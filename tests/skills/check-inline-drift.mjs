@@ -395,6 +395,14 @@ const FAMILIES = [
     ],
   },
 
+  // ─── role-compile ↔ role-edit: русские типы в имени объекта ───────────────
+  // Имя объекта чередует тип и имя (Тип.Имя[.Тип.Имя…]), и переводятся только позиции типа.
+  // Иначе реквизит с именем-синонимом типа («Документ», «Обработка») уходит как
+  // Document/DataProcessor и не находится. Разойдись копия — навыки разойдутся в разборе пути.
+  {
+    name: 'role: translate_object_name', py: 'translate_object_name', ps1: 'Translate-ObjectName',
+    variants: [{ id: 'base', authority: 'role-compile', consumers: ['role-edit'] }],
+  },
   {
     name: 'parse_primitive_type', py: 'parse_primitive_type', ps1: 'Parse-PrimitiveType',
     // Number/String/Date: грамматика и синонимы одни на все навыки; умолчание голого типа зависит
