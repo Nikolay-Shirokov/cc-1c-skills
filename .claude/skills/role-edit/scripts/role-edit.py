@@ -691,6 +691,15 @@ PRESETS = {
 }
 
 
+# Регистр не важен: русский синоним или каноничное английское имя → каноничное английское.
+TYPE_ALIASES_CI = {k.lower(): v for k, v in TYPE_ALIASES.items()}
+for _alias_value in set(TYPE_ALIASES.values()):
+    TYPE_ALIASES_CI.setdefault(_alias_value.lower(), _alias_value)
+RIGHT_ALIASES_CI = {k.lower(): v for k, v in RIGHT_ALIASES.items()}
+for _right_value in set(RIGHT_ALIASES.values()):
+    RIGHT_ALIASES_CI.setdefault(_right_value.lower(), _right_value)
+
+
 def translate_object_name(name):
     # Имя чередует тип и имя: Тип.Имя[.Тип.Имя...]. Переводим только позиции типа: иначе объект
     # или реквизит с именем, совпадающим с русским типом («Документ», «Обработка»), уходит как
@@ -698,12 +707,12 @@ def translate_object_name(name):
     parts = name.split('.')
     result = []
     for i, p in enumerate(parts):
-        result.append(TYPE_ALIASES.get(p, p) if i % 2 == 0 else p)
+        result.append(TYPE_ALIASES_CI.get(p.lower(), p) if i % 2 == 0 else p)
     return '.'.join(result)
 
 
 def translate_right_name(name):
-    return RIGHT_ALIASES.get(name, name)
+    return RIGHT_ALIASES_CI.get(name.lower(), name)
 
 
 def get_object_type(object_name):
@@ -1158,10 +1167,10 @@ def validate_object_name(object_name):
 
 def resolve_preset(object_type, preset_name):
     preset = preset_name.lstrip('@')
-    if preset not in PRESETS:
+    if preset.lower() not in PRESETS:
         print(f"WARNING: Unknown preset '@{preset}'. Known: @view, @edit", file=sys.stderr)
         return []
-    type_map = PRESETS[preset]
+    type_map = PRESETS[preset.lower()]
     if object_type not in type_map:
         available = []
         for k in PRESETS:

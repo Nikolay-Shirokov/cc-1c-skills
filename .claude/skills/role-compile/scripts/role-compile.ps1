@@ -398,6 +398,15 @@ $script:rightAliases = @{
 	"МобильныйКлиент" = "MobileClient"
 }
 
+# Регистр не важен: русский синоним или каноничное английское имя → каноничное английское.
+# Хэш-таблица PowerShell регистронезависима, поэтому ключ приводить не нужно.
+$script:typeNamesCanon = @{}
+foreach ($k in $script:typeAliases.Keys) { $script:typeNamesCanon[$k] = $script:typeAliases[$k] }
+foreach ($v in $script:typeAliases.Values) { $script:typeNamesCanon[$v] = $v }
+$script:rightNamesCanon = @{}
+foreach ($k in $script:rightAliases.Keys) { $script:rightNamesCanon[$k] = $script:rightAliases[$k] }
+foreach ($v in $script:rightAliases.Values) { $script:rightNamesCanon[$v] = $v }
+
 # Translate Russian type names in an object path (e.g. "Справочник.Контрагенты.Реквизит.ИНН" →
 # "Catalog.Контрагенты.Attribute.ИНН"); name segments stay as-is.
 function Translate-ObjectName {
@@ -409,8 +418,8 @@ function Translate-ObjectName {
 	$result = @()
 	for ($i = 0; $i -lt $parts.Count; $i++) {
 		$p = $parts[$i]
-		if ($i % 2 -eq 0 -and $script:typeAliases.ContainsKey($p)) {
-			$result += $script:typeAliases[$p]
+		if ($i % 2 -eq 0 -and $script:typeNamesCanon.ContainsKey($p)) {
+			$result += $script:typeNamesCanon[$p]
 		} else {
 			$result += $p
 		}
@@ -421,8 +430,8 @@ function Translate-ObjectName {
 # Translate Russian right name to English (e.g. "Чтение" → "Read")
 function Translate-RightName {
 	param([string]$name)
-	if ($script:rightAliases.ContainsKey($name)) {
-		return $script:rightAliases[$name]
+	if ($script:rightNamesCanon.ContainsKey($name)) {
+		return $script:rightNamesCanon[$name]
 	}
 	return $name
 }

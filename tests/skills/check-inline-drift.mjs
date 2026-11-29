@@ -403,6 +403,12 @@ const FAMILIES = [
     name: 'role: translate_object_name', py: 'translate_object_name', ps1: 'Translate-ObjectName',
     variants: [{ id: 'base', authority: 'role-compile', consumers: ['role-edit'] }],
   },
+  // Права переводятся без учёта регистра и в каноничное английское написание — иначе py-порт
+  // не примет «чтение», а PS запишет «read» как ввёл пользователь.
+  {
+    name: 'role: translate_right_name', py: 'translate_right_name', ps1: 'Translate-RightName',
+    variants: [{ id: 'base', authority: 'role-compile', consumers: ['role-edit'] }],
+  },
   {
     name: 'parse_primitive_type', py: 'parse_primitive_type', ps1: 'Parse-PrimitiveType',
     // Number/String/Date: грамматика и синонимы одни на все навыки; умолчание голого типа зависит

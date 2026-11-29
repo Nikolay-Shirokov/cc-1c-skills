@@ -1,12 +1,12 @@
 {
-  "name": "Роль с пресетом @view",
+  "name": "Роль с пресетом @view и @View",
   "setup": "fixture:view-preset-fx",
   "input": {
     "name": "ЧтениеНоменклатуры",
     "synonym": "Чтение номенклатуры",
     "objects": [
       "Catalog.Номенклатура: @view",
-      "DataProcessor.Загрузка: @view"
+      "DataProcessor.Загрузка: @View"
     ]
   },
   "validatePath": "Roles/ЧтениеНоменклатуры",
