@@ -24,7 +24,8 @@
   },
   "expectError": true,
   "expect": {
-    "stderrContains": "not a valid NMTOKEN"
+    "stderrContains": "not a valid NMTOKEN",
+    "filesAbsent": ["Template.xml"]
   },
   "noSnapshot": "отказ до записи — проверяется сообщение"
 }

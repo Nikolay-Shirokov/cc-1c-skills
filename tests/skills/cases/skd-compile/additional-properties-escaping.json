@@ -21,9 +21,17 @@
             "НаименованиеСвойства": "Пример значения (1)",
             "АдресРесурса": "e1cib/tempstorage/00000000-0000-0000-0000-000000000000?x=1",
             "Идентификатор": "00000000-0000-0000-0000-000000000000",
-            "Проба": "A & B < C > D \"E\""
+            "Проба": "A & B < C > D \"E\"",
+            "КлючПустой": null,
+            "КлючЧисло": 42,
+            "КлючДробь": 1.5,
+            "КлючФлаг": true
           }
         }
+      },
+      {
+        "name": "Пустой",
+        "settings": { "additionalProperties": {} }
       }
     ]
   },
@@ -33,7 +41,9 @@
       "file": "Template.xml",
       "text": [
         "<v8:Property name=\"КлючСвойства\">",
-        "<v8:Value xsi:type=\"xs:string\">A &amp; B &lt; C &gt; D \"E\"</v8:Value>"
+        "<v8:Value xsi:type=\"xs:string\">A &amp; B &lt; C &gt; D \"E\"</v8:Value>",
+        "<v8:Property name=\"КлючПустой\">",
+        "<v8:Value xsi:type=\"xs:string\"></v8:Value>"
       ]
     }
   }

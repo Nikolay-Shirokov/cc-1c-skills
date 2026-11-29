@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# skd-compile v1.148 — Compile 1C DCS from JSON
+# skd-compile v1.149 — Compile 1C DCS from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import json
 import os
 import re
 import sys
+import unicodedata
 import uuid
 
 from lxml import etree
@@ -33,6 +34,23 @@ def to_dsl_bool(value, key, default):
     shown = f'"{value}"' if isinstance(value, str) else f"{value}"
     print(f"[ERROR] {key} = {shown}: expected true or false", file=sys.stderr)
     sys.exit(1)
+
+
+def is_nm_token(value):
+    """xs:NMTOKEN в границах, одинаковых для портов: Unicode-буквы/цифры (L*, Nd) и . - _ :
+    (XML NameChar шире — комбинирующие знаки и U+203F; их не принимаем сознательно)."""
+    if not value:
+        return False
+    for ch in value:
+        if ord(ch) > 0xFFFF:
+            return False
+        if ch in '._:-':
+            continue
+        cat = unicodedata.category(ch)
+        if cat[0] == 'L' or cat == 'Nd':
+            continue
+        return False
+    return True
 
 
 def get_dsl_bool(obj, keys, default):
@@ -3649,14 +3667,22 @@ def emit_settings_variants(lines, defn):
         if s.get('additionalProperties'):
             lines.append('\t\t\t<dcsset:additionalProperties>')
             for k, v in s['additionalProperties'].items():
-                # @name — xs:NMTOKEN: невалидный ключ платформа молча выбрасывает при выгрузке
-                if not re.fullmatch(r'[\w.:-]+', str(k)):
-                    msg = ('[ERROR] additionalProperties: key "%s" is not a valid NMTOKEN; '
-                           "allowed: letters, digits, '.', '-', '_', ':'") % (k,)
-                    print(msg, file=sys.stderr)
+                # @name — xs:NMTOKEN: невалидный ключ платформа молча выбрасывает при загрузке
+                shown = json.dumps(str(k), ensure_ascii=False)
+                if not is_nm_token(str(k)):
+                    print(f'[ERROR] additionalProperties: key {shown} is not a valid NMTOKEN; '
+                          "allowed: letters, digits, '.', '-', '_', ':'", file=sys.stderr)
+                    sys.exit(1)
+                if v is None:
+                    val_text = ''
+                elif isinstance(v, (str, bool, int, float)):
+                    val_text = str(v)
+                else:
+                    print(f'[ERROR] additionalProperties: value for key {shown} must be a scalar '
+                          '(string, number, boolean or null)', file=sys.stderr)
                     sys.exit(1)
                 lines.append(f'\t\t\t\t<v8:Property name="{esc_xml(str(k))}">')
-                lines.append(f'\t\t\t\t\t<v8:Value xsi:type="xs:string">{esc_xml_text(str(v))}</v8:Value>')
+                lines.append(f'\t\t\t\t\t<v8:Value xsi:type="xs:string">{esc_xml_text(val_text)}</v8:Value>')
                 lines.append('\t\t\t\t</v8:Property>')
             lines.append('\t\t\t</dcsset:additionalProperties>')
 

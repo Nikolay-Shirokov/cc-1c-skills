@@ -1,4 +1,4 @@
-﻿# skd-compile v1.148 — Compile 1C DCS from JSON
+﻿# skd-compile v1.149 — Compile 1C DCS from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -80,6 +80,19 @@ function Get-DslBool {
 		}
 	}
 	return $Default
+}
+
+# xs:NMTOKEN в границах, одинаковых для портов: Unicode-буквы/цифры (L*, Nd) и . - _ :
+# (XML NameChar шире — комбинирующие знаки и U+203F; их не принимаем сознательно).
+function Test-NmToken {
+	param([string]$Value)
+	if ([string]::IsNullOrEmpty($Value)) { return $false }
+	foreach ($ch in $Value.ToCharArray()) {
+		if ([char]::IsLetter($ch) -or [char]::IsDigit($ch)) { continue }
+		if ($ch -eq '.' -or $ch -eq '-' -or $ch -eq '_' -or $ch -eq ':') { continue }
+		return $false
+	}
+	return $true
 }
 
 
@@ -4180,16 +4193,30 @@ function Emit-SettingsVariants {
 		}
 
 		# <dcsset:additionalProperties> — key/value свойства варианта; до itemsViewMode (порядок XSD)
-		if ($s.additionalProperties) {
+		$addProps = @()
+		if ($s.additionalProperties) { $addProps = @($s.additionalProperties.PSObject.Properties) }
+		if ($addProps.Count -gt 0) {
 			X "`t`t`t<dcsset:additionalProperties>"
-			foreach ($prop in $s.additionalProperties.PSObject.Properties) {
-				# @name — xs:NMTOKEN: невалидный ключ платформа молча выбрасывает при выгрузке
-				if ("$($prop.Name)" -notmatch '^[\w.:-]+\z') {
-					[Console]::Error.WriteLine("[ERROR] additionalProperties: key `"$($prop.Name)`" is not a valid NMTOKEN; allowed: letters, digits, '.', '-', '_', ':'")
+			foreach ($prop in $addProps) {
+				# @name — xs:NMTOKEN: невалидный ключ платформа молча выбрасывает при загрузке
+				$nameShown = ConvertTo-Json "$($prop.Name)" -Compress
+				if (-not (Test-NmToken "$($prop.Name)")) {
+					[Console]::Error.WriteLine("[ERROR] additionalProperties: key $nameShown is not a valid NMTOKEN; allowed: letters, digits, '.', '-', '_', ':'")
+					exit 1
+				}
+				$rawVal = $prop.Value
+				if ($null -eq $rawVal) {
+					$valText = ''
+				} elseif ($rawVal -is [string]) {
+					$valText = $rawVal
+				} elseif ($rawVal -is [bool] -or $rawVal -is [int] -or $rawVal -is [long] -or $rawVal -is [double] -or $rawVal -is [decimal]) {
+					$valText = [System.Convert]::ToString($rawVal, [System.Globalization.CultureInfo]::InvariantCulture)
+				} else {
+					[Console]::Error.WriteLine("[ERROR] additionalProperties: value for key $nameShown must be a scalar (string, number, boolean or null)")
 					exit 1
 				}
 				X "`t`t`t`t<v8:Property name=`"$(Esc-Xml $prop.Name)`">"
-				X "`t`t`t`t`t<v8:Value xsi:type=`"xs:string`">$(Esc-XmlText "$($prop.Value)")</v8:Value>"
+				X "`t`t`t`t`t<v8:Value xsi:type=`"xs:string`">$(Esc-XmlText $valText)</v8:Value>"
 				X "`t`t`t`t</v8:Property>"
 			}
 			X "`t`t`t</dcsset:additionalProperties>"

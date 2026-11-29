@@ -59,7 +59,43 @@
 				<v8:Property name="Проба">
 					<v8:Value xsi:type="xs:string">A &amp; B &lt; C &gt; D "E"</v8:Value>
 				</v8:Property>
+				<v8:Property name="КлючПустой">
+					<v8:Value xsi:type="xs:string"></v8:Value>
+				</v8:Property>
+				<v8:Property name="КлючЧисло">
+					<v8:Value xsi:type="xs:string">42</v8:Value>
+				</v8:Property>
+				<v8:Property name="КлючДробь">
+					<v8:Value xsi:type="xs:string">1.5</v8:Value>
+				</v8:Property>
+				<v8:Property name="КлючФлаг">
+					<v8:Value xsi:type="xs:string">True</v8:Value>
+				</v8:Property>
 			</dcsset:additionalProperties>
+		</dcsset:settings>
+	</settingsVariant>
+	<settingsVariant>
+		<dcsset:name>Пустой</dcsset:name>
+		<dcsset:presentation xsi:type="v8:LocalStringType">
+			<v8:item>
+				<v8:lang>ru</v8:lang>
+				<v8:content>Пустой</v8:content>
+			</v8:item>
+		</dcsset:presentation>
+		<dcsset:settings xmlns:style="http://v8.1c.ru/8.1/data/ui/style" xmlns:sys="http://v8.1c.ru/8.1/data/ui/fonts/system" xmlns:web="http://v8.1c.ru/8.1/data/ui/colors/web" xmlns:win="http://v8.1c.ru/8.1/data/ui/colors/windows">
+			<dcsset:selection>
+				<dcsset:item xsi:type="dcsset:SelectedItemField">
+					<dcsset:field>Поле1</dcsset:field>
+				</dcsset:item>
+			</dcsset:selection>
+			<dcsset:item xsi:type="dcsset:StructureItemGroup">
+				<dcsset:order>
+					<dcsset:item xsi:type="dcsset:OrderItemAuto"/>
+				</dcsset:order>
+				<dcsset:selection>
+					<dcsset:item xsi:type="dcsset:SelectedItemAuto"/>
+				</dcsset:selection>
+			</dcsset:item>
 		</dcsset:settings>
 	</settingsVariant>
 </DataCompositionSchema>
