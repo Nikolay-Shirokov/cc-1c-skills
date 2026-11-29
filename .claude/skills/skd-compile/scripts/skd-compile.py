@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# skd-compile v1.147 — Compile 1C DCS from JSON
+# skd-compile v1.148 — Compile 1C DCS from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import json
@@ -3649,6 +3649,12 @@ def emit_settings_variants(lines, defn):
         if s.get('additionalProperties'):
             lines.append('\t\t\t<dcsset:additionalProperties>')
             for k, v in s['additionalProperties'].items():
+                # @name — xs:NMTOKEN: невалидный ключ платформа молча выбрасывает при выгрузке
+                if not re.fullmatch(r'[\w.:-]+', str(k)):
+                    msg = ('[ERROR] additionalProperties: key "%s" is not a valid NMTOKEN; '
+                           "allowed: letters, digits, '.', '-', '_', ':'") % (k,)
+                    print(msg, file=sys.stderr)
+                    sys.exit(1)
                 lines.append(f'\t\t\t\t<v8:Property name="{esc_xml(str(k))}">')
                 lines.append(f'\t\t\t\t\t<v8:Value xsi:type="xs:string">{esc_xml_text(str(v))}</v8:Value>')
                 lines.append('\t\t\t\t</v8:Property>')

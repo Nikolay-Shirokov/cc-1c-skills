@@ -1,4 +1,4 @@
-﻿# skd-compile v1.147 — Compile 1C DCS from JSON
+﻿# skd-compile v1.148 — Compile 1C DCS from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -4183,6 +4183,11 @@ function Emit-SettingsVariants {
 		if ($s.additionalProperties) {
 			X "`t`t`t<dcsset:additionalProperties>"
 			foreach ($prop in $s.additionalProperties.PSObject.Properties) {
+				# @name — xs:NMTOKEN: невалидный ключ платформа молча выбрасывает при выгрузке
+				if ("$($prop.Name)" -notmatch '^[\w.:-]+\z') {
+					[Console]::Error.WriteLine("[ERROR] additionalProperties: key `"$($prop.Name)`" is not a valid NMTOKEN; allowed: letters, digits, '.', '-', '_', ':'")
+					exit 1
+				}
 				X "`t`t`t`t<v8:Property name=`"$(Esc-Xml $prop.Name)`">"
 				X "`t`t`t`t`t<v8:Value xsi:type=`"xs:string`">$(Esc-XmlText "$($prop.Value)")</v8:Value>"
 				X "`t`t`t`t</v8:Property>"

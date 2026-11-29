@@ -44,8 +44,20 @@
 				</dcsset:selection>
 			</dcsset:item>
 			<dcsset:additionalProperties>
-				<v8:Property name="Ключ &quot;в кавычках&quot; &amp; &lt;угол&gt;">
-					<v8:Value xsi:type="xs:string">Значение "в кавычках" &amp; &lt;угол&gt;</v8:Value>
+				<v8:Property name="КлючСвойства">
+					<v8:Value xsi:type="xs:string">Значение</v8:Value>
+				</v8:Property>
+				<v8:Property name="НаименованиеСвойства">
+					<v8:Value xsi:type="xs:string">Пример значения (1)</v8:Value>
+				</v8:Property>
+				<v8:Property name="АдресРесурса">
+					<v8:Value xsi:type="xs:string">e1cib/tempstorage/UUID-001?x=1</v8:Value>
+				</v8:Property>
+				<v8:Property name="Идентификатор">
+					<v8:Value xsi:type="xs:string">UUID-001</v8:Value>
+				</v8:Property>
+				<v8:Property name="Проба">
+					<v8:Value xsi:type="xs:string">A &amp; B &lt; C &gt; D "E"</v8:Value>
 				</v8:Property>
 			</dcsset:additionalProperties>
 		</dcsset:settings>
