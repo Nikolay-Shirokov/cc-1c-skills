@@ -230,7 +230,7 @@ Shorthand-формат может быть встроен прямо в shorthan
 | `@`-флаги (boolean) | `@dimension`, `@account`, `@balance`, `@period`, `@required`, `@ignoreNullValues` |
 | Строковые KV | `balanceGroupName`, `balanceType` (`OpeningBalance`/`ClosingBalance`), `parentDimension`, `accountTypeExpression`, `periodNumber`, `periodType` |
 
-`autoOrder`, `expression`, `orderType` — не дети `<role>`, а поля `orderExpression` (см. раздел 7). В роль их писать нельзя: XSD `DataSetFieldRole` таких элементов не знает, и платформа отвергает загрузку.
+`autoOrder`, `expression`, `orderType` — поля `orderExpression` (раздел 7); в `DataSetFieldRole` таких детей нет.
 
 Whitelist'а нет — любой `<dcscom:KEY>` принимается; перечисленные — типичные. `@period` — sugar для `periodNumber=1` + `periodType=Main` (можно переопределить явно). Дети `<role>` эмитятся в порядке XSD `DataSetFieldRole` (`periodNumber, periodType, dimension, parentDimension, account, accountTypeExpression, balance, balanceGroupName, balanceType, accountingBalanceType, accountField, ignoreNullValues, required, dimensionAttribute, isMain`) независимо от порядка ввода.
 

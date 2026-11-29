@@ -340,8 +340,6 @@ Shorthand: `"<dataPath> [@флаги] [kv=значение]"`. **Полност�
 Флаги: `@balance`, `@dimension`, `@account`, `@period`, `@required`, `@ignoreNullValues`.
 KV: `balanceGroupName`, `balanceType` (OpeningBalance/ClosingBalance), `parentDimension`, `accountTypeExpression`, `periodNumber`, `periodType`.
 
-`autoOrder`, `expression`, `orderType` — не дети роли, а поля `orderExpression`; в роль их писать нельзя (платформа отвергает загрузку).
-
 Поддерживает пакетный режим (`;;`).
 
 ### modify-filter — изменить существующий фильтр
