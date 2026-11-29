@@ -3450,6 +3450,14 @@ elif operation == "set-field-role":
             kv.append((m.group(1), m.group(2)))
         s = re.sub(r'\s*\w+=\S+', '', s).strip()
 
+        # orderExpression-поля не входят в <role>; здесь их задать нельзя — предупреждаем и пропускаем.
+        oe_keys = {"expression", "orderType", "autoOrder"}
+        invalid_role_keys = [k for k, _ in kv if k in oe_keys]
+        had_invalid_keys = bool(invalid_role_keys)
+        if had_invalid_keys:
+            kv = [(k, v) for k, v in kv if k not in oe_keys]
+            print(f'[WARN] set-field-role: {", ".join(invalid_role_keys)} are orderExpression fields, not role children — ignored')
+
         data_path = s
         if not data_path:
             print(f'[WARN] set-field-role: empty dataPath in "{val}"')
@@ -3465,26 +3473,34 @@ elif operation == "set-field-role":
         # Remove existing <role> — but first capture OuterXml of sub-children that the
         # rebuild won't re-emit (custom <dcscom:groupFields>, <dcscom:addition>, etc.).
         old_role = next((ch for ch in field_el if isinstance(ch.tag, str) and local_name(ch) == "role" and etree.QName(ch.tag).namespace == SCH_NS), None)
-        # Набор XSD DataSetFieldRole: не упомянутые здесь дети роли считаются чужими и сохраняются.
+        # Набор XSD DataSetFieldRole: неуказанные стандартные дети заменяются,
+        # чужие (вне XSD) сохраняются. О заменённых стандартных предупреждаем ниже.
         known_role_children = set(XSD_CHILD_ORDER['DataSetFieldRole'])
+        flag_set = set(flags)
         kv_keys = {k for k, _ in kv}
         preserved_role_children = []
+        dropped_role_children = []
         if old_role is not None:
             for gc in old_role:
                 if not isinstance(gc.tag, str):
                     continue
                 ln = local_name(gc)
-                if ln in known_role_children:
+                # Указанное флагом/kv пересобирается; period покрывает periodNumber/periodType
+                if ln in kv_keys or ln in flag_set or (ln in ("periodNumber", "periodType") and "period" in flag_set):
                     continue
-                if ln in kv_keys:
+                if ln in known_role_children:
+                    dropped_role_children.append(ln)
                     continue
                 raw = etree.tostring(gc, encoding="unicode", with_tail=False)
                 raw = strip_inherited_xmlns(raw)
                 preserved_role_children.append(raw)
             remove_node_with_whitespace(old_role)
 
-        # Empty spec — remove only
+        # Empty spec — remove only; если остались только невалидные ключи, роль не трогаем
         if not flags and not kv:
+            if had_invalid_keys:
+                print(f'[WARN] Field "{data_path}": nothing to set — role left unchanged')
+                continue
             dirty = True; print(f'[OK] Field "{data_path}" role cleared')
             continue
 
@@ -3513,6 +3529,10 @@ elif operation == "set-field-role":
         ref_node = find_ordered_insert_ref(field_el, "role")
         for node in import_fragment(xml_doc, frag_xml):
             insert_before_element(field_el, node, ref_node, field_indent)
+
+        if dropped_role_children:
+            names = ", ".join(dict.fromkeys(dropped_role_children))
+            print(f'[WARN] Field "{data_path}": role replaced; removed: {names} (specify them in the role spec to keep)')
 
         parts = []
         if flags:

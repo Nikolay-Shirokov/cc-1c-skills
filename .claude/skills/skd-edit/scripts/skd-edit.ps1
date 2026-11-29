@@ -3931,6 +3931,15 @@ switch ($Operation) {
 			foreach ($m in $kvMatches) { $kv[$m.Groups[1].Value] = $m.Groups[2].Value }
 			$s = [regex]::Replace($s, '\s*\w+=\S+', '').Trim()
 
+			# orderExpression-поля не входят в <role>; здесь их задать нельзя — предупреждаем и пропускаем.
+			$oeKeys = @('expression','orderType','autoOrder')
+			$invalidRoleKeys = @($oeKeys | Where-Object { $kv.Contains($_) })
+			$hadInvalidKeys = $invalidRoleKeys.Count -gt 0
+			if ($hadInvalidKeys) {
+				foreach ($k in $invalidRoleKeys) { $kv.Remove($k) }
+				Write-Host "[WARN] set-field-role: $($invalidRoleKeys -join ', ') are orderExpression fields, not role children — ignored"
+			}
+
 			$dataPath = $s
 			if (-not $dataPath) {
 				Write-Host "[WARN] set-field-role: empty dataPath in `"$val`""
@@ -3952,16 +3961,20 @@ switch ($Operation) {
 			foreach ($ch in $fieldEl.ChildNodes) {
 				if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'role' -and $ch.NamespaceURI -eq $schNs) { $oldRole = $ch; break }
 			}
-			# Набор XSD DataSetFieldRole: не упомянутые здесь дети роли считаются чужими и сохраняются.
+			# Набор XSD DataSetFieldRole: неуказанные стандартные дети заменяются,
+			# чужие (вне XSD) сохраняются. О заменённых стандартных предупреждаем ниже.
 			$knownRoleChildren = $script:XsdChildOrder['DataSetFieldRole']
 			$preservedRoleChildren = @()
+			$droppedRoleChildren = @()
 			if ($oldRole) {
 				foreach ($gc in $oldRole.ChildNodes) {
 					if ($gc.NodeType -ne 'Element') { continue }
-					if ($knownRoleChildren -contains $gc.LocalName) { continue }
-					# kv keys override the same-named sub-element on rebuild — don't preserve
-					# what the user explicitly set.
-					if ($kv.Contains($gc.LocalName)) { continue }
+					$ln = $gc.LocalName
+					# Указанное флагом/kv пересобирается; period покрывает periodNumber/periodType
+					$overridden = $kv.Contains($ln) -or ($flags -contains $ln) -or
+						(($ln -eq 'periodNumber' -or $ln -eq 'periodType') -and ($flags -contains 'period'))
+					if ($overridden) { continue }
+					if ($knownRoleChildren -contains $ln) { $droppedRoleChildren += $ln; continue }
 					$raw = $gc.OuterXml
 					$raw = Strip-InheritedXmlns $raw
 					$preservedRoleChildren += $raw
@@ -3969,8 +3982,12 @@ switch ($Operation) {
 				Remove-NodeWithWhitespace $oldRole
 			}
 
-			# Empty spec — remove only
+			# Empty spec — remove only; если остались только невалидные ключи, роль не трогаем
 			if ($flags.Count -eq 0 -and $kv.Count -eq 0) {
+				if ($hadInvalidKeys) {
+					Write-Host "[WARN] Field `"$dataPath`": nothing to set — role left unchanged"
+					continue
+				}
 				$script:Dirty = $true; Write-Host "[OK] Field `"$dataPath`" role cleared"
 				continue
 			}
@@ -4008,6 +4025,11 @@ switch ($Operation) {
 			$nodes = Import-Fragment $xmlDoc $fragXml
 			foreach ($node in $nodes) {
 				Insert-BeforeElement $fieldEl $node $refNode $fieldIndent
+			}
+
+			if ($droppedRoleChildren.Count -gt 0) {
+				$uniqDropped = @($droppedRoleChildren | Select-Object -Unique)
+				Write-Host "[WARN] Field `"$dataPath`": role replaced; removed: $($uniqDropped -join ', ') (specify them in the role spec to keep)"
 			}
 
 			$desc = @()

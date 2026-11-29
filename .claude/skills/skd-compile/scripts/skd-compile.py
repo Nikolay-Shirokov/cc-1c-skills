@@ -695,6 +695,16 @@ def parse_field_shorthand(s):
     else:
         result['dataPath'] = s
 
+    # orderExpression-поля не относятся к <role>: expression/orderType/autoOrder
+    # в shorthand уходят в orderExpression, а не в roleExtras.
+    oe_keys = ('expression', 'orderType', 'autoOrder')
+    oe = {k: result['roleExtras'].pop(k) for k in oe_keys if k in result['roleExtras']}
+    if oe:
+        if 'expression' in oe:
+            result['orderExpression'] = oe
+        else:
+            print(f'[WARN] Field "{result["dataPath"]}": orderType/autoOrder ignored — orderExpression needs expression')
+
     result['field'] = result['dataPath']
     return result
 
@@ -3234,6 +3244,8 @@ def emit_structure_item(lines, item, indent, short_group=False):
             emit_conditional_appearance(lines, item['conditionalAppearance'], f'{indent}\t')
         if item.get('outputParameters'):
             emit_output_parameters(lines, item['outputParameters'], f'{indent}\t')
+        if item.get('itemsViewMode'):
+            print(f'[WARN] Structure item "{item.get("name", "")}": itemsViewMode is not allowed on a table and was ignored')
         # viewMode / userSettingID / userSettingPresentation на самой таблице (itemsViewMode здесь XSD не разрешает)
         if item.get('viewMode'):
             lines.append(f'{indent}\t<dcsset:viewMode>{esc_xml_text(str(item["viewMode"]))}</dcsset:viewMode>')
@@ -3286,6 +3298,8 @@ def emit_structure_item(lines, item, indent, short_group=False):
         if item.get('outputParameters'):
             emit_output_parameters(lines, item['outputParameters'], f'{indent}\t')
 
+        if item.get('itemsViewMode'):
+            print(f'[WARN] Structure item "{item.get("name", "")}": itemsViewMode is not allowed on a chart and was ignored')
         # viewMode / userSettingID / userSettingPresentation на самой диаграмме (itemsViewMode здесь XSD не разрешает)
         if item.get('viewMode'):
             lines.append(f'{indent}\t<dcsset:viewMode>{esc_xml_text(str(item["viewMode"]))}</dcsset:viewMode>')

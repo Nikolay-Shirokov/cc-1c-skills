@@ -23,7 +23,8 @@
           ]
         },
         "Сумма: decimal(15,2)",
-        "Роли: decimal(10,0) @required @balance @dimension balanceGroupName=Группа balanceType=OpeningBalance periodNumber=1 periodType=Main"
+        "Роли: decimal(10,0) @required @balance @dimension balanceGroupName=Группа balanceType=OpeningBalance periodNumber=1 periodType=Main",
+        "Отсорт: decimal(10,0) expression=Отсорт orderType=Desc autoOrder=true"
       ]
     }]
   },

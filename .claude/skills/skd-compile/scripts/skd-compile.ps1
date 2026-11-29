@@ -733,6 +733,20 @@ function Parse-FieldShorthand {
 		$result.dataPath = $s
 	}
 
+	# orderExpression-поля не относятся к <role>: expression/orderType/autoOrder
+	# в shorthand уходят в orderExpression, а не в roleExtras.
+	$oe = [ordered]@{}
+	foreach ($k in @('expression','orderType','autoOrder')) {
+		if ($result.roleExtras.Contains($k)) { $oe[$k] = $result.roleExtras[$k]; $result.roleExtras.Remove($k) }
+	}
+	if ($oe.Count -gt 0) {
+		if ($oe.Contains('expression')) {
+			$result.orderExpression = $oe
+		} else {
+			Write-Host "[WARN] Field `"$($result.dataPath)`": orderType/autoOrder ignored — orderExpression needs expression"
+		}
+	}
+
 	$result.field = $result.dataPath
 	return $result
 }
@@ -3737,6 +3751,9 @@ function Emit-StructureItem {
 		if ($item.outputParameters) {
 			Emit-OutputParameters -params $item.outputParameters -indent "$indent`t"
 		}
+		if ($item.itemsViewMode) {
+			Write-Host "[WARN] Structure item `"$($item.name)`": itemsViewMode is not allowed on a table and was ignored"
+		}
 		# viewMode / userSettingID / userSettingPresentation на самой таблице (itemsViewMode здесь XSD не разрешает)
 		if ($item.viewMode) {
 			X "$indent`t<dcsset:viewMode>$(Esc-XmlText "$($item.viewMode)")</dcsset:viewMode>"
@@ -3816,6 +3833,9 @@ function Emit-StructureItem {
 			Emit-OutputParameters -params $item.outputParameters -indent "$indent`t"
 		}
 
+		if ($item.itemsViewMode) {
+			Write-Host "[WARN] Structure item `"$($item.name)`": itemsViewMode is not allowed on a chart and was ignored"
+		}
 		# viewMode / userSettingID / userSettingPresentation на самой диаграмме (itemsViewMode здесь XSD не разрешает)
 		if ($item.viewMode) {
 			X "$indent`t<dcsset:viewMode>$(Esc-XmlText "$($item.viewMode)")</dcsset:viewMode>"
