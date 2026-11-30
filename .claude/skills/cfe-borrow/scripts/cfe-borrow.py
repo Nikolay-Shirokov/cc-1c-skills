@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-borrow v1.64 — Borrow objects from configuration into extension (CFE)
+# cfe-borrow v1.65 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -3424,6 +3424,124 @@ def main():
             p = os.path.join(p, name, "Subsystems")
         return os.path.join(p, chain[-1] + ".xml")
 
+    def get_subsystem_location(chain):
+        """Адрес вложенной подсистемы: файл, каталоги, регистрация в родителе, display-путь."""
+        chain = list(chain)
+        ext_file = get_subsystem_rel_path(ext_dir, chain)
+        parent_hierarchy = chain[:-1] if len(chain) > 1 else None
+        parent_file = get_subsystem_rel_path(ext_dir, parent_hierarchy) if parent_hierarchy else None
+        return {"Chain": chain, "Leaf": chain[-1], "ObjName": chain[-1],
+                "ExtFile": ext_file, "SrcFile": get_subsystem_rel_path(cfg_dir, chain),
+                "Dir": os.path.dirname(ext_file),
+                "SrcDir": os.path.dirname(get_subsystem_rel_path(cfg_dir, chain)),
+                "ParentHierarchy": parent_hierarchy, "ParentFile": parent_file,
+                "Display": "Subsystem." + ".Subsystem.".join(chain)}
+
+    def set_nested_renamed(old_display, new_display):
+        """Карта переименований путей; значения, равные старому пути, заменяются транзитивно
+        (обмен B -> tmp -> A не должен оставить ключ, указывающий на удалённое имя)."""
+        for k, v in list(act["nested_renamed"].items()):
+            if v.lower() == old_display.lower():
+                act["nested_renamed"][k] = new_display
+        act["nested_renamed"][old_display.lower()] = new_display
+
+    def convert_nested_item_name(item):
+        """Путь элемента к имени после переименования предка: самый длинный ключ, пока путь меняется
+        (предок и потомок могут переименоваться в одном запуске). Цикл при обмене A<->B
+        останавливает набор уже пройденных путей."""
+        cur = item
+        seen = {cur.lower()}
+        while True:
+            low = cur.lower()
+            best = None
+            for k in act["nested_renamed"]:
+                hit = low == k or low.startswith(k + ".subsystem.")
+                if hit and (best is None or len(k) > len(best)):
+                    best = k
+            if best is None:
+                break
+            nxt = act["nested_renamed"][best] + cur[len(best):]
+            if nxt.lower() in seen:
+                break
+            seen.add(nxt.lower())
+            cur = nxt
+        return cur
+
+    def test_child_in_subsystem(parent_file, child_name):
+        if not os.path.isfile(parent_file):
+            return False
+        t = read_text(parent_file)
+        co = get_xml_child(t, get_md_root(t), "ChildObjects")
+        for c in get_xml_children(t, co):
+            if c["Local"] == "Subsystem" and get_xml_inner(t, c).strip().lower() == child_name.lower():
+                return True
+        return False
+
+    def rename_child_in_subsystem(parent_file, old, new):
+        """Переименование записи в <ChildObjects> родителя; нет записи — добавить."""
+        if not os.path.isfile(parent_file):
+            return
+        style = _detect_xml_style(parent_file)
+        t = read_text(parent_file)
+        n = re.sub(r"(<Subsystem>)\s*" + re.escape(old) + r"\s*(</Subsystem>)",
+                   lambda m: m.group(1) + new + m.group(2), t, count=1, flags=re.IGNORECASE)
+        if n != t:
+            write_text_keep_bom(parent_file, n, style)
+            return
+        register_child_in_subsystem(parent_file, new)
+
+    def find_ext_subsystem_by_uuid(uuid, d, chain):
+        """Заимствованная подсистема с указанной связью где угодно в дереве расширения."""
+        if not os.path.isdir(d):
+            return None
+        for name in sorted(os.listdir(d), key=str.upper):
+            full = os.path.join(d, name)
+            if not name.lower().endswith(".xml") or not os.path.isfile(full):
+                continue
+            t = read_text(full)
+            if "<ObjectBelonging>Adopted</ObjectBelonging>" not in t:
+                continue
+            link = get_element_link(t, get_md_root(t))
+            full_chain = list(chain) + [name[:-4]]
+            if link and link.lower() == uuid.lower():
+                return "Subsystem." + ".Subsystem.".join(full_chain)
+            r = find_ext_subsystem_by_uuid(uuid, os.path.join(d, name[:-4], "Subsystems"), full_chain)
+            if r:
+                return r
+        return None
+
+    def get_subsystem_display_from_file(file):
+        # realpath раскрывает короткие имена (NSHIRO~1) — иначе префикс не совпадёт
+        root = os.path.realpath(os.path.join(ext_dir, "Subsystems"))
+        rel = os.path.relpath(os.path.realpath(file), root)
+        names = []
+        for part in rel.split(os.sep):
+            if part.lower().endswith(".xml"):
+                names.append(part[:-4])
+            elif part.lower() != "subsystems":
+                names.append(part)
+        return "Subsystem." + ".Subsystem.".join(names)
+
+    def find_duplicate_subsystem_links(uuid, self_file):
+        """Все заимствованные подсистемы (в любом месте дерева) с этой связью, кроме самого файла."""
+        res = []
+        root = os.path.join(ext_dir, "Subsystems")
+        if not os.path.isdir(root):
+            return res
+        self_real = os.path.normcase(os.path.realpath(self_file))
+        for base, _, files in os.walk(root):
+            for name in sorted(files, key=str.upper):
+                if not name.lower().endswith(".xml"):
+                    continue
+                full = os.path.realpath(os.path.join(base, name))
+                if os.path.normcase(full) == self_real:
+                    continue
+                t = read_text(full)
+                tl = get_element_link(t, get_md_root(t))
+                if tl and tl.lower() == uuid.lower():
+                    res.append(get_subsystem_display_from_file(full))
+        return res
+
     def split_borrow_item(item):
         """Элемент -Object: тип (синоним → английское имя), объект, форма и путь к её Form.xml в источнике.
         Error — текст отказа для неверного элемента."""
@@ -3633,50 +3751,6 @@ def main():
             if not is_new:
                 info(f"  Already borrowed: Subsystem.{'.Subsystem.'.join(prefix)}")
 
-    def test_subsystem_chain_item(pi):
-        """Повтор/-Check по явному имени: строка отчёта на цепочку. Ничего не пишет."""
-        chain = pi["Hierarchy"]
-        row = new_act_row("Subsystem." + ".Subsystem.".join(chain))
-        for i, name in enumerate(chain):
-            prefix = chain[:i + 1]
-            ext_file = get_subsystem_rel_path(ext_dir, prefix)
-            if not os.path.isfile(ext_file):
-                row["Status"] = 'NOT BORROWED'
-                break
-            with open(ext_file, "r", encoding="utf-8-sig", newline="") as fh:
-                t = fh.read()
-            r = get_md_root(t)
-            if not r or not test_element_adopted(t, r):
-                add_act_note(row, f"Subsystem.{'.Subsystem.'.join(prefix)} is present but not borrowed (not Adopted)", False)
-                break
-            src_file = get_subsystem_rel_path(cfg_dir, prefix)
-            if not os.path.isfile(src_file):
-                add_act_note(row, f"source object not found: {src_file}", False)
-                break
-            src_uuid = read_source_head(src_file)["Uuid"]
-            link = get_element_link(t, r)
-            if link and src_uuid and link.lower() != src_uuid.lower():
-                row["Status"] = 'REPLACED'
-                add_act_note(row, f"bound to {link}, the source has {src_uuid} — not rebinding", False)
-                break
-            if i == 0:
-                if not test_root_child_registered("Subsystem", chain[0]):
-                    add_act_note(row, "not registered in Configuration.xml ChildObjects", False)
-            else:
-                parent_file = get_subsystem_rel_path(ext_dir, chain[:i])
-                found = False
-                if os.path.isfile(parent_file):
-                    with open(parent_file, "r", encoding="utf-8-sig", newline="") as fh:
-                        pt = fh.read()
-                    pco = get_xml_child(pt, get_md_root(pt), "ChildObjects")
-                    for c in get_xml_children(pt, pco):
-                        if c["Local"] == "Subsystem" and get_xml_inner(pt, c).strip().lower() == name.lower():
-                            found = True
-                            break
-                if not found:
-                    add_act_note(row, "not registered in the parent ChildObjects", False)
-        return row
-
     # --- 13b. Актуализация заимствованного (повтор, -Check, -Actualize) ---
     # Заимствованное сверяется с источником: связь (ExtendedConfigurationObject) и объявленные свойства.
     # Платформа связывает заимствованное ПО ИМЕНИ, ECO — сверка подлинности; контролируется то, что
@@ -3691,6 +3765,7 @@ def main():
     act = {"mode": "Apply", "rows": [], "src_head_cache": {}, "src_uuid_index": {}, "ext_renames": None,
            "pending_mentions": [], "unresolved": [], "obj_renamed": {}, "sub_renamed": {}, "swap_pending": [],
            "form_renamed": {}, "ext_link_index": {}, "src_child_uuid_index": {},
+           "nested_renamed": {},
            # Объекты, оставленные без изменений до решения человека (подмена, нет в источнике, дубль связи)
            "act_blocked": {}}
 
@@ -3934,6 +4009,10 @@ def main():
             return act["ext_renames"]
         act["ext_renames"] = {}
         for it in get_all_adopted_items():
+            # Вложенная подсистема — display-путь; плоское чтение по первой точке к ней неприменимо
+            pi = split_borrow_item(it)
+            if pi.get("Error") or pi.get("IsNestedSubsystem"):
+                continue
             t = it[:it.index('.')]
             n = it[it.index('.') + 1:]
             text = read_text(os.path.join(ext_dir, CHILD_TYPE_DIR_MAP[t], f"{n}.xml"))
@@ -4223,11 +4302,13 @@ def main():
 
     # Связи заимствованных объектов вида в расширении: UUID источника → имена (больше одного — дубль). Строится
     # один раз за запуск по состоянию до правок
-    def get_ext_link_index(type_name):
-        if type_name in act["ext_link_index"]:
-            return act["ext_link_index"][type_name]
+    def get_ext_link_index(type_name, d=None):
+        if d is None:
+            d = os.path.join(ext_dir, CHILD_TYPE_DIR_MAP[type_name])
+        key = (type_name, os.path.normcase(os.path.abspath(d)))
+        if key in act["ext_link_index"]:
+            return act["ext_link_index"][key]
         idx = {}
-        d = os.path.join(ext_dir, CHILD_TYPE_DIR_MAP[type_name])
         if os.path.isdir(d):
             for fn in sorted(os.listdir(d), key=lambda s: s.upper()):
                 full = os.path.join(d, fn)
@@ -4241,16 +4322,46 @@ def main():
                 if not lnk:
                     continue
                 idx.setdefault(lnk.lower(), []).append(get_md_element_name(tx, root))
-        act["ext_link_index"][type_name] = idx
+        act["ext_link_index"][key] = idx
         return idx
+
+    def resolve_nested_item_by_link(item, pi):
+        """Вложенная подсистема: листа нет, источник есть — ищем заимствованную под прежним именем
+        по ECO. Сначала среди братьев; нашли под другим родителем — отказ (перенос не поддерживаем)."""
+        loc = get_subsystem_location(pi["Hierarchy"])
+        if os.path.isfile(loc["ExtFile"]):
+            return item
+        if not os.path.isfile(loc["SrcFile"]):
+            return item
+        src_uuid = read_source_head(loc["SrcFile"])["Uuid"]
+        if not src_uuid:
+            return item
+        parent_chain = pi["Hierarchy"][:-1]
+        names = [x for x in (get_ext_link_index("Subsystem", loc["Dir"]).get(src_uuid.lower()) or []) if x]
+        if len(names) > 1:
+            lst = ", ".join("Subsystem." + ".Subsystem.".join(list(parent_chain) + [x]) for x in names)
+            print(f"{loc['Display']}: the extension already has several borrowed subsystems bound to this source object ({lst}) — the platform does not load such an extension; ask the user which one is extra and remove it by hand. Extension not changed", file=sys.stderr)
+            sys.exit(1)
+        if len(names) == 1 and names[0].lower() != pi["ObjName"].lower():
+            new_chain = list(parent_chain) + [names[0]]
+            new_item = "Subsystem." + ".Subsystem.".join(new_chain)
+            info(f"{loc['Display']} is borrowed as {new_item} (renamed in the source)")
+            return new_item
+        found = find_ext_subsystem_by_uuid(src_uuid, os.path.join(ext_dir, "Subsystems"), [])
+        if found:
+            print(f"{loc['Display']}: the source object is already borrowed as {found} under another parent; moving a subsystem between parents is not supported — run -Actualize without -Object or request the old path. Extension not changed", file=sys.stderr)
+            sys.exit(1)
+        return item
 
     # Элемент пакета назван именем источника, а в расширении он заимствован под прежним (источник его
     # переименовал): тот же UUID связи. Возвращает элемент под именем расширения — актуализация переименует
     # его вслед за источником, а не заимствует второй с той же связью (платформа такой не грузит, замер М15)
     def resolve_item_by_link(item):
         pi = split_borrow_item(item)
-        if pi.get("Error") or pi.get("IsCommonForm") or pi.get("IsNestedSubsystem"):
+        if pi.get("Error") or pi.get("IsCommonForm"):
             return item
+        if pi.get("IsNestedSubsystem"):
+            return resolve_nested_item_by_link(item, pi)
         src_dir = os.path.join(cfg_dir, pi["DirName"])
         if not test_object_borrowed(pi["TypeName"], pi["ObjName"]):
             sf = os.path.join(src_dir, f"{pi['ObjName']}.xml")
@@ -4559,12 +4670,16 @@ def main():
                 return False
             tmp = "__swap_" + uuid.uuid4().hex[:8]
             move_borrowed_object_name(type_name, new, tmp)
+            if type_name == "Subsystem":
+                set_nested_renamed("Subsystem." + new, "Subsystem." + tmp)
             del renames_map[blocker_key]
             renames_map[f"{type_name}.{tmp}"] = blocker_to
             # Ключ без регистра — как у хеш-таблицы PS
             act["obj_renamed"][f"{type_name}.{new}".lower()] = tmp
             act["swap_pending"].append({"TypeName": type_name, "Tmp": tmp, "Shown": new})
         move_borrowed_object_name(type_name, old, new)
+        if type_name == "Subsystem":
+            set_nested_renamed("Subsystem." + old, "Subsystem." + new)
         if act["ext_renames"] is not None:
             k = ci_dict_key(act["ext_renames"], f"{type_name}.{old}")
             if k is not None:
@@ -4620,6 +4735,59 @@ def main():
                     child_objs_el.text = child.tail
                 child_objs_el.remove(child)
         add_to_child_objects(type_name, new)
+
+    def move_nested_subsystem_name(loc, old, new):
+        """Файл, каталог с детьми, Name, регистрация в родителе, полные display-пути в XML."""
+        old_file = os.path.join(loc["Dir"], f"{old}.xml")
+        new_file = os.path.join(loc["Dir"], f"{new}.xml")
+        move_path_via_temp(old_file, new_file)
+        old_dir = os.path.join(loc["Dir"], old)
+        if os.path.isdir(old_dir):
+            move_path_via_temp(old_dir, os.path.join(loc["Dir"], new))
+        parent_chain = list(loc["ParentHierarchy"] or [])
+        old_display = "Subsystem." + ".Subsystem.".join(parent_chain + [old])
+        new_display = "Subsystem." + ".Subsystem.".join(parent_chain + [new])
+        rx = re.compile(r'(?<![\w.])' + re.escape(old_display) + r'(?![\wА-Яа-яЁё])', re.IGNORECASE)
+        cfg_long = os.path.normcase(os.path.abspath(ext_resolved))
+        for full in walk_files_ps_order(ext_dir):
+            if not full.lower().endswith('.xml'):
+                continue
+            if os.path.normcase(os.path.abspath(full)) == cfg_long:
+                continue
+            t = read_text(full)
+            n = rx.sub(lambda m: new_display, t)
+            if n != t:
+                write_text_keep_bom(full, n, _detect_xml_style(full))
+        t = read_text(new_file)
+        n = re.sub(r'(<Properties>\s*(?:<ObjectBelonging>[^<]*</ObjectBelonging>\s*)?<Name>)' + re.escape(old) + r'(</Name>)',
+                   lambda m: m.group(1) + new + m.group(2), t, count=1)
+        write_text_keep_bom(new_file, n, _detect_xml_style(new_file))
+        if loc["ParentFile"]:
+            rename_child_in_subsystem(loc["ParentFile"], old, new)
+
+    def rename_nested_subsystem(loc, new_name, row, shown_display=""):
+        shown = shown_display or loc["Display"]
+        old = loc["ObjName"]
+        new_file = os.path.join(loc["Dir"], f"{new_name}.xml")
+        if os.path.exists(new_file) and old.lower() != new_name.lower():
+            t = read_text(new_file)
+            link = get_element_link(t, get_md_root(t))
+            tid = resolve_file_identity(loc["SrcDir"], new_name, link)
+            if tid["Kind"] != "Renamed":
+                add_act_note(row, f"cannot rename: {loc['Display']} — {new_name} already exists in the extension", False)
+                return None
+            tmp = "__swap_" + uuid.uuid4().hex[:8]
+            target_loc = get_subsystem_location(list(loc["ParentHierarchy"]) + [new_name])
+            move_nested_subsystem_name(target_loc, new_name, tmp)
+            tmp_loc = get_subsystem_location(list(loc["ParentHierarchy"]) + [tmp])
+            set_nested_renamed(target_loc["Display"], tmp_loc["Display"])
+            act["swap_pending"].append({"TypeName": "Subsystem", "Tmp": tmp, "Hierarchy": tmp_loc["Chain"],
+                                        "Shown": new_name, "ShownDisplay": target_loc["Display"]})
+        move_nested_subsystem_name(loc, old, new_name)
+        new_loc = get_subsystem_location(list(loc["ParentHierarchy"]) + [new_name])
+        set_nested_renamed(loc["Display"], new_loc["Display"])
+        add_act_note(row, f"renamed: {shown} -> {new_loc['Display']} (files, parent ChildObjects, references in the extension XML)", True)
+        return new_loc
 
     # Заимствованная форма против формы источника. Своей пересборки на этом этапе нет: в рантайме
     # платформа сама сливает BaseForm / форму расширения / текущую форму источника (замер М1), поэтому
@@ -4952,6 +5120,123 @@ def main():
         return idx
 
     # Один заимствованный объект (с подобъектами и формами — по области): возвращает итоговое имя
+    def update_subsystem_shell_canon(file, row, apply):
+        """Канон каркаса подсистемы: <Content/> и PropertyState CommandInterface (2.19+).
+        Apply пишет, Check только сообщает (считаемая заметка — проверка предсказывает правку)."""
+        if not os.path.isfile(file):
+            return
+        t = read_text(file)
+        missing = []
+        if not re.search(r'<Content\b', t):
+            missing.append("<Content/>")
+        if format_rank(format_version) >= 219 and "<xr:Property>CommandInterface</xr:Property>" not in t:
+            missing.append("PropertyState")
+        if not missing:
+            return
+        if not apply:
+            add_act_note(row, "old shell: missing " + ", ".join(missing) + " (repair with -Actualize)", False)
+            return
+        style = _detect_xml_style(file)
+        nl = get_text_eol(t)
+        if "<Content/>" in missing:
+            n = re.sub(r'(<ExtendedConfigurationObject>[^<]*</ExtendedConfigurationObject>)',
+                       lambda m: m.group(1) + nl + "\t\t\t<Content/>", t, count=1)
+            if n == t:
+                m = re.search(r'(?m)^([ \t]*)</Properties>', t)
+                if m:
+                    n = t[:m.start()] + m.group(1) + "\t<Content/>" + nl + t[m.start():]
+            if n != t:
+                write_text_keep_bom(file, n, style)
+                t = n
+        if "PropertyState" in missing:
+            empty = re.search(r'([ \t]*)<InternalInfo\s*/>', t)
+            opened = re.search(r'([ \t]*)<InternalInfo>(.*?)</InternalInfo>', t, re.S)
+            if empty and (not opened or empty.start() < opened.start()):
+                bi = empty.group(1)
+                block = build_property_state_xml("CommandInterface", bi + "\t", nl)
+                rep = f"{bi}<InternalInfo>{nl}{block}{nl}{bi}</InternalInfo>"
+                t = t[:empty.start()] + rep + t[empty.end():]
+                write_text_keep_bom(file, t, style)
+            elif opened:
+                bi = opened.group(1)
+                block = build_property_state_xml("CommandInterface", bi + "\t", nl)
+                close_at = opened.end() - len("</InternalInfo>") - len(bi)
+                t = t[:close_at] + block + nl + t[close_at:]
+                write_text_keep_bom(file, t, style)
+        add_act_note(row, "old shell: added " + ", ".join(missing), True)
+
+    def actualize_nested_subsystem(pi):
+        """Актуализация вложенной (Check/Apply): идентичность по ECO среди братьев источника,
+        переименование, регистрация в родителе, канон каркаса."""
+        loc = get_subsystem_location(pi["Hierarchy"])
+        shown = loc["Display"]
+        for sw in act["swap_pending"]:
+            if (sw.get("Hierarchy") and sw["Tmp"].lower() == loc["ObjName"].lower()
+                    and ".".join(sw["Hierarchy"]).lower() == ".".join(loc["Chain"]).lower()):
+                shown = sw["ShownDisplay"]
+                break
+        row = new_act_row(shown)
+        if not os.path.isfile(loc["ExtFile"]):
+            row["Status"] = 'NOT BORROWED'
+            return None
+        text = read_text(loc["ExtFile"])
+        root = get_md_root(text)
+        if not root or not test_element_adopted(text, root):
+            add_act_note(row, f"{loc['Display']} is present but not borrowed (not Adopted)", False)
+            return None
+        obj_link = get_element_link(text, root)
+        if obj_link:
+            dups = find_duplicate_subsystem_links(obj_link, loc["ExtFile"])
+            if dups:
+                row["Status"] = 'DUPLICATE LINK'
+                add_act_note(row, f"bound to the same source object as {', '.join(dups)} — the platform does not load the extension; remove the extra one by hand (both may hold data)", False)
+                act["act_blocked"][loc["Display"].lower()] = True
+                return None
+        id_ = resolve_file_identity(loc["SrcDir"], loc["ObjName"], obj_link)
+        if not obj_link:
+            id_ = resolve_identity_by_children(id_, loc["SrcDir"], text, root, row)
+        set_identity_status(row, id_, loc["ObjName"])
+        if id_["Kind"] in ('Replaced', 'Missing'):
+            act["act_blocked"][loc["Display"].lower()] = True
+            return None
+        cur_loc, cur_name = loc, loc["ObjName"]
+        if id_["Kind"] == 'Renamed':
+            row["Status"] = 'RENAMED'
+            cur_name = id_["Src"]["Name"]
+            if act["mode"] != "Check":
+                new_loc = rename_nested_subsystem(loc, cur_name, row, shown)
+                if not new_loc:
+                    act["act_blocked"][loc["Display"].lower()] = True
+                    return None
+                cur_loc = new_loc
+            else:
+                new_display = "Subsystem." + ".Subsystem.".join(list(loc["ParentHierarchy"]) + [cur_name])
+                add_act_note(row, f"renamed in the source: {shown} -> {new_display}", False)
+        # Регистрация всей цепочки: корень — в Configuration.xml, каждый уровень — в родителе.
+        # В Check при переименованном источнике проверяем фактическое (старое) имя на диске.
+        reg_loc = cur_loc
+        if id_["Kind"] == 'Renamed' and act["mode"] == "Check":
+            reg_loc = loc
+        chain = reg_loc["Chain"]
+        for ri in range(len(chain)):
+            if ri == 0:
+                if not test_root_child_registered("Subsystem", chain[0]):
+                    if act["mode"] != "Check":
+                        add_to_child_objects("Subsystem", chain[0])
+                        add_act_note(row, "registered in Configuration.xml ChildObjects", True)
+                    else:
+                        add_act_note(row, "not registered in Configuration.xml ChildObjects", False)
+            else:
+                parent_file = get_subsystem_rel_path(ext_dir, chain[:ri])
+                if not test_child_in_subsystem(parent_file, chain[ri]):
+                    if act["mode"] != "Check":
+                        register_child_in_subsystem(parent_file, chain[ri])
+                        add_act_note(row, "registered in the parent ChildObjects", True)
+                    else:
+                        add_act_note(row, "not registered in the parent ChildObjects", False)
+        update_subsystem_shell_canon(cur_loc["ExtFile"], row, act["mode"] != "Check")
+        return cur_name
+
     def actualize_borrowed_object(type_name, obj_name, scope):
         dir_name = CHILD_TYPE_DIR_MAP[type_name]
         obj_file = os.path.join(ext_dir, dir_name, f"{obj_name}.xml")
@@ -5076,9 +5361,13 @@ def main():
                     old_src = os.path.join(cfg_dir, dir_name, f"{shown}.xml")
                     taken = f"{type_name}.{shown}" if (os.path.exists(old_src) and read_source_head(old_src)["Name"] == shown) else ''
                     add_mentions_note(row, shown, src_name, taken)
+                    if type_name == "Subsystem":
+                        update_subsystem_shell_canon(os.path.join(ext_dir, dir_name, f"{src_name}.xml"), row, True)
                     return src_name
             else:
                 add_act_note(row, f"renamed in the source: {obj_name} -> {src_name}", False)
+        if type_name == "Subsystem":
+            update_subsystem_shell_canon(obj_file, row, act["mode"] != "Check")
         return obj_name
 
     # Отчёт актуализации: строка на элемент, отложенные правки — с пометкой
@@ -5113,6 +5402,25 @@ def main():
                 print(f"    - {n['Text']}")
         return not_up_to_date
 
+    def get_nested_adopted_items(chain):
+        """Вложенные adopted-подсистемы под цепочкой (preorder: предок раньше потомков)."""
+        res = []
+        file = get_subsystem_rel_path(ext_dir, chain)
+        d = os.path.join(os.path.dirname(file), chain[-1], "Subsystems")
+        if not os.path.isdir(d):
+            return res
+        for name in sorted(os.listdir(d), key=str.upper):
+            full = os.path.join(d, name)
+            if not name.lower().endswith(".xml") or not os.path.isfile(full):
+                continue
+            t = read_text(full)
+            if "<ObjectBelonging>Adopted</ObjectBelonging>" not in t:
+                continue
+            child_chain = list(chain) + [name[:-4]]
+            res.append("Subsystem." + ".Subsystem.".join(child_chain))
+            res.extend(get_nested_adopted_items(child_chain))
+        return res
+
     # Все заимствованные объекты расширения (область -Check / -Actualize без -Object)
     def get_all_adopted_items():
         res = []
@@ -5129,6 +5437,8 @@ def main():
             head = read_text(f)
             if re.search('<ObjectBelonging>Adopted</ObjectBelonging>', head, re.IGNORECASE):
                 res.append(f"{t}.{n}")
+            if t == "Subsystem":
+                res.extend(get_nested_adopted_items([n]))
         return res
 
     # Подобъект из -Object уже заимствован? (тогда его актуализируем, а не заимствуем)
@@ -5238,7 +5548,11 @@ def main():
         for item in items:
             pi = split_borrow_item(item)
             if pi.get("IsNestedSubsystem"):
-                test_subsystem_chain_item(pi)
+                if os.path.isfile(get_subsystem_rel_path(ext_dir, pi["Hierarchy"])):
+                    actualize_nested_subsystem(pi)
+                else:
+                    nb = new_act_row(item)
+                    nb["Status"] = 'NOT BORROWED'
                 continue
             if pi["SubKind"]:
                 borrowed = test_sub_borrowed(pi)
@@ -5261,6 +5575,8 @@ def main():
         sys.exit(1 if bad > 0 else 0)
 
     for item in items:
+        # Предок мог переименоваться раньше в этом запуске — элементы -Actualize собраны до правок
+        item = convert_nested_item_name(item)
         pi = split_borrow_item(item)
         if pi.get("Error"):
             print(pi["Error"], file=sys.stderr)
@@ -5273,13 +5589,7 @@ def main():
                 borrow_subsystem_chain(pi)
             else:
                 info(f"Actualizing {item}...")
-                row = test_subsystem_chain_item(pi)
-                # Потерянную регистрацию в родителе повтор добивает; связь и чужие расхождения — только отчётом
-                other = [n for n in row["Notes"] if "not registered" not in n["Text"]]
-                if row["Status"] != 'REPLACED' and not other and row["Notes"]:
-                    borrow_subsystem_chain(pi)
-                    for n in row["Notes"]:
-                        n["Applied"] = True
+                actualize_nested_subsystem(pi)
             continue
         # Объект переименован раньше в этом запуске (вслед за источником) — элемент пакета идёт под новым именем
         orig_obj_name = pi["ObjName"]
@@ -5458,6 +5768,14 @@ def main():
     # --- 14. (хвост) Обмен именами: объект, уведённый на временное имя, получает своё новое имя, даже если
     # сам не был в области запуска — временное имя в расширении не остаётся
     for sw in list(act["swap_pending"]):
+        if sw.get("Hierarchy"):
+            tmp_loc = get_subsystem_location(sw["Hierarchy"])
+            if not os.path.isfile(tmp_loc["ExtFile"]):
+                continue
+            if tmp_loc["Display"].lower() in act["nested_renamed"]:
+                continue
+            actualize_nested_subsystem({"Hierarchy": sw["Hierarchy"]})
+            continue
         if f"{sw['TypeName']}.{sw['Tmp']}".lower() in act["obj_renamed"]:
             continue
         actualize_borrowed_object(sw["TypeName"], sw["Tmp"], {"Kind": 'Object'})

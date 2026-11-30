@@ -1,0 +1,74 @@
+{
+  "name": "Вложенная подсистема: запрос по новому имени находит заимствованную под прежним",
+  "setup": "empty-config-221",
+  "idempotent": true,
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Налоги" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Subsystem.Раздел.Subsystem.Налоги"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел/Subsystems/Налоги.xml",
+      "replace": "<Name>Налоги</Name>",
+      "with": "<Name>Налоги2</Name>"
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел/Subsystems/Налоги.xml",
+        "to": "Subsystems/Раздел/Subsystems/Налоги2.xml"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел.xml",
+      "replace": "<Subsystem>Налоги</Subsystem>",
+      "with": "<Subsystem>Налоги2</Subsystem>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Subsystem.Раздел.Subsystem.Налоги2"
+  },
+  "expect": {
+    "stdoutContains": [
+      "Subsystem.Раздел.Subsystem.Налоги2 is borrowed as Subsystem.Раздел.Subsystem.Налоги (renamed in the source)",
+      "[RENAMED] Subsystem.Раздел.Subsystem.Налоги",
+      "renamed: Subsystem.Раздел.Subsystem.Налоги -> Subsystem.Раздел.Subsystem.Налоги2"
+    ],
+    "stdoutNotContains": [
+      "Borrowing Subsystem",
+      "DUPLICATE LINK"
+    ],
+    "files": [
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2.xml"
+    ]
+  }
+}

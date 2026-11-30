@@ -1,0 +1,188 @@
+{
+  "name": "Вложенная подсистема: -Actualize без -Object переносит переименование источника",
+  "setup": "empty-config-221",
+  "idempotent": true,
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Налоги" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Сбор" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел/Subsystems/Налоги.xml"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Деталь" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Subsystem.Раздел.Subsystem.Налоги.Subsystem.Сбор.Subsystem.Деталь"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "cfe/Subsystems/Раздел/Ext/CommandInterface.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<CommandInterface xmlns=\"http://v8.1c.ru/8.3/xcf/extrnprops\" xmlns:xr=\"http://v8.1c.ru/8.3/xcf/readable\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" version=\"2.21\">\r\n\t<SubsystemsOrder>\r\n\t\t<Subsystem>Subsystem.Раздел.Subsystem.Налоги</Subsystem>\r\n\t</SubsystemsOrder>\r\n</CommandInterface>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "cfe/Subsystems/Раздел/Subsystems/Налоги/Ext/CommandInterface.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<CommandInterface xmlns=\"http://v8.1c.ru/8.3/xcf/extrnprops\" xmlns:xr=\"http://v8.1c.ru/8.3/xcf/readable\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" version=\"2.21\">\r\n\t<SubsystemsOrder>\r\n\t\t<Subsystem>Subsystem.Раздел.Subsystem.Налоги.Subsystem.Сбор.Subsystem.Деталь</Subsystem>\r\n\t</SubsystemsOrder>\r\n</CommandInterface>"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+      "replace": "<Name>Сбор</Name>",
+      "with": "<Name>Сбор2</Name>"
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+        "to": "Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор2.xml"
+      }
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор",
+        "to": "Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор2"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел/Subsystems/Налоги.xml",
+      "replace": "<Subsystem>Сбор</Subsystem>",
+      "with": "<Subsystem>Сбор2</Subsystem>"
+    },
+    {
+      "editFile": "Subsystems/Раздел/Subsystems/Налоги.xml",
+      "replace": "<Name>Налоги</Name>",
+      "with": "<Name>Налоги2</Name>"
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел/Subsystems/Налоги.xml",
+        "to": "Subsystems/Раздел/Subsystems/Налоги2.xml"
+      }
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел/Subsystems/Налоги",
+        "to": "Subsystems/Раздел/Subsystems/Налоги2"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел.xml",
+      "replace": "<Subsystem>Налоги</Subsystem>",
+      "with": "<Subsystem>Налоги2</Subsystem>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe"
+  },
+  "args_extra": [
+    "-Actualize"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "[RENAMED] Subsystem.Раздел.Subsystem.Налоги",
+      "renamed: Subsystem.Раздел.Subsystem.Налоги -> Subsystem.Раздел.Subsystem.Налоги2",
+      "[RENAMED] Subsystem.Раздел.Subsystem.Налоги2.Subsystem.Сбор",
+      "renamed: Subsystem.Раздел.Subsystem.Налоги2.Subsystem.Сбор -> Subsystem.Раздел.Subsystem.Налоги2.Subsystem.Сбор2"
+    ],
+    "files": [
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2/Subsystems/Сбор2.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2/Subsystems/Сбор2/Subsystems/Деталь.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2/Ext/CommandInterface.xml"
+    ],
+    "filesAbsent": [
+      "cfe/Subsystems/Раздел/Subsystems/Налоги.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Налоги",
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2/Subsystems/Сбор.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2/Subsystems/Сбор"
+    ],
+    "fileContains": [
+      {
+        "file": "cfe/Subsystems/Раздел.xml",
+        "text": "<Subsystem>Налоги2</Subsystem>"
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги2.xml",
+        "text": [
+          "<Name>Налоги2</Name>",
+          "<Subsystem>Сбор2</Subsystem>"
+        ]
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги2/Subsystems/Сбор2.xml",
+        "text": [
+          "<Name>Сбор2</Name>",
+          "<Subsystem>Деталь</Subsystem>"
+        ]
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Ext/CommandInterface.xml",
+        "text": "<Subsystem>Subsystem.Раздел.Subsystem.Налоги2</Subsystem>"
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги2/Ext/CommandInterface.xml",
+        "text": "<Subsystem>Subsystem.Раздел.Subsystem.Налоги2.Subsystem.Сбор2.Subsystem.Деталь</Subsystem>"
+      }
+    ],
+    "fileNotContains": [
+      {
+        "file": "cfe/Subsystems/Раздел/Ext/CommandInterface.xml",
+        "text": "<Subsystem>Subsystem.Раздел.Subsystem.Налоги</Subsystem>"
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги2/Ext/CommandInterface.xml",
+        "text": "<Subsystem>Subsystem.Раздел.Subsystem.Налоги.Subsystem.Сбор.Subsystem.Деталь</Subsystem>"
+      }
+    ],
+    "preserves": {
+      "file": "cfe/Subsystems/Раздел/Subsystems/Налоги2/Subsystems/Сбор2.xml",
+      "bom": true,
+      "eol": "crlf",
+      "encoding": "UTF-8",
+      "finalNewline": false,
+      "noCR13": true,
+      "selfClose": "tight",
+      "noEmptyPairs": true
+    }
+  }
+}
