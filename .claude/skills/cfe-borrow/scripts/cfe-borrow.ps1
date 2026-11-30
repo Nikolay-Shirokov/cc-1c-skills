@@ -1,4 +1,4 @@
-﻿# cfe-borrow v1.66 — Borrow objects from configuration into extension (CFE)
+﻿# cfe-borrow v1.67 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -4862,7 +4862,8 @@ function Actualize-BorrowedForm($objCtx, [string]$typeName, [string]$objName, [s
 			Add-ActNote $row "cannot rename: form $srcFormName already exists in the extension" $false
 		} elseif (Test-EditAllowed) {
 			$t = [System.IO.File]::ReadAllText($metaFile)
-			$t = [regex]::Replace($t, '(<Name>)' + [regex]::Escape($formName) + '(</Name>)', '${1}' + $srcFormName.Replace('$', '$$') + '${2}', 1)
+			# count — только у экземпляра Regex: статический Replace четвёртым аргументом ждёт RegexOptions
+			$t = [regex]::new('(<Name>)' + [regex]::Escape($formName) + '(</Name>)').Replace($t, '${1}' + $srcFormName.Replace('$', '$$') + '${2}', 1)
 			[System.IO.File]::WriteAllText($metaFile, $t, (Get-StyleEncoding (Detect-XmlStyle $metaFile)))
 			Move-PathViaTemp $metaFile (Join-Path $fDir "$srcFormName.xml")
 			if (Test-Path -LiteralPath (Join-Path $fDir $formName)) { Move-PathViaTemp (Join-Path $fDir $formName) (Join-Path $fDir $srcFormName) }
@@ -5046,7 +5047,7 @@ function Update-SubsystemShellCanon([string]$file, $row, [bool]$apply) {
 	$nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
 	$done = @()
 	if ($missing -contains '<Content/>') {
-		$n = [regex]::Replace($t, '(<ExtendedConfigurationObject>[^<]*</ExtendedConfigurationObject>)', ('$1' + $nl + "`t`t`t<Content/>"), 1)
+		$n = [regex]::new('(<ExtendedConfigurationObject>[^<]*</ExtendedConfigurationObject>)').Replace($t, ('$1' + $nl + "`t`t`t<Content/>"), 1)
 		if ($n -eq $t) {
 			$mP = [regex]::Match($t, '(?m)^([ \t]*)</Properties>')
 			if ($mP.Success) { $n = $t.Insert($mP.Index, ($mP.Groups[1].Value + "`t<Content/>" + $nl)) }
