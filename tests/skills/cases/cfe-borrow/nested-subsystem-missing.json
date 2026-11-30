@@ -1,0 +1,35 @@
+{
+  "name": "Вложенная подсистема: источника нет — отказ до записи, расширение не тронуто",
+  "setup": "empty-config-221",
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Subsystem.Раздел.Subsystem.Нет"
+  },
+  "expectError": true,
+  "noSnapshot": "Отказ до записи: проверяется stderr и отсутствие файлов",
+  "expect": {
+    "stderrContains": "Source object not found",
+    "filesAbsent": [
+      "cfe/Subsystems/Раздел.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Нет.xml"
+    ]
+  }
+}

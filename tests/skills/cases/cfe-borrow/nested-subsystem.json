@@ -1,0 +1,99 @@
+{
+  "name": "Вложенная подсистема: три уровня, сокращённый синтаксис, повтор идемпотентен",
+  "setup": "empty-config-221",
+  "idempotent": true,
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Налоги" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Сбор" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел/Subsystems/Налоги.xml"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Второй" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Subsystem.Раздел.Subsystem.Налоги.Subsystem.Сбор ;; Subsystem.Раздел.Второй"
+  },
+  "expect": {
+    "files": [
+      "cfe/Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Второй.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "cfe/Subsystems/Раздел.xml",
+        "text": [
+          "<Subsystem>Налоги</Subsystem>",
+          "<Subsystem>Второй</Subsystem>"
+        ]
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги.xml",
+        "text": "<Subsystem>Сбор</Subsystem>"
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+        "text": "<Content/>"
+      }
+    ],
+    "preserves": [
+      {
+        "file": "cfe/Subsystems/Раздел.xml",
+        "bom": true,
+        "eol": "crlf",
+        "encoding": "UTF-8",
+        "finalNewline": false,
+        "noCR13": true,
+        "selfClose": "tight",
+        "noEmptyPairs": true
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+        "bom": true,
+        "eol": "crlf",
+        "encoding": "UTF-8",
+        "finalNewline": false,
+        "noCR13": true,
+        "selfClose": "tight",
+        "noEmptyPairs": true
+      }
+    ]
+  }
+}

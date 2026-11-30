@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-borrow v1.63 — Borrow objects from configuration into extension (CFE)
+# cfe-borrow v1.64 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -1055,8 +1055,10 @@ def format_rank(ver):
 # при загрузке. С 2.19 Конфигуратор ставит его сам при выгрузке. Правило: флаг ставит тот, кто
 # создал файл модуля, — здесь это мы. Имя свойства = базовое имя файла модуля.
 # Копии этих функций есть в cfe-patch-method (навыки автономны); держать их одинаковыми — сознательно.
-def build_property_state_xml(property_name, indent):
-    return "\n".join([
+def build_property_state_xml(property_name, indent, nl="\n"):
+    # EOL файла, а не жёсткий \n: блок вставляется в готовый CRLF-файл, иначе получаются
+    # смешанные переводы строк (снэпшот и Compare-Object этого не видят — они нормализуют EOL).
+    return nl.join([
         f"{indent}<xr:PropertyState>",
         f"{indent}\t<xr:Property>{property_name}</xr:Property>",
         f"{indent}\t<xr:State>Extended</xr:State>",
@@ -1081,14 +1083,14 @@ def set_property_state_flag(obj_file, property_name, format_version):
 
     if empty and (not opened or empty.start() < opened.start()):
         ind = empty.group(1)
-        block = build_property_state_xml(property_name, ind + "\t")
+        block = build_property_state_xml(property_name, ind + "\t", nl)
         replacement = f"{ind}<InternalInfo>{nl}{block}{nl}{ind}</InternalInfo>"
         text = text[:empty.start()] + replacement + text[empty.end():]
     elif opened:
         if re.search(rf"<xr:Property>{re.escape(property_name)}</xr:Property>", opened.group(2)):
             return
         ind = opened.group(1)
-        block = build_property_state_xml(property_name, ind + "\t")
+        block = build_property_state_xml(property_name, ind + "\t", nl)
         # Дописываем в КОНЕЦ InternalInfo: у Конфигуратора PropertyState идёт после GeneratedType.
         close_at = opened.end() - len("</InternalInfo>") - len(ind)
         text = text[:close_at] + block + nl + text[close_at:]
@@ -1385,13 +1387,7 @@ def main():
                 break
         return None
 
-    def read_source_object(type_name, obj_name):
-        dir_name = CHILD_TYPE_DIR_MAP.get(type_name)
-        if not dir_name:
-            print(f"Unknown type '{type_name}'", file=sys.stderr)
-            sys.exit(1)
-
-        src_file = os.path.join(cfg_dir, dir_name, f"{obj_name}.xml")
+    def read_source_object_file(src_file, type_name):
         if not os.path.isfile(src_file):
             print(f"Source object not found: {src_file}", file=sys.stderr)
             sys.exit(1)
@@ -1406,12 +1402,12 @@ def main():
                 src_el = c
                 break
         if src_el is None:
-            print(f"No metadata element found in {dir_name}/{obj_name}.xml", file=sys.stderr)
+            print(f"No metadata element found in {src_file}", file=sys.stderr)
             sys.exit(1)
 
         src_uuid = src_el.get("uuid", "")
         if not src_uuid:
-            print(f"No uuid attribute on source element in {dir_name}/{obj_name}.xml", file=sys.stderr)
+            print(f"No uuid attribute on source element in {src_file}", file=sys.stderr)
             sys.exit(1)
 
         src_props = {}
@@ -1444,6 +1440,15 @@ def main():
         src_props["__HasChildObjects"] = src_el.find(f"{{{MD_NS}}}ChildObjects") is not None
 
         return {"Uuid": src_uuid, "Properties": src_props, "Element": src_el}
+
+    def read_source_object(type_name, obj_name):
+        """Источник верхнего уровня: <каталог типа>/<Имя>.xml. Вложенная подсистема лежит глубже —
+        путь считает get_subsystem_rel_path, чтение общее (read_source_object_file)."""
+        dir_name = CHILD_TYPE_DIR_MAP.get(type_name)
+        if not dir_name:
+            print(f"Unknown type '{type_name}'", file=sys.stderr)
+            sys.exit(1)
+        return read_source_object_file(os.path.join(cfg_dir, dir_name, f"{obj_name}.xml"), type_name)
 
     def read_source_form_uuid(type_name, obj_name, form_name):
         dir_name = CHILD_TYPE_DIR_MAP[type_name]
@@ -1547,6 +1552,11 @@ def main():
         if "__OwnersXml" in source_props:
             lines.append(f"\t\t\t{source_props['__OwnersXml']}")
 
+        # Состав заимствованной подсистемы аддитивен: каркас несёт пустой <Content/>, состав источника
+        # не копируется. Канон выгрузки платформы (замер 8.5.1.1302): <Content/> последним в Properties.
+        if type_name == "Subsystem":
+            lines.append("\t\t\t<Content/>")
+
         lines.append("\t\t</Properties>")
 
         if source_props.get("__HasChildObjects") or type_name in TYPES_WITH_CHILD_OBJECTS:
@@ -1610,6 +1620,14 @@ def main():
         dir_name = CHILD_TYPE_DIR_MAP[type_name]
         obj_file = os.path.join(ext_dir, dir_name, f"{obj_name}.xml")
         return os.path.isfile(obj_file)
+
+    def test_root_child_registered(type_name, obj_name):
+        """Есть ли объект в корневом <ChildObjects> расширения (имена 1С без учёта регистра)."""
+        for child in child_objs_el:
+            if (isinstance(child.tag, str) and localname(child) == type_name
+                    and (child.text or "").strip().lower() == obj_name.lower()):
+                return True
+        return False
 
     def register_form_in_object(type_name, obj_name, form_name):
         dir_name = CHILD_TYPE_DIR_MAP[type_name]
@@ -3367,6 +3385,45 @@ def main():
     # --- 10. Process each item ---
     borrowed_count = 0
 
+    def get_subsystem_chain(type_name, segs):
+        """Цепочка вложенной подсистемы из сегментов -Object: [A, B, …] или None.
+        Канон: A.Subsystem.B.Subsystem.C (глубина любая); сокращение: A.B (ровно один уровень).
+        'Subsystem' здесь — маркер уровня, а не вид подобъекта: в SUB_OBJECT_KINDS его не добавляем."""
+        if type_name != "Subsystem":
+            return None
+
+        def synonym_marker(seg):
+            # PS-хеш синонимов регистронезависим; в py доводим до того же, иначе «подсистема»
+            # разбирается по-разному в портах
+            v = SYNONYM_MAP.get(seg)
+            if v:
+                return v
+            low = seg.lower()
+            for k, val in SYNONYM_MAP.items():
+                if k.lower() == low:
+                    return val
+            return seg
+
+        # Два сегмента — всегда один уровень вложенности: корректной формы/подобъекта из двух
+        # сегментов не бывает, поэтому резервировать слова под вид незачем
+        if len(segs) == 2:
+            return [segs[0], segs[1]]
+        if len(segs) >= 3 and len(segs) % 2 == 1:
+            chain = [segs[0]]
+            for i in range(1, len(segs), 2):
+                if synonym_marker(segs[i]) != "Subsystem":
+                    return None
+                chain.append(segs[i + 1])
+            return chain
+        return None
+
+    def get_subsystem_rel_path(root, chain):
+        """Путь файла подсистемы по цепочке: Subsystems/A/Subsystems/B/….xml"""
+        p = os.path.join(root, "Subsystems")
+        for name in chain[:-1]:
+            p = os.path.join(p, name, "Subsystems")
+        return os.path.join(p, chain[-1] + ".xml")
+
     def split_borrow_item(item):
         """Элемент -Object: тип (синоним → английское имя), объект, форма и путь к её Form.xml в источнике.
         Error — текст отказа для неверного элемента."""
@@ -3384,6 +3441,14 @@ def main():
         segs = remainder.split(".")
         if "" in segs:
             return {"Error": f"Invalid format '{item}', {fmt_hint}"}
+        # Вложенная подсистема: Subsystem.A.Subsystem.B (канон) или Subsystem.A.B (сокращение)
+        if type_name == "Subsystem":
+            chain = get_subsystem_chain(type_name, segs)
+            if chain:
+                return {"TypeName": type_name, "ObjName": chain[-1], "FormName": None, "IsCommonForm": False,
+                        "DirName": CHILD_TYPE_DIR_MAP[type_name], "SrcFormXml": None,
+                        "Hierarchy": chain, "IsNestedSubsystem": True,
+                        "SubKind": None, "SubName": None, "ColName": None}
         obj_name = segs[0]
         form_name = sub_kind = sub_name = col_name = None
         if len(segs) == 1:
@@ -3496,6 +3561,121 @@ def main():
         if src["Col"]:
             merge_columns_into_tabular_section(type_name, obj_name, ts["Name"], [src["Col"]])
             borrow_reference_type_shells([src["Col"]["TypeXml"]])
+
+    def register_child_in_subsystem(parent_file, child_name):
+        """Регистрация дочерней подсистемы в собственном <ChildObjects> заимствованного родителя.
+        Файл правится текстом: lxml переписал бы пустые элементы и пробелы."""
+        style = _detect_xml_style(parent_file)
+        with open(parent_file, "r", encoding="utf-8-sig", newline="") as fh:
+            text = fh.read()
+        root = get_md_root(text)
+        if not root:
+            print(f"Cannot parse {parent_file}", file=sys.stderr)
+            sys.exit(1)
+        co = get_xml_child(text, root, "ChildObjects")
+        for c in get_xml_children(text, co):
+            if c["Local"] == "Subsystem" and get_xml_inner(text, c).strip().lower() == child_name.lower():
+                return
+        new_text = insert_own_child_or_die(
+            text, f"\t\t\t<Subsystem>{child_name}</Subsystem>", "Subsystem", "Subsystem", parent_file)
+        write_text_keep_bom(parent_file, new_text, style)
+        info(f"  Registered in parent ChildObjects: {child_name}")
+
+    def borrow_subsystem_chain(pi):
+        """Заимствование цепочки Subsystem.A[.Subsystem.B…]: предки — каркасами, каждый уровень
+        регистрируется в родителе (верхний — в Configuration.xml). Существующие уровни не
+        переписываются: повтор безопасен. Проверка связи — до первой записи."""
+        nonlocal borrowed_count
+        chain = pi["Hierarchy"]
+
+        for i, name in enumerate(chain):
+            prefix = chain[:i + 1]
+            ext_file = get_subsystem_rel_path(ext_dir, prefix)
+            src_file = get_subsystem_rel_path(cfg_dir, prefix)
+            if not os.path.isfile(src_file):
+                print(f"Source object not found: {src_file}. Extension not changed", file=sys.stderr)
+                sys.exit(1)
+            if not os.path.isfile(ext_file):
+                continue
+            with open(ext_file, "r", encoding="utf-8-sig", newline="") as fh:
+                t = fh.read()
+            r = get_md_root(t)
+            if not r or not test_element_adopted(t, r):
+                print(f"Subsystem.{'.Subsystem.'.join(prefix)} exists in the extension but is not borrowed "
+                      f"(not Adopted). Extension not changed", file=sys.stderr)
+                sys.exit(1)
+            link = get_element_link(t, r)
+            src_uuid = read_source_head(src_file)["Uuid"]
+            if link and src_uuid and link.lower() != src_uuid.lower():
+                print(f"Subsystem.{'.Subsystem.'.join(prefix)} is bound to another source object ({link}), "
+                      f"the source has {src_uuid} — not rebinding. Extension not changed", file=sys.stderr)
+                sys.exit(1)
+
+        for i, name in enumerate(chain):
+            prefix = chain[:i + 1]
+            ext_file = get_subsystem_rel_path(ext_dir, prefix)
+            is_new = not os.path.isfile(ext_file)
+            if is_new:
+                src_file = get_subsystem_rel_path(cfg_dir, prefix)
+                src = read_source_object_file(src_file, "Subsystem")
+                xml = build_borrowed_object_xml("Subsystem", name, src["Uuid"], src["Properties"])
+                os.makedirs(os.path.dirname(ext_file), exist_ok=True)
+                write_xml_file(ext_file, xml)
+                set_property_state_flag(ext_file, "CommandInterface", format_version)
+                borrowed_files.append(ext_file)
+                borrowed_count += 1
+                info(f"  Created: {ext_file}")
+            if i == 0:
+                if not test_root_child_registered("Subsystem", chain[0]):
+                    add_to_child_objects("Subsystem", chain[0])
+            else:
+                register_child_in_subsystem(get_subsystem_rel_path(ext_dir, chain[:i]), name)
+            if not is_new:
+                info(f"  Already borrowed: Subsystem.{'.Subsystem.'.join(prefix)}")
+
+    def test_subsystem_chain_item(pi):
+        """Повтор/-Check по явному имени: строка отчёта на цепочку. Ничего не пишет."""
+        chain = pi["Hierarchy"]
+        row = new_act_row("Subsystem." + ".Subsystem.".join(chain))
+        for i, name in enumerate(chain):
+            prefix = chain[:i + 1]
+            ext_file = get_subsystem_rel_path(ext_dir, prefix)
+            if not os.path.isfile(ext_file):
+                row["Status"] = 'NOT BORROWED'
+                break
+            with open(ext_file, "r", encoding="utf-8-sig", newline="") as fh:
+                t = fh.read()
+            r = get_md_root(t)
+            if not r or not test_element_adopted(t, r):
+                add_act_note(row, f"Subsystem.{'.Subsystem.'.join(prefix)} is present but not borrowed (not Adopted)", False)
+                break
+            src_file = get_subsystem_rel_path(cfg_dir, prefix)
+            if not os.path.isfile(src_file):
+                add_act_note(row, f"source object not found: {src_file}", False)
+                break
+            src_uuid = read_source_head(src_file)["Uuid"]
+            link = get_element_link(t, r)
+            if link and src_uuid and link.lower() != src_uuid.lower():
+                row["Status"] = 'REPLACED'
+                add_act_note(row, f"bound to {link}, the source has {src_uuid} — not rebinding", False)
+                break
+            if i == 0:
+                if not test_root_child_registered("Subsystem", chain[0]):
+                    add_act_note(row, "not registered in Configuration.xml ChildObjects", False)
+            else:
+                parent_file = get_subsystem_rel_path(ext_dir, chain[:i])
+                found = False
+                if os.path.isfile(parent_file):
+                    with open(parent_file, "r", encoding="utf-8-sig", newline="") as fh:
+                        pt = fh.read()
+                    pco = get_xml_child(pt, get_md_root(pt), "ChildObjects")
+                    for c in get_xml_children(pt, pco):
+                        if c["Local"] == "Subsystem" and get_xml_inner(pt, c).strip().lower() == name.lower():
+                            found = True
+                            break
+                if not found:
+                    add_act_note(row, "not registered in the parent ChildObjects", False)
+        return row
 
     # --- 13b. Актуализация заимствованного (повтор, -Check, -Actualize) ---
     # Заимствованное сверяется с источником: связь (ExtendedConfigurationObject) и объявленные свойства.
@@ -4069,7 +4249,7 @@ def main():
     # его вслед за источником, а не заимствует второй с той же связью (платформа такой не грузит, замер М15)
     def resolve_item_by_link(item):
         pi = split_borrow_item(item)
-        if pi.get("Error") or pi.get("IsCommonForm"):
+        if pi.get("Error") or pi.get("IsCommonForm") or pi.get("IsNestedSubsystem"):
             return item
         src_dir = os.path.join(cfg_dir, pi["DirName"])
         if not test_object_borrowed(pi["TypeName"], pi["ObjName"]):
@@ -5028,6 +5208,16 @@ def main():
         if pi.get("Error"):
             print(pi["Error"], file=sys.stderr)
             sys.exit(1)
+        # Вложенная подсистема: источник проверяется до записи только для нового каркаса; уже
+        # заимствованную -Check/повтор разбирают отчётом (как плоские объекты), не отказом
+        if pi.get("IsNestedSubsystem"):
+            leaf_file = get_subsystem_rel_path(ext_dir, pi["Hierarchy"])
+            if not os.path.isfile(leaf_file):
+                src_file = get_subsystem_rel_path(cfg_dir, pi["Hierarchy"])
+                if not os.path.isfile(src_file):
+                    print(f"Source object not found: {src_file}. Extension not changed", file=sys.stderr)
+                    sys.exit(1)
+            continue
         if not pi["SubKind"]:
             continue
         # Уже заимствованный подобъект актуализируется — его может не быть в источнике под этим именем
@@ -5047,6 +5237,9 @@ def main():
     if args.Check:
         for item in items:
             pi = split_borrow_item(item)
+            if pi.get("IsNestedSubsystem"):
+                test_subsystem_chain_item(pi)
+                continue
             if pi["SubKind"]:
                 borrowed = test_sub_borrowed(pi)
             elif pi["FormName"]:
@@ -5072,6 +5265,22 @@ def main():
         if pi.get("Error"):
             print(pi["Error"], file=sys.stderr)
             sys.exit(1)
+        # Вложенная подсистема: своя ветка до общего разбора — пути, каркасы и регистрация у неё иные
+        if pi.get("IsNestedSubsystem"):
+            leaf_file = get_subsystem_rel_path(ext_dir, pi["Hierarchy"])
+            if not os.path.isfile(leaf_file):
+                info(f"Borrowing {item}...")
+                borrow_subsystem_chain(pi)
+            else:
+                info(f"Actualizing {item}...")
+                row = test_subsystem_chain_item(pi)
+                # Потерянную регистрацию в родителе повтор добивает; связь и чужие расхождения — только отчётом
+                other = [n for n in row["Notes"] if "not registered" not in n["Text"]]
+                if row["Status"] != 'REPLACED' and not other and row["Notes"]:
+                    borrow_subsystem_chain(pi)
+                    for n in row["Notes"]:
+                        n["Applied"] = True
+            continue
         # Объект переименован раньше в этом запуске (вслед за источником) — элемент пакета идёт под новым именем
         orig_obj_name = pi["ObjName"]
         renamed_to = act["obj_renamed"].get(f"{pi['TypeName']}.{pi['ObjName']}".lower())
@@ -5227,6 +5436,9 @@ def main():
 
                 os.makedirs(target_dir, exist_ok=True)
                 write_xml_file(target_file, borrowed_xml)
+                # Канон выгрузки: платформа помечает CommandInterface подсистемы расширенной сразу
+                if type_name == "Subsystem":
+                    set_property_state_flag(target_file, "CommandInterface", format_version)
                 info(f"  Created: {target_file}")
 
             if is_new:
