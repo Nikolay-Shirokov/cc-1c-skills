@@ -1,4 +1,4 @@
-﻿# cfe-borrow v1.65 — Borrow objects from configuration into extension (CFE)
+﻿# cfe-borrow v1.66 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -3603,19 +3603,32 @@ function Get-SubsystemDisplayFromFile([string]$file) {
 }
 
 # Все заимствованные подсистемы (в любом месте дерева) с этой связью, кроме самого файла
-function Find-DuplicateSubsystemLinks([string]$uuid, [string]$selfFile) {
-	$res = @()
+# Связь → display-пути всех adopted-подсистем дерева; строится один раз за запуск.
+# Сбрасывается ($null) после переименования/создания файлов подсистем.
+$script:extSubsystemLinkIndex = $null
+function Get-ExtSubsystemLinkIndex {
+	if ($null -ne $script:extSubsystemLinkIndex) { return $script:extSubsystemLinkIndex }
+	$idx = @{}
 	$root = Join-Path $extDir 'Subsystems'
-	if (-not (Test-Path -LiteralPath $root)) { return $res }
-	$selfFull = [System.IO.Path]::GetFullPath($selfFile)
-	foreach ($f in (Get-ChildItem -LiteralPath $root -Recurse -Filter '*.xml' -File | Sort-Object FullName)) {
-		$full = [System.IO.Path]::GetFullPath($f.FullName)
-		if ($full -ieq $selfFull) { continue }
-		$t = [System.IO.File]::ReadAllText($full)
-		$tl = Get-ElementLink $t (Get-MdRoot $t)
-		if ($tl -and $tl -ieq $uuid) { $res += Get-SubsystemDisplayFromFile $full }
+	if (Test-Path -LiteralPath $root) {
+		foreach ($f in (Get-ChildItem -LiteralPath $root -Recurse -Filter '*.xml' -File | Sort-Object FullName)) {
+			$full = [System.IO.Path]::GetFullPath($f.FullName)
+			$t = [System.IO.File]::ReadAllText($full)
+			$l = Get-ElementLink $t (Get-MdRoot $t)
+			if (-not $l) { continue }
+			$key = $l.ToLowerInvariant()
+			if (-not $idx.ContainsKey($key)) { $idx[$key] = @() }
+			$idx[$key] += Get-SubsystemDisplayFromFile $full
+		}
 	}
-	return $res
+	$script:extSubsystemLinkIndex = $idx
+	return $idx
+}
+
+function Find-DuplicateSubsystemLinks([string]$uuid, [string]$selfFile) {
+	$idx = Get-ExtSubsystemLinkIndex
+	$selfDisplay = Get-SubsystemDisplayFromFile $selfFile
+	return @($idx[$uuid.ToLowerInvariant()] | Where-Object { $_ -and $_ -ine $selfDisplay })
 }
 
 # Элемент -Object: тип (синоним → английское имя), объект, форма и путь к её Form.xml в источнике.
@@ -3820,6 +3833,7 @@ function Borrow-SubsystemChain($pi) {
 			if (-not (Test-Path -LiteralPath $targetDir)) { New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }
 			[System.IO.File]::WriteAllText($extFile, $xml, (New-Object System.Text.UTF8Encoding($true)))
 			Set-PropertyStateFlag $extFile 'CommandInterface' $script:formatVersion
+			$script:extSubsystemLinkIndex = $null
 			$script:borrowedFiles += $extFile
 			$script:borrowedCount++
 			Info "  Created: $extFile"
@@ -4686,6 +4700,7 @@ function Move-BorrowedObjectName([string]$typeName, [string]$old, [string]$new) 
 		}
 	}
 	Add-ToChildObjects $typeName $new
+	if ($typeName -eq 'Subsystem') { $script:extSubsystemLinkIndex = $null }
 }
 
 # Переименование вложенной подсистемы: файл, каталог с её детьми, Name, регистрация в родителе,
@@ -4710,6 +4725,7 @@ function Move-NestedSubsystemName($loc, [string]$old, [string]$new) {
 	$n = ([regex]('(<Properties>\s*(?:<ObjectBelonging>[^<]*</ObjectBelonging>\s*)?<Name>)' + [regex]::Escape($old) + '(</Name>)')).Replace($t, '${1}' + $new.Replace('$', '$$') + '${2}', 1)
 	[System.IO.File]::WriteAllText($newFile, $n, (Get-StyleEncoding (Detect-XmlStyle $newFile)))
 	if ($loc.ParentFile) { Rename-ChildInSubsystem $loc.ParentFile $old $new }
+	$script:extSubsystemLinkIndex = $null
 }
 
 function Rename-NestedSubsystem($loc, [string]$newName, $row, [string]$shownDisplay = '') {
@@ -5028,32 +5044,45 @@ function Update-SubsystemShellCanon([string]$file, $row, [bool]$apply) {
 	}
 	$style = Detect-XmlStyle $file
 	$nl = if ($t.Contains("`r`n")) { "`r`n" } else { "`n" }
+	$done = @()
 	if ($missing -contains '<Content/>') {
 		$n = [regex]::Replace($t, '(<ExtendedConfigurationObject>[^<]*</ExtendedConfigurationObject>)', ('$1' + $nl + "`t`t`t<Content/>"), 1)
 		if ($n -eq $t) {
 			$mP = [regex]::Match($t, '(?m)^([ \t]*)</Properties>')
 			if ($mP.Success) { $n = $t.Insert($mP.Index, ($mP.Groups[1].Value + "`t<Content/>" + $nl)) }
 		}
-		if ($n -cne $t) { [System.IO.File]::WriteAllText($file, $n, (Get-StyleEncoding $style)); $t = $n }
+		if ($n -cne $t) { [System.IO.File]::WriteAllText($file, $n, (Get-StyleEncoding $style)); $t = $n; $done += '<Content/>' }
 	}
 	if ($missing -contains 'PropertyState') {
 		$empty = [regex]::Match($t, '([ \t]*)<InternalInfo\s*/>')
 		$open = [regex]::Match($t, '(?s)([ \t]*)<InternalInfo>(.*?)</InternalInfo>')
+		$stateDone = $false
 		if ($empty.Success -and (-not $open.Success -or $empty.Index -lt $open.Index)) {
 			$bi = $empty.Groups[1].Value
 			$block = Build-PropertyStateXml 'CommandInterface' ($bi + "`t") $nl
 			$rep = "${bi}<InternalInfo>${nl}${block}${nl}${bi}</InternalInfo>"
 			$t = $t.Remove($empty.Index, $empty.Length).Insert($empty.Index, $rep)
-			[System.IO.File]::WriteAllText($file, $t, (Get-StyleEncoding $style))
+			$stateDone = $true
 		} elseif ($open.Success) {
 			$bi = $open.Groups[1].Value
 			$block = Build-PropertyStateXml 'CommandInterface' ($bi + "`t") $nl
 			$closeAt = $open.Index + $open.Length - "</InternalInfo>".Length - $bi.Length
 			$t = $t.Insert($closeAt, "${block}${nl}")
-			[System.IO.File]::WriteAllText($file, $t, (Get-StyleEncoding $style))
+			$stateDone = $true
+		} else {
+			# InternalInfo нет вовсе — создать перед Properties (канон 2.19+)
+			$mP = [regex]::Match($t, '(?m)^([ \t]*)<Properties>')
+			if ($mP.Success) {
+				$pi = $mP.Groups[1].Value
+				$block = Build-PropertyStateXml 'CommandInterface' ($pi + "`t") $nl
+				$ins = "${pi}<InternalInfo>${nl}${block}${nl}${pi}</InternalInfo>${nl}"
+				$t = $t.Insert($mP.Index, $ins)
+				$stateDone = $true
+			}
 		}
+		if ($stateDone) { [System.IO.File]::WriteAllText($file, $t, (Get-StyleEncoding $style)); $done += 'PropertyState' }
 	}
-	Add-ActNote $row ("old shell: added " + ($missing -join ', ')) $true
+	if ($done.Count -gt 0) { Add-ActNote $row ("old shell: added " + ($done -join ', ')) $true }
 }
 
 function Actualize-BorrowedObject([string]$typeName, [string]$objName, $scope) {
@@ -5212,6 +5241,17 @@ function Actualize-NestedSubsystem($pi) {
 	}
 	$id = Resolve-FileIdentity $loc.SrcDir $loc.ObjName $objLink
 	if (-not $objLink) { $id = Resolve-IdentityByChildren $id $loc.SrcDir $text $root $row }
+	if (-not $objLink -and $id.Src) {
+		# Связь потеряна, объект опознан — восстановить ECO (в Check — только заметка)
+		$ctxL = @{ Text = $text; Edits = (New-Object System.Collections.Generic.List[object]); Eol = (Get-TextEol $text) }
+		Add-MissingLink $ctxL $row $root $id.Src.Uuid
+		if ($ctxL.Edits.Count -gt 0) {
+			$text = Apply-TextEdits $text $ctxL.Edits
+			[System.IO.File]::WriteAllText($loc.ExtFile, $text, (Get-StyleEncoding (Detect-XmlStyle $loc.ExtFile)))
+			$objLink = $id.Src.Uuid
+			$root = Get-MdRoot $text
+		}
+	}
 	Set-IdentityStatus $row $id $loc.ObjName
 	if ($id.Kind -eq 'Replaced' -or $id.Kind -eq 'Missing') { $script:actBlocked[$loc.Display] = $true; return $null }
 	$curLoc = $loc; $curName = $loc.ObjName
@@ -5243,6 +5283,10 @@ function Actualize-NestedSubsystem($pi) {
 			}
 		} else {
 			$parentFile = Get-SubsystemRelPath $extDir @($regLoc.Chain[0..($ri - 1)])
+			if (-not (Test-Path -LiteralPath $parentFile)) {
+				Add-ActNote $row "parent subsystem file not found: $parentFile" $false
+				continue
+			}
 			if (-not (Test-ChildInSubsystem $parentFile $regLoc.Chain[$ri])) {
 				if (Test-EditAllowed) {
 					Register-ChildInSubsystem $parentFile $regLoc.Chain[$ri]
@@ -5453,6 +5497,21 @@ if ($Check) {
 	}
 	$bad = Write-ActReport
 	exit $(if ($bad -gt 0) { 1 } else { 0 })
+}
+
+# -Actualize: явный батч обрабатываем предками вперёд — потомок в старом каталоге ищется по
+# источнику, который переименуется только при обработке предка. Обычный borrow сохраняет
+# порядок пользователя (он же порядок регистрации в ChildObjects).
+if ($Actualize) {
+	$ordered = New-Object System.Collections.Generic.List[object]
+	$orderIdx = 0
+	foreach ($it in $items) {
+		$pi = Split-BorrowItem $it
+		$depth = if ($pi.IsNestedSubsystem) { @($pi.Hierarchy).Count } else { 0 }
+		$ordered.Add([pscustomobject]@{ Item = $it; Depth = $depth; Index = $orderIdx })
+		$orderIdx++
+	}
+	$items = @($ordered | Sort-Object -Property Depth, Index | ForEach-Object { $_.Item })
 }
 
 foreach ($item in $items) {

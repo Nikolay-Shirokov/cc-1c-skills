@@ -1,0 +1,86 @@
+{
+  "name": "Вложенная подсистема: -Actualize в батче обрабатывает предка раньше потомка",
+  "setup": "empty-config-221",
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Налоги" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Subsystem.Раздел.Subsystem.Налоги"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел.xml",
+      "replace": "<Name>Раздел</Name>",
+      "with": "<Name>Раздел2</Name>"
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел.xml",
+        "to": "Subsystems/Раздел2.xml"
+      }
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел",
+        "to": "Subsystems/Раздел2"
+      }
+    },
+    {
+      "editFile": "Configuration.xml",
+      "replace": "<Subsystem>Раздел</Subsystem>",
+      "with": "<Subsystem>Раздел2</Subsystem>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Subsystem.Раздел.Subsystem.Налоги ;; Subsystem.Раздел"
+  },
+  "args_extra": [
+    "-Actualize"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "[RENAMED] Subsystem.Раздел",
+      "[UP-TO-DATE] Subsystem.Раздел2.Subsystem.Налоги"
+    ],
+    "files": [
+      "cfe/Subsystems/Раздел2.xml",
+      "cfe/Subsystems/Раздел2/Subsystems/Налоги.xml"
+    ],
+    "filesAbsent": [
+      "cfe/Subsystems/Раздел.xml",
+      "cfe/Subsystems/Раздел"
+    ],
+    "fileContains": {
+      "file": "cfe/Subsystems/Раздел2.xml",
+      "text": "<Subsystem>Налоги</Subsystem>"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-borrow v1.65 — Borrow objects from configuration into extension (CFE)
+# cfe-borrow v1.66 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -3522,25 +3522,31 @@ def main():
                 names.append(part)
         return "Subsystem." + ".Subsystem.".join(names)
 
-    def find_duplicate_subsystem_links(uuid, self_file):
-        """Все заимствованные подсистемы (в любом месте дерева) с этой связью, кроме самого файла."""
-        res = []
+    def get_ext_subsystem_link_index():
+        """Связь → display-пути всех adopted-подсистем дерева; строится один раз за запуск."""
+        if act["ext_subsystem_link_index"] is not None:
+            return act["ext_subsystem_link_index"]
+        idx = {}
         root = os.path.join(ext_dir, "Subsystems")
-        if not os.path.isdir(root):
-            return res
-        self_real = os.path.normcase(os.path.realpath(self_file))
-        for base, _, files in os.walk(root):
-            for name in sorted(files, key=str.upper):
-                if not name.lower().endswith(".xml"):
-                    continue
-                full = os.path.realpath(os.path.join(base, name))
-                if os.path.normcase(full) == self_real:
-                    continue
-                t = read_text(full)
-                tl = get_element_link(t, get_md_root(t))
-                if tl and tl.lower() == uuid.lower():
-                    res.append(get_subsystem_display_from_file(full))
-        return res
+        if os.path.isdir(root):
+            for base, _, files in os.walk(root):
+                for name in sorted(files, key=str.upper):
+                    if not name.lower().endswith(".xml"):
+                        continue
+                    full = os.path.realpath(os.path.join(base, name))
+                    t = read_text(full)
+                    tl = get_element_link(t, get_md_root(t))
+                    if not tl:
+                        continue
+                    idx.setdefault(tl.lower(), []).append(get_subsystem_display_from_file(full))
+        act["ext_subsystem_link_index"] = idx
+        return idx
+
+    def find_duplicate_subsystem_links(uuid, self_file):
+        """Все заимствованные подсистемы с этой связью, кроме самого файла."""
+        self_display = get_subsystem_display_from_file(self_file)
+        return [d for d in (get_ext_subsystem_link_index().get(uuid.lower()) or [])
+                if d and d.lower() != self_display.lower()]
 
     def split_borrow_item(item):
         """Элемент -Object: тип (синоним → английское имя), объект, форма и путь к её Form.xml в источнике.
@@ -3740,6 +3746,7 @@ def main():
                 os.makedirs(os.path.dirname(ext_file), exist_ok=True)
                 write_xml_file(ext_file, xml)
                 set_property_state_flag(ext_file, "CommandInterface", format_version)
+                act["ext_subsystem_link_index"] = None
                 borrowed_files.append(ext_file)
                 borrowed_count += 1
                 info(f"  Created: {ext_file}")
@@ -3765,7 +3772,7 @@ def main():
     act = {"mode": "Apply", "rows": [], "src_head_cache": {}, "src_uuid_index": {}, "ext_renames": None,
            "pending_mentions": [], "unresolved": [], "obj_renamed": {}, "sub_renamed": {}, "swap_pending": [],
            "form_renamed": {}, "ext_link_index": {}, "src_child_uuid_index": {},
-           "nested_renamed": {},
+           "nested_renamed": {}, "ext_subsystem_link_index": None,
            # Объекты, оставленные без изменений до решения человека (подмена, нет в источнике, дубль связи)
            "act_blocked": {}}
 
@@ -4735,6 +4742,8 @@ def main():
                     child_objs_el.text = child.tail
                 child_objs_el.remove(child)
         add_to_child_objects(type_name, new)
+        if type_name == "Subsystem":
+            act["ext_subsystem_link_index"] = None
 
     def move_nested_subsystem_name(loc, old, new):
         """Файл, каталог с детьми, Name, регистрация в родителе, полные display-пути в XML."""
@@ -4764,6 +4773,7 @@ def main():
         write_text_keep_bom(new_file, n, _detect_xml_style(new_file))
         if loc["ParentFile"]:
             rename_child_in_subsystem(loc["ParentFile"], old, new)
+        act["ext_subsystem_link_index"] = None
 
     def rename_nested_subsystem(loc, new_name, row, shown_display=""):
         shown = shown_display or loc["Display"]
@@ -5138,6 +5148,7 @@ def main():
             return
         style = _detect_xml_style(file)
         nl = get_text_eol(t)
+        done = []
         if "<Content/>" in missing:
             n = re.sub(r'(<ExtendedConfigurationObject>[^<]*</ExtendedConfigurationObject>)',
                        lambda m: m.group(1) + nl + "\t\t\t<Content/>", t, count=1)
@@ -5148,22 +5159,37 @@ def main():
             if n != t:
                 write_text_keep_bom(file, n, style)
                 t = n
+                done.append("<Content/>")
         if "PropertyState" in missing:
             empty = re.search(r'([ \t]*)<InternalInfo\s*/>', t)
             opened = re.search(r'([ \t]*)<InternalInfo>(.*?)</InternalInfo>', t, re.S)
+            state_done = False
             if empty and (not opened or empty.start() < opened.start()):
                 bi = empty.group(1)
                 block = build_property_state_xml("CommandInterface", bi + "\t", nl)
                 rep = f"{bi}<InternalInfo>{nl}{block}{nl}{bi}</InternalInfo>"
                 t = t[:empty.start()] + rep + t[empty.end():]
-                write_text_keep_bom(file, t, style)
+                state_done = True
             elif opened:
                 bi = opened.group(1)
                 block = build_property_state_xml("CommandInterface", bi + "\t", nl)
                 close_at = opened.end() - len("</InternalInfo>") - len(bi)
                 t = t[:close_at] + block + nl + t[close_at:]
+                state_done = True
+            else:
+                # InternalInfo нет вовсе — создать перед Properties (канон 2.19+)
+                m = re.search(r'(?m)^([ \t]*)<Properties>', t)
+                if m:
+                    pi = m.group(1)
+                    block = build_property_state_xml("CommandInterface", pi + "\t", nl)
+                    ins = f"{pi}<InternalInfo>{nl}{block}{nl}{pi}</InternalInfo>{nl}"
+                    t = t[:m.start()] + ins + t[m.start():]
+                    state_done = True
+            if state_done:
                 write_text_keep_bom(file, t, style)
-        add_act_note(row, "old shell: added " + ", ".join(missing), True)
+                done.append("PropertyState")
+        if done:
+            add_act_note(row, "old shell: added " + ", ".join(done), True)
 
     def actualize_nested_subsystem(pi):
         """Актуализация вложенной (Check/Apply): идентичность по ECO среди братьев источника,
@@ -5195,6 +5221,15 @@ def main():
         id_ = resolve_file_identity(loc["SrcDir"], loc["ObjName"], obj_link)
         if not obj_link:
             id_ = resolve_identity_by_children(id_, loc["SrcDir"], text, root, row)
+        if not obj_link and id_.get("Src"):
+            # Связь потеряна, объект опознан — восстановить ECO (в Check — только заметка)
+            ctx_l = {"Text": text, "Edits": [], "Eol": get_text_eol(text)}
+            add_missing_link(ctx_l, row, root, id_["Src"]["Uuid"])
+            if ctx_l["Edits"] and act["mode"] != "Check":
+                text = apply_text_edits(text, ctx_l["Edits"])
+                write_text_keep_bom(loc["ExtFile"], text, _detect_xml_style(loc["ExtFile"]))
+                obj_link = id_["Src"]["Uuid"]
+                root = get_md_root(text)
         set_identity_status(row, id_, loc["ObjName"])
         if id_["Kind"] in ('Replaced', 'Missing'):
             act["act_blocked"][loc["Display"].lower()] = True
@@ -5228,6 +5263,9 @@ def main():
                         add_act_note(row, "not registered in Configuration.xml ChildObjects", False)
             else:
                 parent_file = get_subsystem_rel_path(ext_dir, chain[:ri])
+                if not os.path.isfile(parent_file):
+                    add_act_note(row, f"parent subsystem file not found: {parent_file}", False)
+                    continue
                 if not test_child_in_subsystem(parent_file, chain[ri]):
                     if act["mode"] != "Check":
                         register_child_in_subsystem(parent_file, chain[ri])
@@ -5573,6 +5611,15 @@ def main():
                 actualize_borrowed_object(pi["TypeName"], pi["ObjName"], {"Kind": 'Object'})
         bad = write_act_report()
         sys.exit(1 if bad > 0 else 0)
+
+    # -Actualize: явный батч обрабатываем предками вперёд — потомок в старом каталоге ищется по
+    # источнику, который переименуется только при обработке предка. Обычный borrow сохраняет
+    # порядок пользователя (он же порядок регистрации в ChildObjects).
+    if args.Actualize:
+        def item_depth(it):
+            p = split_borrow_item(it)
+            return len(p["Hierarchy"]) if p.get("IsNestedSubsystem") else 0
+        items = [it for _, it in sorted(enumerate(items), key=lambda pair: (item_depth(pair[1]), pair[0]))]
 
     for item in items:
         # Предок мог переименоваться раньше в этом запуске — элементы -Actualize собраны до правок
