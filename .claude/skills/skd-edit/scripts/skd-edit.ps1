@@ -1,4 +1,4 @@
-﻿# skd-edit v1.52 — Atomic 1C DCS editor
+﻿# skd-edit v1.53 — Atomic 1C DCS editor
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: парный .py собирает выражения автодат вне f-string ради совместимости с python 3.9 (PEP 701).
 [CmdletBinding(PositionalBinding=$false)]
@@ -2081,6 +2081,151 @@ function Find-ElementByChildValue($container, [string]$elemName, [string]$childN
 	return $null
 }
 
+# Локальная часть xsi:type: "dcsset:FilterItemComparison" → "FilterItemComparison".
+function Get-XsiTypeLocal($el) {
+	$v = $el.GetAttribute("type", $xsiNs)
+	if (-not $v) { return "" }
+	return ($v -split ':')[-1]
+}
+
+# Разрешены только перечисленные локальные имена атрибутов (xmlns-объявления не считаем).
+function Test-AllowedAttrs($el, [string[]]$allowed = @()) {
+	foreach ($attr in $el.Attributes) {
+		if ($attr.NamespaceURI -eq "http://www.w3.org/2000/xmlns/") { continue }
+		if ($allowed -cnotcontains $attr.LocalName) { return $false }
+	}
+	return $true
+}
+
+function Test-HasElementChildren($el) {
+	foreach ($ch in $el.ChildNodes) {
+		if ($ch.NodeType -eq 'Element') { return $true }
+	}
+	return $false
+}
+
+# Эффективный use: отсутствие элемента — это true (default xs:boolean для отбора).
+# Платформа пишет только false, но сравнение должно быть семантическим.
+function Get-EffectiveUse($groups) {
+	if (-not $groups.ContainsKey("use")) { return $true }
+	$list = @($groups["use"])
+	if ($list.Count -gt 1) { return $null }
+	$el = $list[0]
+	if (-not (Test-AllowedAttrs $el @())) { return $null }
+	if (Test-HasElementChildren $el) { return $null }
+	$v = $el.InnerText.Trim()
+	if ($v -eq "true" -or $v -eq "1") { return $true }
+	if ($v -eq "false" -or $v -eq "0") { return $false }
+	return $null
+}
+
+# Эффективный режим отображения: отсутствие viewMode — это Normal (default по спеке СКД).
+# Auto оставляем отдельным значением: он наследует режим контейнера, и разворачивать его
+# здесь без контейнера нельзя. Невалидная структура — $null, вызывающий считает не-дублем.
+function Get-EffectiveViewMode($groups) {
+	if (-not $groups.ContainsKey("viewMode")) { return "Normal" }
+	$list = @($groups["viewMode"])
+	if ($list.Count -gt 1) { return $null }
+	$el = $list[0]
+	if (-not (Test-AllowedAttrs $el @())) { return $null }
+	if (Test-HasElementChildren $el) { return $null }
+	$v = $el.InnerText.Trim()
+	if (-not $v) { return "Normal" }
+	if ($v -eq "Normal") { return "Normal" }
+	if ($v -eq "QuickAccess") { return "QuickAccess" }
+	if ($v -eq "Inaccessible") { return "Inaccessible" }
+	if ($v -eq "Auto") { return "Auto" }
+	return $v
+}
+
+# Прямые дети отбора, сгруппированные по локальному имени; $null — структура не сравнима.
+function Get-FilterItemChildGroups($item) {
+	$known = @("use","left","comparisonType","right","viewMode","userSettingID","presentation","userSettingPresentation")
+	$groups = @{}
+	foreach ($ch in $item.ChildNodes) {
+		if ($ch.NodeType -ne 'Element') { continue }
+		if ($ch.NamespaceURI -ne $setNs) { return $null }
+		if ($known -cnotcontains $ch.LocalName) { return $null }
+		if (-not $groups.ContainsKey($ch.LocalName)) { $groups[$ch.LocalName] = New-Object System.Collections.ArrayList }
+		[void]$groups[$ch.LocalName].Add($ch)
+	}
+	return $groups
+}
+
+# Полное совпадение отборов. presentation/userSettingPresentation — косметика, их не сравниваем;
+# у userSettingID сравниваем только наличие, потому что @user генерирует новый GUID каждый запуск.
+# Неизвестная/вложенная структура — не дубль: лучше добавить, чем ошибочно пропустить.
+function Test-FilterItemEquivalent($a, $b) {
+	if ((Get-XsiTypeLocal $a) -cne "FilterItemComparison") { return $false }
+	if ((Get-XsiTypeLocal $b) -cne "FilterItemComparison") { return $false }
+	if (-not (Test-AllowedAttrs $a @("type"))) { return $false }
+	if (-not (Test-AllowedAttrs $b @("type"))) { return $false }
+
+	$ga = Get-FilterItemChildGroups $a
+	$gb = Get-FilterItemChildGroups $b
+	if ($null -eq $ga -or $null -eq $gb) { return $false }
+
+	foreach ($name in @("left","comparisonType","right","userSettingID")) {
+		$ca = if ($ga.ContainsKey($name)) { $ga[$name].Count } else { 0 }
+		$cb = if ($gb.ContainsKey($name)) { $gb[$name].Count } else { 0 }
+		if ($ca -ne $cb) { return $false }
+	}
+
+	$ua = Get-EffectiveUse $ga
+	$ub = Get-EffectiveUse $gb
+	if ($null -eq $ua -or $null -eq $ub) { return $false }
+	if ($ua -ne $ub) { return $false }
+
+	$vma = Get-EffectiveViewMode $ga
+	$vmb = Get-EffectiveViewMode $gb
+	if ($null -eq $vma -or $null -eq $vmb) { return $false }
+	if ($vma -cne $vmb) { return $false }
+
+	foreach ($name in @("comparisonType","userSettingID")) {
+		if (-not $ga.ContainsKey($name)) { continue }
+		for ($i = 0; $i -lt $ga[$name].Count; $i++) {
+			$na = $ga[$name][$i]; $nb = $gb[$name][$i]
+			if (-not (Test-AllowedAttrs $na @())) { return $false }
+			if (-not (Test-AllowedAttrs $nb @())) { return $false }
+			if (Test-HasElementChildren $na) { return $false }
+			if (Test-HasElementChildren $nb) { return $false }
+			if ($name -eq "userSettingID") { continue }
+			if ($na.InnerText.Trim() -cne $nb.InnerText.Trim()) { return $false }
+		}
+	}
+
+	foreach ($name in @("left","right")) {
+		if (-not $ga.ContainsKey($name)) { continue }
+		for ($i = 0; $i -lt $ga[$name].Count; $i++) {
+			$na = $ga[$name][$i]; $nb = $gb[$name][$i]
+			if (-not (Test-AllowedAttrs $na @("type"))) { return $false }
+			if (-not (Test-AllowedAttrs $nb @("type"))) { return $false }
+			if (Test-HasElementChildren $na) { return $false }
+			if (Test-HasElementChildren $nb) { return $false }
+			if ((Get-XsiTypeLocal $na) -cne (Get-XsiTypeLocal $nb)) { return $false }
+			# Имена полей и design-time ссылки в 1С регистронезависимы; прочие значения — регистрозависимы.
+			$caseInsensitive = ($name -eq "left") -or ((Get-XsiTypeLocal $na) -ceq "DesignTimeValue")
+			if ($caseInsensitive) {
+				if ($na.InnerText.Trim() -ne $nb.InnerText.Trim()) { return $false }
+			} else {
+				if ($na.InnerText.Trim() -cne $nb.InnerText.Trim()) { return $false }
+			}
+		}
+	}
+
+	return $true
+}
+
+function Find-DuplicateFilterItem($filterEl, $newItem) {
+	foreach ($ch in $filterEl.ChildNodes) {
+		if ($ch.NodeType -ne 'Element') { continue }
+		if ($ch.LocalName -ne 'item' -or $ch.NamespaceURI -ne $setNs) { continue }
+		if ((Get-XsiTypeLocal $ch) -cne "FilterItemComparison") { continue }
+		if (Test-FilterItemEquivalent $ch $newItem) { return $true }
+	}
+	return $false
+}
+
 # Опорный элемент для вставки нового дочернего: первый, который по схеме идёт после него.
 # $order — порядок дочерних элементов (локальные имена). Без $order или опоры — $null (в конец).
 function Get-OrderedInsertRef($parent, [string]$localName, [string[]]$order) {
@@ -2491,6 +2636,7 @@ $xmlDoc.Load($resolvedPath)
 $schNs = "http://v8.1c.ru/8.1/data-composition-system/schema"
 $setNs = "http://v8.1c.ru/8.1/data-composition-system/settings"
 $corNs = "http://v8.1c.ru/8.1/data-composition-system/core"
+$xsiNs = "http://www.w3.org/2001/XMLSchema-instance"
 
 # --- 7. Batch value splitting ---
 
@@ -3164,6 +3310,10 @@ switch ($Operation) {
 
 			$fragXml = Build-FilterItemFragment -parsed $parsed -indent $filterIndent
 			$nodes = Import-Fragment $xmlDoc $fragXml
+			if (@($nodes).Count -gt 0 -and (Find-DuplicateFilterItem $filterEl $nodes[0])) {
+				Write-Host "[WARN] Filter `"$($parsed.field) $($parsed.op)`" already exists in variant `"$varName`" — skipped"
+				continue
+			}
 			foreach ($node in $nodes) {
 				Insert-BeforeElement $filterEl $node (Find-OrderedInsertRef $filterEl "item") $filterIndent
 			}

@@ -1,4 +1,4 @@
-# skd-edit v1.52 — Atomic 1C DCS editor (Python port)
+# skd-edit v1.53 — Atomic 1C DCS editor (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import json
@@ -1946,6 +1946,167 @@ def find_element_by_child_value(container, elem_name, child_name, child_value, n
     return None
 
 
+def xsi_type_local(el):
+    v = el.get(XSI_TYPE, "")
+    if not v:
+        return ""
+    return v.split(":")[-1]
+
+
+def _allowed_attrs(el, allowed=()):
+    for name in el.attrib:
+        if name == XSI_TYPE:
+            if "type" in allowed:
+                continue
+            return False
+        if name.startswith("{"):
+            q = etree.QName(name)
+            if q.namespace == "http://www.w3.org/2000/xmlns/":
+                continue
+            local = q.localname
+        else:
+            local = name
+        if local not in allowed:
+            return False
+    return True
+
+
+def _has_element_children(el):
+    for ch in el:
+        if isinstance(ch.tag, str):
+            return True
+    return False
+
+
+# Эффективный use: отсутствие элемента — true (default xs:boolean для отбора).
+# Платформа пишет только false, но сравнение должно быть семантическим.
+def _effective_use(groups):
+    lst = groups.get("use", [])
+    if not lst:
+        return True
+    if len(lst) > 1:
+        return None
+    el = lst[0]
+    if not _allowed_attrs(el) or _has_element_children(el):
+        return None
+    v = (el.text or "").strip().lower()
+    if v in ("true", "1"):
+        return True
+    if v in ("false", "0"):
+        return False
+    return None
+
+
+# Эффективный режим отображения: отсутствие viewMode — Normal (default по спеке СКД).
+# Auto оставляем отдельным значением: он наследует режим контейнера, разворачивать без
+# контейнера нельзя. Невалидная структура — None, вызывающий считает не-дублем.
+def _effective_view_mode(groups):
+    lst = groups.get("viewMode", [])
+    if not lst:
+        return "Normal"
+    if len(lst) > 1:
+        return None
+    el = lst[0]
+    if not _allowed_attrs(el) or _has_element_children(el):
+        return None
+    v = (el.text or "").strip()
+    if not v:
+        return "Normal"
+    return {"normal": "Normal", "quickaccess": "QuickAccess",
+            "inaccessible": "Inaccessible", "auto": "Auto"}.get(v.lower(), v)
+
+
+# Прямые дети отбора, сгруппированные по локальному имени; None — структура не сравнима.
+def _filter_item_child_groups(item):
+    known = {"use", "left", "comparisonType", "right", "viewMode",
+             "userSettingID", "presentation", "userSettingPresentation"}
+    groups = {}
+    for ch in item:
+        if not isinstance(ch.tag, str):
+            continue
+        q = etree.QName(ch.tag)
+        if q.namespace != SET_NS:
+            return None
+        if q.localname not in known:
+            return None
+        groups.setdefault(q.localname, []).append(ch)
+    return groups
+
+
+# Полное совпадение отборов. presentation/userSettingPresentation — косметика; у userSettingID
+# сравнивается только наличие (при @user GUID новый на каждый запуск). Неизвестная или
+# вложенная структура — не дубль: лучше добавить, чем ошибочно пропустить.
+def filter_item_equivalent(a, b):
+    if xsi_type_local(a) != "FilterItemComparison" or xsi_type_local(b) != "FilterItemComparison":
+        return False
+    if not _allowed_attrs(a, ("type",)) or not _allowed_attrs(b, ("type",)):
+        return False
+
+    ga = _filter_item_child_groups(a)
+    gb = _filter_item_child_groups(b)
+    if ga is None or gb is None:
+        return False
+
+    for name in ("left", "comparisonType", "right", "userSettingID"):
+        if len(ga.get(name, [])) != len(gb.get(name, [])):
+            return False
+
+    ua = _effective_use(ga)
+    ub = _effective_use(gb)
+    if ua is None or ub is None or ua != ub:
+        return False
+
+    vma = _effective_view_mode(ga)
+    vmb = _effective_view_mode(gb)
+    if vma is None or vmb is None or vma != vmb:
+        return False
+
+    for name in ("comparisonType", "userSettingID"):
+        for na, nb in zip(ga.get(name, []), gb.get(name, [])):
+            if not _allowed_attrs(na) or not _allowed_attrs(nb):
+                return False
+            if _has_element_children(na) or _has_element_children(nb):
+                return False
+            if name == "userSettingID":
+                continue
+            if (na.text or "").strip() != (nb.text or "").strip():
+                return False
+
+    for name in ("left", "right"):
+        for na, nb in zip(ga.get(name, []), gb.get(name, [])):
+            if not _allowed_attrs(na, ("type",)) or not _allowed_attrs(nb, ("type",)):
+                return False
+            if _has_element_children(na) or _has_element_children(nb):
+                return False
+            if xsi_type_local(na) != xsi_type_local(nb):
+                return False
+            ta = (na.text or "").strip()
+            tb = (nb.text or "").strip()
+            # Имена полей и design-time ссылки в 1С регистронезависимы; прочие значения — регистрозависимы.
+            if name == "left" or xsi_type_local(na) == "DesignTimeValue":
+                if ta.lower() != tb.lower():
+                    return False
+            else:
+                if ta != tb:
+                    return False
+
+    return True
+
+
+def find_duplicate_filter_item(filter_el, new_item):
+    for ch in filter_el:
+        if not isinstance(ch.tag, str):
+            continue
+        q = etree.QName(ch.tag)
+        if q.localname != "item" or q.namespace != SET_NS:
+            continue
+        if xsi_type_local(ch) != "FilterItemComparison":
+            continue
+        if filter_item_equivalent(ch, new_item):
+            return True
+    return False
+
+
 # Опорный элемент для вставки нового дочернего: первый, который по схеме идёт после него.
 # order — порядок дочерних элементов (локальные имена). Без order или опоры — None (в конец).
 def get_ordered_insert_ref(parent, ln, order):
@@ -2834,6 +2995,9 @@ elif operation == "add-filter":
         filter_indent = get_container_child_indent(filter_el)
         frag_xml = build_filter_item_fragment(parsed, filter_indent)
         nodes = import_fragment(xml_doc, frag_xml)
+        if nodes and find_duplicate_filter_item(filter_el, nodes[0]):
+            print(f'[WARN] Filter "{parsed["field"]} {parsed["op"]}" already exists in variant "{var_name}" — skipped')
+            continue
         for node in nodes:
             insert_before_element(filter_el, node, find_ordered_insert_ref(filter_el, "item"), filter_indent)
         dirty = True; print(f'[OK] Filter "{parsed["field"]} {parsed["op"]}" added to variant "{var_name}"')
