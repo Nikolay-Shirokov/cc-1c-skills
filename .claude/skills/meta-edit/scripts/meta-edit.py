@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# meta-edit v1.77 — Edit existing 1C metadata object XML
+# meta-edit v1.78 — Edit existing 1C metadata object XML
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -3788,6 +3788,62 @@ def find_property_element(prop_name):
     return None
 
 
+# Объект заимствован в расширение.
+def object_is_adopted():
+    bel = find_property_element('ObjectBelonging')
+    return bool(bel is not None and (bel.text or '').strip() == 'Adopted')
+
+
+# Для заимствованного объекта с собственными предопределёнными платформа требует
+# PropertyState Predefined=Extended в InternalInfo (формат 2.19+).
+def ensure_predefined_property_state():
+    ii = None
+    for ch in obj_element:
+        if localname(ch) == 'InternalInfo':
+            ii = ch
+            break
+    obj_indent = get_child_indent(obj_element)
+    ii_indent = obj_indent + '\t'
+    if ii is None:
+        frag = (f"{obj_indent}<InternalInfo>\r\n"
+                f"{ii_indent}<xr:PropertyState>\r\n"
+                f"{ii_indent}\t<xr:Property>Predefined</xr:Property>\r\n"
+                f"{ii_indent}\t<xr:State>Extended</xr:State>\r\n"
+                f"{ii_indent}</xr:PropertyState>\r\n"
+                f"{obj_indent}</InternalInfo>")
+        nodes = import_fragment(frag)
+        insert_before_element(obj_element, nodes[0], properties_el, obj_indent)
+        return
+
+    existing = None
+    first_state = None
+    for ch in ii:
+        if localname(ch) != 'PropertyState':
+            continue
+        if first_state is None:
+            first_state = ch
+        pn = next(((gc.text or '').strip() for gc in ch if localname(gc) == 'Property'), None)
+        if pn == 'Predefined':
+            existing = ch
+            break
+    if existing is not None:
+        state = next((gc for gc in existing if localname(gc) == 'State'), None)
+        if state is not None:
+            state.text = 'Extended'
+        else:
+            st_indent = get_child_indent(existing)
+            nodes = import_fragment(f"{st_indent}<xr:State>Extended</xr:State>")
+            insert_before_element(existing, nodes[0], None, st_indent)
+        return
+
+    frag = (f"{ii_indent}<xr:PropertyState>\r\n"
+            f"{ii_indent}\t<xr:Property>Predefined</xr:Property>\r\n"
+            f"{ii_indent}\t<xr:State>Extended</xr:State>\r\n"
+            f"{ii_indent}</xr:PropertyState>")
+    nodes = import_fragment(frag)
+    insert_before_element(ii, nodes[0], first_state, ii_indent)
+
+
 # Элемент свойства-списка. Свойство, которого у типа объекта нет, — ошибка (раньше на справочнике
 # add-registerRecord тихо не делал ничего). У заимствованного объекта расширения в Properties только
 # изменённые свойства, поэтому отсутствующий элемент при create создаём (в конец, как modify_properties);
@@ -4058,7 +4114,7 @@ def resolve_predef_item(val):
             'isFolder': is_folder, 'children': list(subs) if subs else []}
 
 
-def build_predef_item_xml(indent, val, code_type):
+def build_predef_item_xml(indent, val, code_type, is_extension):
     r = resolve_predef_item(val)
     parts = [f'{indent}<Item id="{new_uuid()}">']
     parts.append(f'{indent}\t<Name>{esc_xml_text(r["name"])}</Name>')
@@ -4073,10 +4129,12 @@ def build_predef_item_xml(indent, val, code_type):
     else:
         parts.append(f'{indent}\t<Description>{esc_xml_text(r["desc"])}</Description>')
     parts.append(f'{indent}\t<IsFolder>{"true" if r["isFolder"] else "false"}</IsFolder>')
+    if is_extension:
+        parts.append(f'{indent}\t<ExtensionState>Native</ExtensionState>')
     if r['children']:
         parts.append(f'{indent}\t<ChildItems>')
         for c in r['children']:
-            parts.append(build_predef_item_xml(indent + '\t\t', c, code_type).rstrip('\r\n'))
+            parts.append(build_predef_item_xml(indent + '\t\t', c, code_type, is_extension).rstrip('\r\n'))
         parts.append(f'{indent}\t</ChildItems>')
     parts.append(f'{indent}</Item>')
     return '\r\n'.join(parts) + '\r\n'
@@ -4088,11 +4146,16 @@ def add_predefined_items(items):
     if not xsi_type:
         print(f"add-predefined: тип объекта '{obj_type}' не поддержан (только Catalog, ChartOfCharacteristicTypes)", file=sys.stderr)
         sys.exit(1)
+    is_extension = object_is_adopted()
+    if is_extension:
+        if format_rank < 219:
+            die(f"add-predefined: adopted object with own predefined items requires format 2.19+ (file is {format_version})")
+        ensure_predefined_property_state()
     code_type = get_object_code_type()
     version = xml_root.get("version")
     path = get_predefined_path()
     item_list = items if isinstance(items, list) else [items]
-    items_xml = ''.join(build_predef_item_xml('\t', it, code_type) for it in item_list)
+    items_xml = ''.join(build_predef_item_xml('\t', it, code_type, is_extension) for it in item_list)
     if path in pending_writes:
         text = pending_writes[path].replace('</PredefinedData>', items_xml + '</PredefinedData>')
     elif os.path.exists(path):
@@ -4195,11 +4258,12 @@ def main():
     xml_root = xml_tree.getroot()
 
     # Префикс current-config берём из объявлений корня — им и пишем ссылочные типы.
-    global cfg_prefix, is_format_221, format_version
+    global cfg_prefix, is_format_221, format_version, format_rank
     cfg_prefix = next((p for p, u in (xml_root.nsmap or {}).items() if u == CFG_NS and p), None)
     _fv = xml_root.get("version") or "2.17"
     _m = re.match(r'^(\d+)\.(\d+)$', _fv)
     is_format_221 = bool(_m) and int(_m.group(1)) * 100 + int(_m.group(2)) >= 221
+    format_rank = (int(_m.group(1)) * 100 + int(_m.group(2))) if _m else 217
     format_version = _fv
 
     # --- Detect object type ---

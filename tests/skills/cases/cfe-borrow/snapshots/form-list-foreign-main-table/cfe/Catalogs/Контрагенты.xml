@@ -28,11 +28,11 @@
 			<Name>Контрагенты</Name>
 			<Comment/>
 			<ExtendedConfigurationObject>UUID-012</ExtendedConfigurationObject>
-			<Hierarchical>false</Hierarchical>
 			<CodeLength>9</CodeLength>
-			<DescriptionLength>25</DescriptionLength>
 			<CodeType>String</CodeType>
 			<CodeAllowedLength>Variable</CodeAllowedLength>
+			<Hierarchical>false</Hierarchical>
+			<DescriptionLength>25</DescriptionLength>
 		</Properties>
 		<ChildObjects>
 			<Form>ФормаДокументов</Form>

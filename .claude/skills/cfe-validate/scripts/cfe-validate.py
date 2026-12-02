@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-validate v1.37 — Validate 1C configuration extension structure (CFE)
+# cfe-validate v1.38 — Validate 1C configuration extension structure (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates extension Configuration.xml: root, InternalInfo, extension properties, ChildObjects, borrowed objects."""
 import sys, os, argparse, re
@@ -1617,28 +1617,28 @@ def main():
     # Платформа: «Назначение прав доступа на заимствованные объекты основными ролями в
     # расширениях недопустимо». Роль вне <DefaultRoles> так делать вправе — проверяем только
     # основные. Ловится статически, а по симптому (отказ загрузки) причина не читается.
+    adopted_cache = {}
+
+    def is_object_adopted(type_name, obj_name):
+        key = f"{type_name}.{obj_name}"
+        if key in adopted_cache:
+            return adopted_cache[key]
+        adopted_cache[key] = False
+        dir_name = CHILD_TYPE_DIR_MAP.get(type_name)
+        if dir_name:
+            obj_path = os.path.join(config_dir, dir_name, obj_name + '.xml')
+            if os.path.isfile(obj_path):
+                try:
+                    obj_root = etree.parse(obj_path).getroot()
+                    ob = obj_root.find(f'md:{type_name}/md:Properties/md:ObjectBelonging', NS)
+                    if ob is not None and (ob.text or '') == 'Adopted':
+                        adopted_cache[key] = True
+                except Exception:
+                    pass
+        return adopted_cache[key]
+
     default_role_nodes = cfg_node.findall('md:Properties/md:DefaultRoles/xr:Item', NS)
     if default_role_nodes:
-        adopted_cache = {}
-
-        def is_object_adopted(type_name, obj_name):
-            key = f"{type_name}.{obj_name}"
-            if key in adopted_cache:
-                return adopted_cache[key]
-            adopted_cache[key] = False
-            dir_name = CHILD_TYPE_DIR_MAP.get(type_name)
-            if dir_name:
-                obj_path = os.path.join(config_dir, dir_name, obj_name + '.xml')
-                if os.path.isfile(obj_path):
-                    try:
-                        obj_root = etree.parse(obj_path).getroot()
-                        ob = obj_root.find(f'md:{type_name}/md:Properties/md:ObjectBelonging', NS)
-                        if ob is not None and (ob.text or '') == 'Adopted':
-                            adopted_cache[key] = True
-                    except Exception:
-                        pass
-            return adopted_cache[key]
-
         check15_ok = True
         check15_count = 0
         roles_ns = {'r': 'http://v8.1c.ru/8.2/roles'}
@@ -2728,6 +2728,70 @@ def main():
                       if states.get(x.upper()) and states[x.upper()][1] == 'Extended' and p20[0].xpath(f"*[local-name()='{x}']")]
             if num_ov:
                 r.error(f"20. Document.{n20}: numbering is overridden ({', '.join(num_ov)}), but Numerator is not declared — the platform rejects the extension («… отключать контролируемость свойства «Нумератор» недопустимо»). Declare Numerator with the source value")
+
+    # --- Check 21: заимствованный объект с собственными предопределёнными ---
+    # Платформа: «Для заимствованного объекта конфигурации, имеющего собственные предопределенные
+    # элементы, отключать контролируемость данного свойства недопустимо». Нужны PropertyState
+    # Predefined=Extended и явные кодовые свойства источника; PropertyState появился в 2.19.
+    if version_rank >= 219 and child_obj_node is not None:
+        check21_count = 0
+        check21_ok = True
+        for c21_child in child_obj_node:
+            if r.stopped:
+                break
+            if not isinstance(c21_child.tag, str):
+                continue
+            c21_type = etree.QName(c21_child.tag).localname
+            if c21_type not in ('Catalog', 'ChartOfCharacteristicTypes'):
+                continue
+            c21_dir = CHILD_TYPE_DIR_MAP.get(c21_type)
+            if not c21_dir:
+                continue
+            c21_name = (c21_child.text or '').strip()
+            if not c21_name:
+                continue
+            c21_type_dir = os.path.join(config_dir, c21_dir)
+            c21_obj_file = os.path.join(c21_type_dir, c21_name + '.xml')
+            c21_pd_file = os.path.join(c21_type_dir, c21_name, 'Ext', 'Predefined.xml')
+            if not os.path.isfile(c21_obj_file) or not os.path.isfile(c21_pd_file):
+                continue
+            if not is_object_adopted(c21_type, c21_name):
+                continue
+
+            check21_count += 1
+            c21_el = md_element_map(c21_obj_file, f'{c21_type}.{c21_name}').get(f'{c21_type}.{c21_name}')
+            if c21_el is None:
+                continue
+            c21_states = md_prop_states(c21_el)
+            c21_st = c21_states.get('PREDEFINED')
+            c21_shown = c21_st[1] if c21_st else '(missing)'
+            if c21_shown != 'Extended':
+                r.error(f'21. {c21_type}.{c21_name}: Ext/Predefined.xml is present, but <xr:PropertyState> for Predefined is {c21_shown} (expected Extended) — the platform refuses to apply the extension («… отключать контролируемость данного свойства недопустимо»). Run /meta-edit add-predefined')
+                check21_ok = False
+            c21_props = c21_el.xpath("*[local-name()='Properties']")
+            c21_need = ('CodeLength', 'CodeType', 'CodeAllowedLength') if c21_type == 'Catalog' else ('CodeLength', 'CodeAllowedLength')
+            c21_missing = []
+            for c21_p in c21_need:
+                c21_pn = c21_props[0].xpath(f"*[local-name()='{c21_p}']") if c21_props else []
+                if not c21_pn or not (c21_pn[0].text or '').strip():
+                    c21_missing.append(c21_p)
+            if c21_missing:
+                r.error(f"21. {c21_type}.{c21_name}: Ext/Predefined.xml is present, but Properties does not declare {', '.join(c21_missing)} — re-borrow with /cfe-borrow")
+                check21_ok = False
+            try:
+                c21_pd_root = etree.parse(c21_pd_file).getroot()
+            except Exception:
+                continue
+            c21_bad = 0
+            for c21_item in c21_pd_root.xpath("//*[local-name()='Item']"):
+                c21_has = any(isinstance(c.tag, str) and etree.QName(c.tag).localname == 'ExtensionState' for c in c21_item)
+                if not c21_has:
+                    c21_bad += 1
+            if c21_bad:
+                r.warn(f'21. {c21_type}.{c21_name}: {c21_bad} item(s) in Ext/Predefined.xml have no <ExtensionState> — extension items must be Native')
+                check21_ok = False
+        if check21_count > 0 and check21_ok:
+            r.ok(f'21. Borrowed predefined: Predefined=Extended and code properties are declared ({check21_count} checked)')
 
     # --- Final output ---
     r.finalize(out_file)

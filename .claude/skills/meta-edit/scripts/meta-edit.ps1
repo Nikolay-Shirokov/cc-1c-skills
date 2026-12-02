@@ -1,4 +1,4 @@
-﻿# meta-edit v1.77 — Edit existing 1C metadata object XML
+﻿# meta-edit v1.78 — Edit existing 1C metadata object XML
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -506,6 +506,7 @@ $root = $script:xmlDoc.DocumentElement
 $script:formatVersion = $root.GetAttribute("version")
 if (-not $script:formatVersion) { $script:formatVersion = "2.17" }
 $script:isFormat221 = ($script:formatVersion -match '^(\d+)\.(\d+)$') -and ([int]$Matches[1] * 100 + [int]$Matches[2]) -ge 221
+$script:formatRank = if ($script:formatVersion -match '^(\d+)\.(\d+)$') { [int]$Matches[1] * 100 + [int]$Matches[2] } else { 217 }
 
 $script:cfgUri = 'http://v8.1c.ru/8.1/data/enterprise/current-config'
 $script:cfgPrefix = $null
@@ -3864,6 +3865,66 @@ function Find-PropertyElement([string]$propName) {
 	return $null
 }
 
+# Объект заимствован в расширение.
+function Test-ObjectAdopted {
+	$bel = Find-PropertyElement 'ObjectBelonging'
+	return [bool]($bel -and $bel.InnerText.Trim() -ceq 'Adopted')
+}
+
+# Для заимствованного объекта с собственными предопределёнными платформа требует
+# PropertyState Predefined=Extended в InternalInfo (формат 2.19+).
+function Ensure-PredefinedPropertyState {
+	$ii = $null
+	foreach ($ch in $script:objElement.ChildNodes) {
+		if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'InternalInfo') { $ii = $ch; break }
+	}
+	$objIndent = Get-ChildIndent $script:objElement
+	$iiIndent = "$objIndent`t"
+	if (-not $ii) {
+		$fragXml = "$objIndent<InternalInfo>`r`n$iiIndent<xr:PropertyState>`r`n$iiIndent`t<xr:Property>Predefined</xr:Property>`r`n$iiIndent`t<xr:State>Extended</xr:State>`r`n$iiIndent</xr:PropertyState>`r`n$objIndent</InternalInfo>"
+		$nodes = Import-Fragment $fragXml
+		Insert-BeforeElement $script:objElement $nodes[0] $script:propertiesEl $objIndent
+		return
+	}
+
+	$existing = $null
+	$firstState = $null
+	foreach ($ch in $ii.ChildNodes) {
+		if ($ch.NodeType -ne 'Element' -or $ch.LocalName -ne 'PropertyState') { continue }
+		if (-not $firstState) { $firstState = $ch }
+		$pn = $null
+		foreach ($gc in $ch.ChildNodes) {
+			if ($gc.NodeType -eq 'Element' -and $gc.LocalName -eq 'Property') { $pn = $gc.InnerText.Trim(); break }
+		}
+		if ($pn -ceq 'Predefined') { $existing = $ch; break }
+	}
+	if ($existing) {
+		$state = $null
+		foreach ($gc in $existing.ChildNodes) {
+			if ($gc.NodeType -eq 'Element' -and $gc.LocalName -eq 'State') { $state = $gc; break }
+		}
+		if ($state) { $state.InnerText = 'Extended' }
+		else {
+			$stIndent = Get-ChildIndent $existing
+			$stNodes = Import-Fragment "$stIndent<xr:State>Extended</xr:State>"
+			Insert-BeforeElement $existing $stNodes[0] $null $stIndent
+		}
+		return
+	}
+
+	$hasElements = $false
+	foreach ($ch in $ii.ChildNodes) {
+		if ($ch.NodeType -eq 'Element') { $hasElements = $true; break }
+	}
+	if (-not $hasElements) {
+		$closeWs = $script:xmlDoc.CreateWhitespace("`r`n$objIndent")
+		$ii.AppendChild($closeWs) | Out-Null
+	}
+	$fragXml = "$iiIndent<xr:PropertyState>`r`n$iiIndent`t<xr:Property>Predefined</xr:Property>`r`n$iiIndent`t<xr:State>Extended</xr:State>`r`n$iiIndent</xr:PropertyState>"
+	$nodes = Import-Fragment $fragXml
+	Insert-BeforeElement $ii $nodes[0] $firstState $iiIndent
+}
+
 # Элемент свойства-списка. Свойство, которого у типа объекта нет, — ошибка (раньше на справочнике
 # add-registerRecord тихо не делал ничего). У заимствованного объекта расширения в Properties только
 # изменённые свойства, поэтому отсутствующий элемент при $create создаём (в конец, как Modify-Properties);
@@ -4083,7 +4144,7 @@ function Resolve-PredefItem($val) {
 	return @{ name = $name; code = $code; desc = $desc; isFolder = $isFolder; children = @(if ($subs) { @($subs) } else { @() }) }
 }
 
-function Build-PredefItemXml([string]$indent, $val, [string]$codeType) {
+function Build-PredefItemXml([string]$indent, $val, [string]$codeType, [bool]$isExtension) {
 	$r = Resolve-PredefItem $val
 	$sb = New-Object System.Text.StringBuilder
 	[void]$sb.Append("$indent<Item id=`"$(New-Guid-String)`">`r`n")
@@ -4094,9 +4155,10 @@ function Build-PredefItemXml([string]$indent, $val, [string]$codeType) {
 	if ($r.desc -eq '') { [void]$sb.Append("$indent`t<Description/>`r`n") }
 	else { [void]$sb.Append("$indent`t<Description>$(Esc-XmlText $r.desc)</Description>`r`n") }
 	[void]$sb.Append("$indent`t<IsFolder>$(if ($r.isFolder) { 'true' } else { 'false' })</IsFolder>`r`n")
+	if ($isExtension) { [void]$sb.Append("$indent`t<ExtensionState>Native</ExtensionState>`r`n") }
 	if ($r.children.Count -gt 0) {
 		[void]$sb.Append("$indent`t<ChildItems>`r`n")
-		foreach ($c in $r.children) { [void]$sb.Append((Build-PredefItemXml "$indent`t`t" $c $codeType)) }
+		foreach ($c in $r.children) { [void]$sb.Append((Build-PredefItemXml "$indent`t`t" $c $codeType $isExtension)) }
 		[void]$sb.Append("$indent`t</ChildItems>`r`n")
 	}
 	[void]$sb.Append("$indent</Item>`r`n")
@@ -4106,11 +4168,19 @@ function Build-PredefItemXml([string]$indent, $val, [string]$codeType) {
 function Add-PredefinedItems($items) {
 	$xsiType = $script:predefXsiTypeByObj[$script:objType]
 	if (-not $xsiType) { Write-Error "add-predefined: тип объекта '$($script:objType)' не поддержан (только Catalog, ChartOfCharacteristicTypes)"; exit 1 }
+	$isExtension = Test-ObjectAdopted
+	if ($isExtension) {
+		if ($script:formatRank -lt 219) {
+			Write-Error "add-predefined: adopted object with own predefined items requires format 2.19+ (file is $($script:formatVersion))"
+			exit 1
+		}
+		Ensure-PredefinedPropertyState
+	}
 	$codeType = Get-ObjectCodeType
 	$version = $script:xmlDoc.DocumentElement.GetAttribute("version")
 	$path = Get-PredefinedPath
 	$itemsXml = ""
-	foreach ($it in @($items)) { $itemsXml += (Build-PredefItemXml "`t" $it $codeType) }
+	foreach ($it in @($items)) { $itemsXml += (Build-PredefItemXml "`t" $it $codeType $isExtension) }
 	$utf8Bom = New-Object System.Text.UTF8Encoding($true)
 	if (Test-PendingOrFile $path) {
 		$text = if ($script:pendingWrites.Contains($path)) { $script:pendingWrites[$path] } else { [System.IO.File]::ReadAllText($path, $utf8Bom) }

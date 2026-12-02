@@ -32,6 +32,8 @@
 			<Name>Kinds</Name>
 			<Comment/>
 			<ExtendedConfigurationObject>UUID-014</ExtendedConfigurationObject>
+			<CodeLength>9</CodeLength>
+			<CodeAllowedLength>Variable</CodeAllowedLength>
 		</Properties>
 		<ChildObjects/>
 	</ChartOfCharacteristicTypes>

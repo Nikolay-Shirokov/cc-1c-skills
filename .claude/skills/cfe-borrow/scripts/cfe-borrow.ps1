@@ -1,4 +1,4 @@
-﻿# cfe-borrow v1.67 — Borrow objects from configuration into extension (CFE)
+﻿# cfe-borrow v1.68 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -769,6 +769,12 @@ $script:typeGateProps = @{
 	"InformationRegister" = @("InformationRegisterPeriodicity","WriteMode")
 	"Language" = @("LanguageCode")
 }
+# Кодовые свойства наследуются при обычном заимствовании: без них платформа не применяет
+# расширение с собственными предопределёнными элементами. У ПВХ нет CodeType.
+$script:inheritedCodeProps = @{
+	"Catalog" = @("CodeLength","CodeType","CodeAllowedLength")
+	"ChartOfCharacteristicTypes" = @("CodeLength","CodeAllowedLength")
+}
 # Владельцы справочника — список <xr:Item>, а не скаляр: переносится фрагментом, как __TypeXml
 $script:typesWithOwners = @("Catalog","ChartOfCharacteristicTypes")
 
@@ -1047,6 +1053,12 @@ function Read-SourceObjectFile {
 			if (-not $gp) { continue }
 			$gpNode = $propsNode.SelectSingleNode("md:${gp}", $srcNs)
 			if ($gpNode) { $srcProps[$gp] = $gpNode.InnerText.Trim() }
+		}
+		# Кодовые свойства наследуются (см. $script:inheritedCodeProps)
+		foreach ($cp in @($script:inheritedCodeProps[$typeName])) {
+			if (-not $cp) { continue }
+			$cpNode = $propsNode.SelectSingleNode("md:${cp}", $srcNs)
+			if ($cpNode) { $srcProps[$cp] = $cpNode.InnerText.Trim() }
 		}
 	}
 
@@ -3058,6 +3070,10 @@ function Borrow-MainAttribute {
 	$insertAttrs = @($srcAttrs | Where-Object { -not $existingChildNames.ContainsKey($_.Name) })
 	$insertTS = @($srcTS | Where-Object { -not $existingChildNames.ContainsKey($_.Name) })
 
+	# Оболочка уже наследует кодовые свойства. main-attribute добавляет их ниже из $extraProps
+	# в порядке XSD; убираем из оболочки, чтобы не получить DescriptionLength/Hierarchical после них.
+	$objContent = [regex]::Replace($objContent, '(?m)^\t\t\t<(CodeLength|CodeType|CodeAllowedLength)>[^<]*</\1>\r?\n', '')
+
 	# Узлы заимствуемого содержимого: тег + XML. Место каждому — по канону вида при вставке
 	$contentParts = New-Object System.Collections.Generic.List[object]
 	foreach ($attr in $insertAttrs) {
@@ -3230,6 +3246,13 @@ function Build-BorrowedObjectXml {
 	}
 	if ($sourceProps.ContainsKey("__OwnersXml")) {
 		$sb.AppendLine("`t`t`t$($sourceProps['__OwnersXml'])") | Out-Null
+	}
+
+	# Кодовые свойства: наследуются из базы; порядок после Owners, как в выгрузке платформы.
+	foreach ($cp in @($script:inheritedCodeProps[$typeName])) {
+		if ($cp -and $sourceProps.ContainsKey($cp)) {
+			$sb.AppendLine("`t`t`t<${cp}>$($sourceProps[$cp])</${cp}>") | Out-Null
+		}
 	}
 
 	# Состав заимствованной подсистемы аддитивен: каркас несёт пустой <Content/>, состав источника

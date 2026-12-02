@@ -1,11 +1,14 @@
 {
-  "name": "Заимствование справочника",
+  "name": "Заимствование справочника: кодовые настройки наследуются",
   "preRun": [
     {
       "script": "meta-compile/scripts/meta-compile",
       "input": {
         "type": "Catalog",
-        "name": "Товары"
+        "name": "Товары",
+        "codeLength": 11,
+        "codeType": "Number",
+        "codeAllowedLength": "Fixed"
       },
       "args": {
         "-JsonPath": "{inputFile}",
@@ -26,6 +29,14 @@
     "object": "Catalog.Товары"
   },
   "expect": {
+    "fileContains": {
+      "file": "cfe/Catalogs/Товары.xml",
+      "text": [
+        "<CodeLength>11</CodeLength>",
+        "<CodeType>Number</CodeType>",
+        "<CodeAllowedLength>Fixed</CodeAllowedLength>"
+      ]
+    },
     "preserves": {
       "file": "cfe/Catalogs/Товары.xml",
       "bom": true,

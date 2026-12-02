@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-borrow v1.67 — Borrow objects from configuration into extension (CFE)
+# cfe-borrow v1.68 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -996,6 +996,12 @@ TYPE_GATE_PROPS = {
     "InformationRegister": ["InformationRegisterPeriodicity", "WriteMode"],
     "Language": ["LanguageCode"],
 }
+# Кодовые свойства наследуются при обычном заимствовании: без них платформа не применяет
+# расширение с собственными предопределёнными элементами. У ПВХ нет CodeType.
+INHERITED_CODE_PROPS = {
+    "Catalog": ["CodeLength", "CodeType", "CodeAllowedLength"],
+    "ChartOfCharacteristicTypes": ["CodeLength", "CodeAllowedLength"],
+}
 # Владельцы справочника — список <xr:Item>, а не скаляр: переносится фрагментом, как __TypeXml
 TYPES_WITH_OWNERS = ("Catalog", "ChartOfCharacteristicTypes")
 
@@ -1435,6 +1441,11 @@ def main():
                 gp_node = props_node.find(f"{{{MD_NS}}}{gp}")
                 if gp_node is not None:
                     src_props[gp] = (gp_node.text or "").strip()
+            # Кодовые свойства наследуются (см. INHERITED_CODE_PROPS)
+            for cp in INHERITED_CODE_PROPS.get(type_name, []):
+                cp_node = props_node.find(f"{{{MD_NS}}}{cp}")
+                if cp_node is not None:
+                    src_props[cp] = (cp_node.text or "").strip()
 
         # Whether the platform emits <ChildObjects> for this type — the source object is the ground truth
         src_props["__HasChildObjects"] = src_el.find(f"{{{MD_NS}}}ChildObjects") is not None
@@ -1551,6 +1562,11 @@ def main():
                 lines.append(f"\t\t\t<{gp}>{source_props[gp]}</{gp}>")
         if "__OwnersXml" in source_props:
             lines.append(f"\t\t\t{source_props['__OwnersXml']}")
+
+        # Кодовые свойства: наследуются из базы; порядок после Owners, как в выгрузке платформы.
+        for cp in INHERITED_CODE_PROPS.get(type_name, []):
+            if cp in source_props:
+                lines.append(f"\t\t\t<{cp}>{source_props[cp]}</{cp}>")
 
         # Состав заимствованной подсистемы аддитивен: каркас несёт пустой <Content/>, состав источника
         # не копируется. Канон выгрузки платформы (замер 8.5.1.1302): <Content/> последним в Properties.
@@ -2632,6 +2648,10 @@ def main():
         existing_child_names = get_own_child_object_names(obj_file)
         insert_attrs = [a for a in src_attrs if a["Name"] not in existing_child_names]
         insert_ts = [t for t in src_ts if t["Name"] not in existing_child_names]
+
+        # Оболочка уже наследует кодовые свойства. main-attribute добавляет их ниже из extra_props
+        # в порядке XSD; убираем из оболочки, чтобы не получить DescriptionLength/Hierarchical после них.
+        obj_content = re.sub(r'(?m)^\t\t\t<(CodeLength|CodeType|CodeAllowedLength)>[^<]*</\1>\r?\n', '', obj_content)
 
         # Узлы заимствуемого содержимого: (тег, XML). Место каждому — по канону вида при вставке
         content_parts = []
