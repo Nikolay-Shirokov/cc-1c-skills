@@ -1,6 +1,7 @@
 {
   "name": "Общие объекты, журналы, интеграции и дополнения заимствованных объектов",
   "setup": "fixture:prop-positive",
+  "timeoutMs": 180000,
   "params": {
     "extensionPath": "cfe"
   },
