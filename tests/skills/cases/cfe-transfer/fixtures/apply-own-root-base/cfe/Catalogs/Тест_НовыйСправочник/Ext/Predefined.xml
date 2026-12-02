@@ -1,0 +1,17 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<PredefinedData xmlns="http://v8.1c.ru/8.3/xcf/predef" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CatalogPredefinedItems" version="2.20">
+	<Item id="abf502b6-1974-4dd0-bf29-66e2ef65f94a">
+		<Name>Группа</Name>
+		<Code>001</Code>
+		<Description>Группа</Description>
+		<IsFolder>true</IsFolder>
+		<ChildItems>
+			<Item id="e33518aa-03fc-4bdc-b1e6-a613443807a3">
+				<Name>Основной</Name>
+				<Code>002</Code>
+				<Description>Основной</Description>
+				<IsFolder>false</IsFolder>
+			</Item>
+		</ChildItems>
+	</Item>
+</PredefinedData>

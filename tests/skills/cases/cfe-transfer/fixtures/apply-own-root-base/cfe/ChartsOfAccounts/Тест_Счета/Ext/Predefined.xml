@@ -1,0 +1,36 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<PredefinedData xmlns="http://v8.1c.ru/8.3/xcf/predef" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ChartOfAccountsPredefinedItems" version="2.20">
+	<Item id="e07d3150-ccfb-45dc-b858-7a9290a97b6e">
+		<Name>Основной</Name>
+		<Code>01</Code>
+		<Description>Основной</Description>
+		<AccountType>ActivePassive</AccountType>
+		<OffBalance>false</OffBalance>
+		<Order></Order>
+		<AccountingFlags>
+			<Flag ref="ChartOfAccounts.Тест_Счета.AccountingFlag.Валютный">true</Flag>
+		</AccountingFlags>
+		<ExtDimensionTypes>
+			<ExtDimensionType name="ChartOfCharacteristicTypes.Тест_Свойства.Цвет">
+				<Turnover>false</Turnover>
+				<AccountingFlags>
+					<Flag ref="ChartOfAccounts.Тест_Счета.ExtDimensionAccountingFlag.Суммовой">true</Flag>
+				</AccountingFlags>
+			</ExtDimensionType>
+		</ExtDimensionTypes>
+		<ChildItems>
+			<Item id="abaad0a0-3c29-4e8f-8d42-80bb9762265e">
+				<Name>Подчиненный</Name>
+				<Code>01.01</Code>
+				<Description>Подчиненный</Description>
+				<AccountType>ActivePassive</AccountType>
+				<OffBalance>false</OffBalance>
+				<Order></Order>
+				<AccountingFlags>
+					<Flag ref="ChartOfAccounts.Тест_Счета.AccountingFlag.Валютный">false</Flag>
+				</AccountingFlags>
+				<ExtDimensionTypes/>
+			</Item>
+		</ChildItems>
+	</Item>
+</PredefinedData>
