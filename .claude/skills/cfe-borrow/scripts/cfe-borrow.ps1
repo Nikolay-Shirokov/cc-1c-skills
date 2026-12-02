@@ -1,4 +1,4 @@
-﻿# cfe-borrow v1.68 — Borrow objects from configuration into extension (CFE)
+﻿# cfe-borrow v1.69 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -3070,9 +3070,21 @@ function Borrow-MainAttribute {
 	$insertAttrs = @($srcAttrs | Where-Object { -not $existingChildNames.ContainsKey($_.Name) })
 	$insertTS = @($srcTS | Where-Object { -not $existingChildNames.ContainsKey($_.Name) })
 
-	# Оболочка уже наследует кодовые свойства. main-attribute добавляет их ниже из $extraProps
-	# в порядке XSD; убираем из оболочки, чтобы не получить DescriptionLength/Hierarchical после них.
-	$objContent = [regex]::Replace($objContent, '(?m)^\t\t\t<(CodeLength|CodeType|CodeAllowedLength)>[^<]*</\1>\r?\n', '')
+	# Оболочка уже наследует кодовые свойства. Дополнительные свойства main-attribute
+	# вставляем в их канонические позиции по порядку свойств источника — иначе повторный
+	# проход кладёт CodeLength перед уже существующими Hierarchical/DescriptionLength.
+	$srcOrder = @()
+	$srcOrderFile = Join-Path (Join-Path $cfgDir $dirName) "$objName.xml"
+	if (Test-Path $srcOrderFile) {
+		$ordDoc = New-Object System.Xml.XmlDocument
+		$ordDoc.Load($srcOrderFile)
+		$ordProps = $ordDoc.SelectSingleNode("/*/*/*[local-name()='Properties']")
+		if ($ordProps) {
+			foreach ($ch in $ordProps.ChildNodes) {
+				if ($ch.NodeType -eq 'Element') { $srcOrder += $ch.LocalName }
+			}
+		}
+	}
 
 	# Узлы заимствуемого содержимого: тег + XML. Место каждому — по канону вида при вставке
 	$contentParts = New-Object System.Collections.Generic.List[object]
@@ -3088,15 +3100,40 @@ function Borrow-MainAttribute {
 	# first ExtendedConfigurationObject (the object's). On re-borrow, adopted attributes each have their
 	# own ExtendedConfigurationObject; a global replace would push object props inside every <Attribute>.
 	if ($extraProps.Count -gt 0) {
-		$objPropsBlock = ""
-		if ($objContent -match '(?s)<Properties>(.*?)</Properties>') { $objPropsBlock = $Matches[1] }
-		$propsSb = New-Object System.Text.StringBuilder
-		foreach ($pName in $extraProps.Keys) {
-			if ($objPropsBlock -match "<$pName>") { continue }
-			$propsSb.Append("`r`n`t`t`t<${pName}>$($extraProps[$pName])</${pName}>") | Out-Null
-		}
-		if ($propsSb.Length -gt 0) {
-			$objContent = ([regex]'</ExtendedConfigurationObject>').Replace($objContent, "</ExtendedConfigurationObject>$($propsSb.ToString())", 1)
+		$propsMatch = [regex]::Match($objContent, '(?s)<Properties>(.*?)</Properties>')
+		if ($propsMatch.Success) {
+			$block = $propsMatch.Groups[1].Value
+			$nl = if ($block.Contains("`r`n")) { "`r`n" } else { "`n" }
+			$lines = @($block -split [regex]::Escape($nl))
+			$missing = @()
+			foreach ($pName in $srcOrder) {
+				if ($extraProps.Contains($pName) -and ($block -notmatch "<$pName>")) { $missing += $pName }
+			}
+			foreach ($pName in $extraProps.Keys) {
+				if ($missing -notcontains $pName -and ($block -notmatch "<$pName>")) { $missing += $pName }
+			}
+			foreach ($pName in $missing) {
+				$pIdx = [array]::IndexOf($srcOrder, $pName)
+				$insAt = $lines.Count - 1
+				if ($pIdx -ge 0) {
+					for ($i = 0; $i -lt $lines.Count; $i++) {
+						$lm = [regex]::Match($lines[$i], '^\t\t\t<(?:\w+:)?([A-Za-z][A-Za-z0-9]*)>')
+						if (-not $lm.Success) { continue }
+						$chIdx = [array]::IndexOf($srcOrder, $lm.Groups[1].Value)
+						if ($chIdx -gt $pIdx) { $insAt = $i; break }
+					}
+				}
+				if ($insAt -lt 0) { $insAt = 0 }
+				if ($insAt -gt $lines.Count) { $insAt = $lines.Count }
+				$newLine = "`t`t`t<${pName}>$($extraProps[$pName])</${pName}>"
+				$before = @()
+				if ($insAt -gt 0) { $before = @($lines[0..($insAt - 1)]) }
+				$after = @()
+				if ($insAt -lt $lines.Count) { $after = @($lines[$insAt..($lines.Count - 1)]) }
+				$lines = @($before) + @($newLine) + @($after)
+			}
+			$newBlock = $lines -join $nl
+			$objContent = $objContent.Substring(0, $propsMatch.Groups[1].Index) + $newBlock + $objContent.Substring($propsMatch.Groups[1].Index + $propsMatch.Groups[1].Length)
 		}
 	}
 

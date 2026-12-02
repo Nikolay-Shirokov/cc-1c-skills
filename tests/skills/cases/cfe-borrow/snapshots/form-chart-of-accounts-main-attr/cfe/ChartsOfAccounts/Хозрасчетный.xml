@@ -36,10 +36,10 @@
 			<Name>Хозрасчетный</Name>
 			<Comment/>
 			<ExtendedConfigurationObject>UUID-016</ExtendedConfigurationObject>
-			<CodeLength>9</CodeLength>
-			<DescriptionLength>25</DescriptionLength>
 			<ExtDimensionTypes>ChartOfCharacteristicTypes.ВидыСубконто</ExtDimensionTypes>
 			<MaxExtDimensionCount>1</MaxExtDimensionCount>
+			<CodeLength>9</CodeLength>
+			<DescriptionLength>25</DescriptionLength>
 		</Properties>
 		<ChildObjects>
 			<Attribute uuid="UUID-017">

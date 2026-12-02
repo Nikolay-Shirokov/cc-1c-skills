@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-borrow v1.68 — Borrow objects from configuration into extension (CFE)
+# cfe-borrow v1.69 — Borrow objects from configuration into extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -2649,9 +2649,19 @@ def main():
         insert_attrs = [a for a in src_attrs if a["Name"] not in existing_child_names]
         insert_ts = [t for t in src_ts if t["Name"] not in existing_child_names]
 
-        # Оболочка уже наследует кодовые свойства. main-attribute добавляет их ниже из extra_props
-        # в порядке XSD; убираем из оболочки, чтобы не получить DescriptionLength/Hierarchical после них.
-        obj_content = re.sub(r'(?m)^\t\t\t<(CodeLength|CodeType|CodeAllowedLength)>[^<]*</\1>\r?\n', '', obj_content)
+        # Оболочка уже наследует кодовые свойства. Дополнительные свойства main-attribute
+        # вставляем в их канонические позиции по порядку свойств источника — иначе повторный
+        # проход кладёт CodeLength перед уже существующими Hierarchical/DescriptionLength.
+        src_order = []
+        src_order_file = os.path.join(cfg_dir, dir_name, f"{obj_name}.xml")
+        if os.path.isfile(src_order_file):
+            try:
+                ord_root = etree.parse(src_order_file).getroot()
+                ord_props = ord_root.xpath("*/*[local-name()='Properties']")
+                if ord_props:
+                    src_order = [etree.QName(c.tag).localname for c in ord_props[0] if isinstance(c.tag, str)]
+            except Exception:
+                pass
 
         # Узлы заимствуемого содержимого: (тег, XML). Место каждому — по канону вида при вставке
         content_parts = []
@@ -2666,14 +2676,35 @@ def main():
         # own ExtendedConfigurationObject; a global replace would push object props inside every <Attribute>.
         if extra_props:
             m_props = re.search(r'(?s)<Properties>(.*?)</Properties>', obj_content)
-            obj_props_block = m_props.group(1) if m_props else ""
-            props_xml = ""
-            for p_name, p_val in extra_props.items():
-                if f"<{p_name}>" in obj_props_block:
-                    continue
-                props_xml += f"\r\n\t\t\t<{p_name}>{p_val}</{p_name}>"
-            if props_xml:
-                obj_content = obj_content.replace("</ExtendedConfigurationObject>", f"</ExtendedConfigurationObject>{props_xml}", 1)
+            if m_props:
+                block = m_props.group(1)
+                nl = "\r\n" if "\r\n" in block else "\n"
+                lines = block.split(nl)
+                missing = []
+                for p_name in src_order:
+                    if p_name in extra_props and f"<{p_name}>" not in block:
+                        missing.append(p_name)
+                for p_name in extra_props:
+                    if p_name not in missing and f"<{p_name}>" not in block:
+                        missing.append(p_name)
+                for p_name in missing:
+                    p_idx = src_order.index(p_name) if p_name in src_order else -1
+                    ins_at = len(lines) - 1
+                    if p_idx >= 0:
+                        for i, line in enumerate(lines):
+                            mm = re.match(r'^\t\t\t<(?:\w+:)?([A-Za-z][A-Za-z0-9]*)>', line)
+                            if not mm:
+                                continue
+                            ch_idx = src_order.index(mm.group(1)) if mm.group(1) in src_order else -1
+                            if ch_idx > p_idx:
+                                ins_at = i
+                                break
+                    if ins_at < 0:
+                        ins_at = 0
+                    if ins_at > len(lines):
+                        ins_at = len(lines)
+                    lines.insert(ins_at, f"\t\t\t<{p_name}>{extra_props[p_name]}</{p_name}>")
+                obj_content = obj_content[:m_props.start(1)] + nl.join(lines) + obj_content[m_props.end(1):]
 
         # Добавить заимствованное содержимое в ChildObjects объекта (там уже может лежать <Form>)
         for part_tag, part_xml in content_parts:

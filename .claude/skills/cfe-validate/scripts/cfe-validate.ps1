@@ -1,4 +1,4 @@
-﻿# cfe-validate v1.38 — Validate 1C configuration extension structure (CFE)
+﻿# cfe-validate v1.39 — Validate 1C configuration extension structure (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -2705,6 +2705,8 @@ if (-not $script:stopped -and $childObjNode -and $propsNode) {
 # Платформа: «Для заимствованного объекта конфигурации, имеющего собственные предопределенные
 # элементы, отключать контролируемость данного свойства недопустимо». Нужны PropertyState
 # Predefined=Extended и явные кодовые свойства источника; PropertyState появился в 2.19.
+# Только Catalog/ПВХ: у планов счетов/видов расчёта состав предопределённых и свойства кода
+# другие — их проверка будет отдельной.
 if ($versionRank -ge 219 -and $childObjNode) {
 	$check21Count = 0
 	$check21Ok = $true
@@ -2727,7 +2729,8 @@ if ($versionRank -ge 219 -and $childObjNode) {
 		$c21El = $c21Map["$c21Type.$c21Name"]
 		if (-not $c21El) { continue }
 		$c21States = Get-MdPropStates $c21El
-		$c21Shown = if ($c21States.Contains('Predefined')) { $c21States['Predefined'] } else { '(missing)' }
+		$c21StateKey = @($c21States.Keys | Where-Object { $_ -ieq 'Predefined' })[0]
+		$c21Shown = if ($c21StateKey) { $c21States[$c21StateKey] } else { '(missing)' }
 		if ($c21Shown -cne 'Extended') {
 			Report-Error "21. $c21Type.${c21Name}: Ext/Predefined.xml is present, but <xr:PropertyState> for Predefined is $c21Shown (expected Extended) — the platform refuses to apply the extension («… отключать контролируемость данного свойства недопустимо»). Run /meta-edit add-predefined"
 			$check21Ok = $false
@@ -2740,7 +2743,7 @@ if ($versionRank -ge 219 -and $childObjNode) {
 			if (-not $c21PropNode -or -not $c21PropNode.InnerText.Trim()) { $c21Missing += $c21Prop }
 		}
 		if ($c21Missing.Count -gt 0) {
-			Report-Error "21. $c21Type.${c21Name}: Ext/Predefined.xml is present, but Properties does not declare $($c21Missing -join ', ') — re-borrow with /cfe-borrow"
+			Report-Error "21. $c21Type.${c21Name}: Ext/Predefined.xml is present, but Properties does not declare $($c21Missing -join ', ') — declare the source values with /meta-edit modify-property"
 			$check21Ok = $false
 		}
 		$c21PdDoc = New-Object System.Xml.XmlDocument

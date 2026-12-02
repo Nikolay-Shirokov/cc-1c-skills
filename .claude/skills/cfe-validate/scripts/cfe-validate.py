@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-validate v1.38 — Validate 1C configuration extension structure (CFE)
+# cfe-validate v1.39 — Validate 1C configuration extension structure (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates extension Configuration.xml: root, InternalInfo, extension properties, ChildObjects, borrowed objects."""
 import sys, os, argparse, re
@@ -2733,6 +2733,8 @@ def main():
     # Платформа: «Для заимствованного объекта конфигурации, имеющего собственные предопределенные
     # элементы, отключать контролируемость данного свойства недопустимо». Нужны PropertyState
     # Predefined=Extended и явные кодовые свойства источника; PropertyState появился в 2.19.
+    # Только Catalog/ПВХ: у планов счетов/видов расчёта состав предопределённых и свойства кода
+    # другие — их проверка будет отдельной.
     if version_rank >= 219 and child_obj_node is not None:
         check21_count = 0
         check21_ok = True
@@ -2776,7 +2778,7 @@ def main():
                 if not c21_pn or not (c21_pn[0].text or '').strip():
                     c21_missing.append(c21_p)
             if c21_missing:
-                r.error(f"21. {c21_type}.{c21_name}: Ext/Predefined.xml is present, but Properties does not declare {', '.join(c21_missing)} — re-borrow with /cfe-borrow")
+                r.error(f"21. {c21_type}.{c21_name}: Ext/Predefined.xml is present, but Properties does not declare {', '.join(c21_missing)} — declare the source values with /meta-edit modify-property")
                 check21_ok = False
             try:
                 c21_pd_root = etree.parse(c21_pd_file).getroot()
