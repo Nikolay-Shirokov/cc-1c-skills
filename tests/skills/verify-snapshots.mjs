@@ -157,17 +157,40 @@ function resolveScript(relPath, runtime) {
   return full;
 }
 
+function caseTimeoutMs(caseData) {
+  const v = caseData && caseData.timeoutMs;
+  return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : 60_000;
+}
+
+function stepTimeoutMs(step, caseData) {
+  const v = step && step.timeoutMs;
+  return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : caseTimeoutMs(caseData);
+}
+
 function execSkill(runtime, scriptRelPath, args, timeout = 60_000, cwd = REPO_ROOT) {
   const scriptPath = resolveScript(scriptRelPath, runtime);
-  if (runtime === 'python') {
-    return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
-      encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd,
-    });
+  try {
+    if (runtime === 'python') {
+      return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
+        encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd,
+      });
+    }
+    return execFileSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath, ...args
+    ], { encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd });
+  } catch (e) {
+    if (e.killed || e.signal === 'SIGTERM') {
+      const err = new Error(`timed out after ${timeout} ms`);
+      err.status = e.status;
+      err.signal = e.signal;
+      err.stdout = e.stdout;
+      err.stderr = e.stderr;
+      err.timedOut = true;
+      throw err;
+    }
+    throw e;
   }
-  return execFileSync('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', scriptPath, ...args
-  ], { encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd });
 }
 
 // ─── Dependency resolution ──────────────────────────────────────────────────
@@ -625,7 +648,7 @@ function buildSkillArgs(skillConfig, caseData, workDir, inputFile, runtime) {
 
 // ─── Execute preRun steps ───────────────────────────────────────────────────
 
-function runPreSteps(preRun, workDir, runtime, log) {
+function runPreSteps(preRun, workDir, runtime, log, caseData) {
   if (!preRun) return;
   for (const step of preRun) {
     // writeFile step — записать произвольный файл в workDir перед запуском скрипта
@@ -683,7 +706,7 @@ function runPreSteps(preRun, workDir, runtime, log) {
       // cwd: "{workDir}" — шаг запускается из рабочего каталога, чтобы относительные
       // пути в его args (напр. -OutputPath Template.xml) легли в фикстуру, а не в репозиторий.
       const preCwd = step.cwd === '{workDir}' ? workDir : REPO_ROOT;
-      execSkill(runtime, step.script, preArgs, 60_000, preCwd);
+      execSkill(runtime, step.script, preArgs, stepTimeoutMs(step, caseData), preCwd);
       log(`preRun: ${stepName}`, true);
     } catch (e) {
       log(`preRun: ${stepName}`, false, e.stderr || e.message);
@@ -1071,7 +1094,7 @@ async function verifyCase(skillName, caseName, skillConfig, caseData, opts) {
 
     // ── Step 3: preRun steps ──
     try {
-      runPreSteps(caseData.preRun, workDir, opts.runtime, log);
+      runPreSteps(caseData.preRun, workDir, opts.runtime, log, caseData);
     } catch (e) {
       result.errors.push(e.message);
       return result;
@@ -1092,7 +1115,7 @@ async function verifyCase(skillName, caseName, skillConfig, caseData, opts) {
     try {
       const { args } = buildSkillArgs(skillConfig, caseData, workDir, inputFile, opts.runtime);
       const mainCwd = (caseData.cwd || skillConfig.cwd) === 'workDir' ? workDir : REPO_ROOT;
-      const output = execSkill(opts.runtime, skillConfig.script, args, 60_000, mainCwd);
+      const output = execSkill(opts.runtime, skillConfig.script, args, caseTimeoutMs(caseData), mainCwd);
       const lastLine = output.trim().split('\n').pop();
       if (caseData.expectError) {
         log(skillName, false, 'expected non-zero exit but got success');

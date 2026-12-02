@@ -214,29 +214,58 @@ function resolveExecCwd(cwd, workDir) {
   return undefined;
 }
 
-function execSkillRaw(runtime, scriptPath, args, cwd) {
+function caseTimeoutMs(caseData) {
+  const v = caseData && caseData.timeoutMs;
+  return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : 60_000;
+}
+
+function stepTimeoutMs(step, caseData) {
+  const v = step && step.timeoutMs;
+  return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : caseTimeoutMs(caseData);
+}
+
+function isTimeout(error) {
+  return !!(error && (error.killed || error.signal === 'SIGTERM'));
+}
+
+function timeoutError(error, timeoutMs) {
+  const err = new Error(`timed out after ${timeoutMs} ms`);
+  err.status = error.status ?? null;
+  err.signal = error.signal;
+  err.stdout = error.stdout;
+  err.stderr = error.stderr;
+  err.timedOut = true;
+  return err;
+}
+
+function execSkillRaw(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
   const execCwd = cwd || REPO_ROOT;
-  if (runtime === 'python') {
-    return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
+  try {
+    if (runtime === 'python') {
+      return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: execCwd,
+      });
+    }
+    // PowerShell
+    return execFileSync(process.env.POWERSHELL || 'powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath, ...args
+    ], {
       encoding: 'utf8',
-      timeout: 60_000,
+      timeout: timeoutMs,
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: execCwd,
     });
+  } catch (e) {
+    if (isTimeout(e)) throw timeoutError(e, timeoutMs);
+    throw e;
   }
-  // PowerShell
-  return execFileSync(process.env.POWERSHELL || 'powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', scriptPath, ...args
-  ], {
-    encoding: 'utf8',
-    timeout: 60_000,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    cwd: execCwd,
-  });
 }
 
-function execSkillAsync(runtime, scriptPath, args, cwd) {
+function execSkillAsync(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
   return new Promise((resolve, reject) => {
     const execCwd = cwd || REPO_ROOT;
     const cmd = runtime === 'python'
@@ -245,11 +274,11 @@ function execSkillAsync(runtime, scriptPath, args, cwd) {
 
     const child = execFile(cmd[0], cmd[1], {
       encoding: 'utf8',
-      timeout: 60_000,
+      timeout: timeoutMs,
       cwd: execCwd,
     }, (error, stdout, stderr) => {
       if (error) {
-        const err = new Error(error.message);
+        const err = isTimeout(error) ? timeoutError(error, timeoutMs) : new Error(error.message);
         err.status = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 1 : (error.code ?? 1);
         err.stdout = stdout || '';
         err.stderr = stderr || '';
@@ -913,7 +942,7 @@ function runPostValidation(postValidate, caseData, workDir, runtime) {
   const script = resolveScript(postValidate.script, runtime);
   const args = [postValidate.flag, targetPath];
   try {
-    execSkillRaw(runtime, script, args);
+    execSkillRaw(runtime, script, args, undefined, caseTimeoutMs(caseData));
     return null; // validation passed
   } catch (e) {
     const detail = e.stderr?.trim() || e.stdout?.trim() || e.message;
@@ -928,7 +957,7 @@ async function runPostValidationAsync(postValidate, caseData, workDir, runtime) 
   const script = resolveScript(postValidate.script, runtime);
   const args = [postValidate.flag, targetPath];
   try {
-    await execSkillAsync(runtime, script, args);
+    await execSkillAsync(runtime, script, args, undefined, caseTimeoutMs(caseData));
     return null;
   } catch (e) {
     const detail = e.stderr?.trim() || e.stdout?.trim() || e.message;
@@ -1050,7 +1079,7 @@ async function runCaseAsync(testCase, opts) {
         }
         try {
           const preCwd = step.cwd === '{workDir}' ? workDir : undefined;
-          await execSkillAsync(opts.runtime, preScript, preArgs, preCwd);
+          await execSkillAsync(opts.runtime, preScript, preArgs, preCwd, stepTimeoutMs(step, caseData));
         } catch (e) {
           throw new Error(`preRun step "${step.script}" failed: ${e.stderr || e.message}`);
         }
@@ -1071,15 +1100,16 @@ async function runCaseAsync(testCase, opts) {
 
     // Execute
     const { scriptPath, args } = buildArgs(skillConfig, caseData, workDir, inputFile, opts.runtime);
-    let stdout = '', stderr = '', exitCode = 0;
+    let stdout = '', stderr = '', exitCode = 0, execError = null;
     const execT0 = performance.now();
     try {
       const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-      ({ stdout, stderr } = await execSkillAsync(opts.runtime, scriptPath, args, execCwd));
+      ({ stdout, stderr } = await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData)));
     } catch (e) {
       exitCode = e.status ?? 1;
       stdout = e.stdout || '';
       stderr = e.stderr || '';
+      if (e.timedOut) execError = e.message;
     }
     const execMs = performance.now() - execT0;
 
@@ -1096,7 +1126,7 @@ async function runCaseAsync(testCase, opts) {
       }
     } else {
       if (exitCode !== 0) {
-        errors.push(`exitCode=${exitCode}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
+        errors.push(`exitCode=${exitCode}${execError ? ` (${execError})` : ''}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
       }
       if (caseData.expect?.files) {
         for (const f of caseData.expect.files) {
@@ -1195,9 +1225,9 @@ async function runCaseAsync(testCase, opts) {
         const before = snapshotWorkDirBytes(workDir);
         try {
           const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-          await execSkillAsync(opts.runtime, scriptPath, args, execCwd);
+          await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData));
         } catch (e) {
-          errors.push(`Idempotency rerun failed: exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`);
+          errors.push(`Idempotency rerun failed: ${e.timedOut ? e.message : `exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`}`);
         }
         if (errors.length === 0) {
           const after = snapshotWorkDirBytes(workDir);
@@ -1297,7 +1327,7 @@ function runCase(testCase, opts) {
         }
         try {
           const preCwd = step.cwd === '{workDir}' ? workDir : undefined;
-          execSkillRaw(opts.runtime, preScript, preArgs, preCwd);
+          execSkillRaw(opts.runtime, preScript, preArgs, preCwd, stepTimeoutMs(step, caseData));
         } catch (e) {
           throw new Error(`preRun step "${step.script}" failed: ${e.stderr || e.message}`);
         }
@@ -1316,16 +1346,17 @@ function runCase(testCase, opts) {
 
     // 4. Build CLI args and execute
     const { scriptPath, args } = buildArgs(skillConfig, caseData, workDir, inputFile, opts.runtime);
-    let stdout = '', stderr = '', exitCode = 0;
+    let stdout = '', stderr = '', exitCode = 0, execError = null;
 
     const execT0 = performance.now();
     try {
       const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-      stdout = execSkillRaw(opts.runtime, scriptPath, args, execCwd);
+      stdout = execSkillRaw(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData));
     } catch (e) {
       exitCode = e.status ?? 1;
       stdout = e.stdout || '';
       stderr = e.stderr || '';
+      if (e.timedOut) execError = e.message;
     }
     const execMs = performance.now() - execT0;
 
@@ -1348,7 +1379,7 @@ function runCase(testCase, opts) {
     } else {
       // Positive case — expect success
       if (exitCode !== 0) {
-        errors.push(`exitCode=${exitCode}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
+        errors.push(`exitCode=${exitCode}${execError ? ` (${execError})` : ''}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
       }
 
       // expect.files
@@ -1455,9 +1486,9 @@ function runCase(testCase, opts) {
         const before = snapshotWorkDirBytes(workDir);
         try {
           const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-          execSkillRaw(opts.runtime, scriptPath, args, execCwd);
+          execSkillRaw(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData));
         } catch (e) {
-          errors.push(`Idempotency rerun failed: exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`);
+          errors.push(`Idempotency rerun failed: ${e.timedOut ? e.message : `exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`}`);
         }
         if (errors.length === 0) {
           const after = snapshotWorkDirBytes(workDir);

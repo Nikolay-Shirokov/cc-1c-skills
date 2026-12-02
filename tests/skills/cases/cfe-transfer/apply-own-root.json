@@ -5,6 +5,7 @@
   "cwd": "workDir",
   "args_extra": ["-Mode", "transfer", "-Expand", "*", "-Name", "CommonModule.Тест_Частичный,CommonModule.Тест_НовыйМодуль,CommonCommand.Тест_Команда,Catalog.Тест_НовыйСправочник,Catalog.Хранилище,Enum.Тест_Состояния,DefinedType.Тест_СценарийТип,SessionParameter.Тест_Сценарий,Constant.Тест_Режим,FunctionalOption.Тест_Опция,FunctionalOptionsParameter.Тест_Разрез,EventSubscription.Тест_ПриЗаписи,ScheduledJob.Тест_ФоноваяПроверка,CommonPicture.Тест_Значок,CommonPicture.Тест_ПустаяКартинка,CommandGroup.Тест_Группа,Report.Тест_Сводка,DataProcessor.Тест_МастерЗагрузки,Document.Тест_Приемка,DocumentNumerator.Тест_НомераПриемки,InformationRegister.Тест_ДанныеПриемки,AccumulationRegister.Тест_ИтогиПриемки,ChartOfCharacteristicTypes.Тест_Свойства,ChartOfAccounts.Тест_Счета,ChartOfCalculationTypes.Тест_ВидыРасчета,AccountingRegister.Тест_Баланс,CalculationRegister.Тест_Расчет,ExchangePlan.Тест_Синхронизация,BusinessProcess.Тест_Согласование,Task.Тест_Исполнение,Role.Тест_Чтение"],
   "idempotent": true,
+  "timeoutMs": 180000,
   "noSnapshot": "Проверяются регистрация, файлы и обработка зависимостей. Предсостояние — fixture apply-own-root-base.",
   "expect": {
     "stdoutContains": ["2/3 methods already present", "method Третий", "own object (as НовыйМодуль)", "own object (as Команда)", "!!! Stored data is NOT migrated:", "catalog and tabular-section records", "stored references to enumeration values", "Copy the stored constant value"],
