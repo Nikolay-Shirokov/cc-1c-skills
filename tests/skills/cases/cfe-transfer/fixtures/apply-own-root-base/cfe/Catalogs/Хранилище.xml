@@ -22,12 +22,19 @@
 				<xr:TypeId>46ee4f57-e26b-41ee-ad5e-0a70c5bea924</xr:TypeId>
 				<xr:ValueId>98026e0c-3208-4e8a-ab72-740dcc4bdff7</xr:ValueId>
 			</xr:GeneratedType>
+			<xr:PropertyState>
+				<xr:Property>Predefined</xr:Property>
+				<xr:State>Extended</xr:State>
+			</xr:PropertyState>
 		</InternalInfo>
 		<Properties>
 			<ObjectBelonging>Adopted</ObjectBelonging>
 			<Name>Хранилище</Name>
 			<Comment/>
 			<ExtendedConfigurationObject>1cc00967-64ec-4db5-882e-cca534c51bbf</ExtendedConfigurationObject>
+			<CodeLength>9</CodeLength>
+			<CodeType>String</CodeType>
+			<CodeAllowedLength>Variable</CodeAllowedLength>
 		</Properties>
 		<ChildObjects>
 			<Attribute uuid="f902fbe3-be75-41bf-a88b-73f5530c6037">
