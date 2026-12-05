@@ -299,7 +299,11 @@ function createWorkspace(fixturePath, readOnly) {
     // Use fixture path directly without copying (for large external dirs)
     return { path: fixturePath, readOnly: true };
   }
-  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'skill-test-')));
+  const rawTmp = mkdtempSync(join(tmpdir(), 'skill-test-'));
+  // Windows: TEMP может быть 8.3-коротким (NSHIRO~1), а Resolve-Path/abspath ребёнка даёт
+  // длинный — нормализуем для сверки путей в expect. На POSIX не трогаем: /tmp → /private/tmp
+  // меняет поведение навыков, которые считают пути (db-run/secure-command-line).
+  const tmp = process.platform === 'win32' ? realpathSync.native(rawTmp) : rawTmp;
   if (fixturePath) {
     copyTreeSync(fixturePath, tmp);
   }
