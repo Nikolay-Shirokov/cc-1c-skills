@@ -17,11 +17,17 @@
         "path": "XDTO.xml",
         "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\" version=\"2.17\"><XDTOPackage uuid=\"22222222-2222-2222-2222-222222222222\"><InternalInfo/><Properties><Name>Пакет</Name><Namespace>urn:test</Namespace></Properties><ChildObjects/></XDTOPackage></MetaDataObject>"
       }
+    },
+    {
+      "writeFile": {
+        "path": "XDTO/Ext/Package.bin",
+        "content": "stub"
+      }
     }
   ],
   "cwd": "workDir",
   "params": { "objectPath": "Configuration.xml|cfe/Configuration.xml|Subsystem.xml|XDTO.xml" },
-  "noSnapshot": "проверка только читает и печатает — эталон зафиксировал бы выход cf-init/cfe-init, а не проверяемого навыка; проверяется stdout",
+  "noSnapshot": "проверка только читает и печатает — эталон зафиксировал бы выход cf-init/cfe-init, а не проверяемого навыка; XDTO/Ext/Package.bin — заглушка, meta-validate её не читает; проверяется stdout",
   "expect": {
     "stdoutContains": [
       "[WARN]  1. Wrong validator: this is a configuration root — use /cf-validate instead; only the basic structure was checked here",
