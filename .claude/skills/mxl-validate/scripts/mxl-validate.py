@@ -330,9 +330,19 @@ def main():
             if idx > max_row_index:
                 max_row_index = idx
 
+    all_rows_empty = len(row_nodes) > 0
+    for ri in row_nodes:
+        row_node = ri.find(f'{{{NS_D}}}row')
+        empty_node = row_node.find(f'{{{NS_D}}}empty') if row_node is not None else None
+        if empty_node is None or (empty_node.text or '').strip() != 'true':
+            all_rows_empty = False
+            break
+    is_empty_doc = doc_height == 0 and all_rows_empty
     expected_min_height = max_row_index + 1
     if doc_height >= expected_min_height:
         r.ok(f'height ({doc_height}) >= max row index + 1 ({expected_min_height}), rowsItem count={len(row_nodes)}')
+    elif is_empty_doc:
+        r.ok('height (0) with an empty row placeholder — empty document')
     else:
         r.error(f'height={doc_height} but max row index={max_row_index} (need at least {expected_min_height})')
 

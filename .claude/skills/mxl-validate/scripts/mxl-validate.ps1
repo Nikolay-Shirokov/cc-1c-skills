@@ -313,9 +313,18 @@ foreach ($ri in $rowNodes) {
 	}
 }
 
+$allRowsEmpty = $rowNodes.Count -gt 0
+foreach ($ri in $rowNodes) {
+	$rowNode = $ri.SelectSingleNode("d:row", $nsMgr)
+	$emptyNode = if ($rowNode) { $rowNode.SelectSingleNode("d:empty", $nsMgr) } else { $null }
+	if (-not $emptyNode -or $emptyNode.InnerText.Trim() -ne 'true') { $allRowsEmpty = $false; break }
+}
+$isEmptyDoc = ($docHeight -eq 0 -and $allRowsEmpty)
 $expectedMinHeight = $maxRowIndex + 1
 if ($docHeight -ge $expectedMinHeight) {
 	Report-OK "height ($docHeight) >= max row index + 1 ($expectedMinHeight), rowsItem count=$($rowNodes.Count)"
+} elseif ($isEmptyDoc) {
+	Report-OK "height (0) with an empty row placeholder — empty document"
 } else {
 	Report-Error "height=$docHeight but max row index=$maxRowIndex (need at least $expectedMinHeight)"
 }
