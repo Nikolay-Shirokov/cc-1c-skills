@@ -1,0 +1,20 @@
+{
+  "name": "xdto-validate: чужой корень в Package.bin — hint указывает на bin",
+  "setup": "none",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "XDTOPackages/Пакет/Ext/Package.bin",
+        "content": "<Form xmlns=\"http://v8.1c.ru/8.3/xcf/logform\"/>"
+      }
+    }
+  ],
+  "params": { "packagePath": "XDTOPackages/Пакет" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "[ERROR] 1. Wrong validator: this is a managed form — use /form-validate \"{workDir}{pathSep}XDTOPackages{pathSep}Пакет{pathSep}Ext{pathSep}Package.bin\""
+    ]
+  }
+}

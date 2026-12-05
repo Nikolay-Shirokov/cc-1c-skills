@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# form-validate v1.44 — Validate 1C managed form
+# form-validate v1.45 — Validate 1C managed form
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -1372,7 +1372,7 @@ def main():
     output_lines.append(f"=== Validation: Form.{form_name} ===")
     output_lines.append("")
 
-    foreign_hint = foreign_validator_hint(root, context_path)
+    foreign_hint = foreign_validator_hint(root, form_path)
     if foreign_hint is not None and foreign_hint["skill"] != "form-validate":
         report_error(foreign_hint["error"])
         checks = ok_count + errors + warnings

@@ -400,7 +400,8 @@ function buildArgs(skillConfig, caseData, workDir, inputFilePath, runtime) {
           }
           args.push(join(workDir, ''));
         } else if (String(wpVal).includes('|') &&
-          (caseData.cwd === 'workDir' || (typeof caseData.cwd === 'string' && caseData.cwd.startsWith('workDir/')))) {
+          ((caseData.cwd || skillConfig.cwd) === 'workDir' ||
+            (typeof (caseData.cwd || skillConfig.cwd) === 'string' && (caseData.cwd || skillConfig.cwd).startsWith('workDir/')))) {
           // Batch: paths must stay relative so the child resolves them against its cwd.
           // Joining the whole pipe string would make only the first path absolute.
           args.push(substPlaceholders(String(wpVal), workDir));

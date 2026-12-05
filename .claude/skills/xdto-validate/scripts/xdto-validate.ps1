@@ -1,4 +1,4 @@
-﻿# xdto-validate v1.9 — Validate a 1C XDTO package
+﻿# xdto-validate v1.10 — Validate a 1C XDTO package
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -222,7 +222,7 @@ try {
 }
 $pkg = $doc.DocumentElement
 if ($pkg.get_LocalName() -ne "package") {
-	$hint = Get-ForeignValidatorHint $pkg $PackagePath
+	$hint = Get-ForeignValidatorHint $pkg $binPath
 	if ($hint -and $hint.Skill -ne "xdto-validate") {
 		Report-Error $hint.Error
 	} else {

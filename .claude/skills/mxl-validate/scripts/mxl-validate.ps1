@@ -1,4 +1,4 @@
-﻿# mxl-validate v1.14 — Validate 1C spreadsheet
+﻿# mxl-validate v1.15 — Validate 1C spreadsheet
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -246,7 +246,7 @@ if ($Detailed) { Write-Header }
 # template-add пишут в парной форме <SpreadsheetDocument>; обе формы платформа принимает.
 $mxlNs = "http://v8.1c.ru/8.2/data/spreadsheet"
 $mxlDocNs = "http://v8.1c.ru/spreadsheet/document"
-$isMxlRoot = (($root.LocalName -ceq "document") -and ($root.NamespaceURI -eq $mxlNs)) -or (($root.LocalName -ceq "SpreadsheetDocument") -and ($root.NamespaceURI -eq $mxlDocNs))
+$isMxlRoot = (($root.LocalName -ceq "document") -and ($root.NamespaceURI -ceq $mxlNs)) -or (($root.LocalName -ceq "SpreadsheetDocument") -and ($root.NamespaceURI -ceq $mxlDocNs))
 if (-not $isMxlRoot) {
 	$mxlHint = Get-ForeignValidatorHint $root $resolvedPath
 	if ($mxlHint) {
@@ -259,6 +259,23 @@ if (-not $isMxlRoot) {
 	Write-Host "=== Result: $errors errors, $warnings warnings ($checks checks) ==="
 	if ($errors -gt 0) { exit 1 }
 	exit 0
+}
+
+# Legacy <SpreadsheetDocument> принимаем только пустым (scaffold template-add).
+# С содержимым проверки его не читают (они про namespace data/spreadsheet) — лучше отказать,
+# чем напечатать ложный OK.
+if (($root.LocalName -ceq "SpreadsheetDocument")) {
+	$legacyHasContent = $false
+	foreach ($c in $root.ChildNodes) {
+		if ($c.NodeType -eq 'Element') { $legacyHasContent = $true; break }
+	}
+	if ($legacyHasContent) {
+		Report-Error "1. Legacy <SpreadsheetDocument> root has content — re-save it as the canonical <document>; only an empty legacy scaffold is accepted — file: `"$resolvedPath`""
+		$checks = $script:okCount + $errors + $warnings
+		Write-Host ""
+		Write-Host "=== Result: $errors errors, $warnings warnings ($checks checks) ==="
+		exit 1
+	}
 }
 
 # --- Collect palettes ---
@@ -318,9 +335,9 @@ $allRowsEmpty = $rowNodes.Count -gt 0
 foreach ($ri in $rowNodes) {
 	$rowNode = $ri.SelectSingleNode("d:row", $nsMgr)
 	$emptyNode = if ($rowNode) { $rowNode.SelectSingleNode("d:empty", $nsMgr) } else { $null }
-	if (-not $emptyNode -or $emptyNode.InnerText.Trim() -ne 'true') { $allRowsEmpty = $false; break }
+	if (-not $emptyNode -or $emptyNode.InnerText.Trim() -cne 'true') { $allRowsEmpty = $false; break }
 }
-$isEmptyDoc = ($docHeight -eq 0 -and $allRowsEmpty)
+$isEmptyDoc = ($docHeight -eq 0 -and $allRowsEmpty -and $maxRowIndex -le 0)
 $expectedMinHeight = $maxRowIndex + 1
 if ($docHeight -ge $expectedMinHeight) {
 	Report-OK "height ($docHeight) >= max row index + 1 ($expectedMinHeight), rowsItem count=$($rowNodes.Count)"

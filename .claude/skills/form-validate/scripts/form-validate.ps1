@@ -1,4 +1,4 @@
-﻿# form-validate v1.44 — Validate 1C managed form
+﻿# form-validate v1.45 — Validate 1C managed form
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -57,10 +57,12 @@ if ($ModulePath -and -not (Test-Path -LiteralPath $ModulePath -PathType Leaf)) {
 }
 $formModulePath = if ($ModulePath) { $ModulePath } else { Join-Path (Split-Path $contextPath -Parent) "Form/Module.bsl" }
 
+$resolvedFormPath = (Resolve-Path $FormPath).ProviderPath
+
 $xmlDoc = New-Object System.Xml.XmlDocument
 $xmlDoc.PreserveWhitespace = $false
 try {
-	$xmlDoc.Load((Resolve-Path $FormPath).ProviderPath)
+	$xmlDoc.Load($resolvedFormPath)
 } catch {
 	Write-Host "[ERROR] XML parse error: $($_.Exception.Message)"
 	Write-Host ""
@@ -279,7 +281,7 @@ if ($parentDir) {
 
 if ($Detailed) { Write-Header }
 
-$foreignHint = Get-ForeignValidatorHint $root $contextPath
+$foreignHint = Get-ForeignValidatorHint $root $resolvedFormPath
 if ($foreignHint -and $foreignHint.Skill -ne "form-validate") {
 	Report-Error $foreignHint.Error
 	$checks = $script:okCount + $errors + $warnings

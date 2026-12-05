@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-validate v1.14 — Validate 1C spreadsheet document Template.xml
+# mxl-validate v1.15 — Validate 1C spreadsheet document Template.xml
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates spreadsheet Template.xml: height, palette refs, column/row indices, areas, merges."""
 import sys, os, re, argparse
@@ -291,6 +291,16 @@ def main():
         print("\n".join(r.lines))
         sys.exit(1)
 
+    # Legacy <SpreadsheetDocument> принимаем только пустым (scaffold template-add).
+    # С содержимым проверки его не читают (они про namespace data/spreadsheet) — лучше отказать,
+    # чем напечатать ложный OK.
+    if root_q.localname == "SpreadsheetDocument" and any(isinstance(c.tag, str) for c in root):
+        r.error(f'1. Legacy <SpreadsheetDocument> root has content — re-save it as the canonical <document>; only an empty legacy scaffold is accepted — file: "{resolved_path}"')
+        r.lines.append('')
+        r.lines.append(f"=== Result: {r.errors} errors, {r.warnings} warnings ({r.ok_count + r.errors + r.warnings} checks) ===")
+        print("\n".join(r.lines))
+        sys.exit(1)
+
     # --- Collect palettes ---
     line_nodes = root.findall(f'{{{NS_D}}}line')
     line_count = len(line_nodes)
@@ -338,7 +348,7 @@ def main():
         if empty_node is None or (empty_node.text or '').strip() != 'true':
             all_rows_empty = False
             break
-    is_empty_doc = doc_height == 0 and all_rows_empty
+    is_empty_doc = doc_height == 0 and all_rows_empty and max_row_index <= 0
     expected_min_height = max_row_index + 1
     if doc_height >= expected_min_height:
         r.ok(f'height ({doc_height}) >= max row index + 1 ({expected_min_height}), rowsItem count={len(row_nodes)}')

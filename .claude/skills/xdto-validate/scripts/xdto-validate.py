@@ -1,4 +1,4 @@
-# xdto-validate v1.9 — Validate a 1C XDTO package (Python port)
+# xdto-validate v1.10 — Validate a 1C XDTO package (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import os
@@ -270,7 +270,7 @@ except Exception as e:  # noqa: BLE001
 
 pkg = doc.getroot()
 if local(pkg) != "package":
-    hint = foreign_validator_hint(pkg, package_path)
+    hint = foreign_validator_hint(pkg, bin_path)
     if hint is not None and hint["skill"] != "xdto-validate":
         report_error(hint["error"])
     else:
