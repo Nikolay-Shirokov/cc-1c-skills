@@ -1,6 +1,7 @@
-# meta-validate v1.49 — Validate 1C metadata object structure (Python port)
+# meta-validate v1.50 — Validate 1C metadata object structure (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
+import hashlib
 import io
 import os
 import re
@@ -74,7 +75,8 @@ if len(path_list) > 1:
         if out_file:
             base, ext = os.path.splitext(out_file)
             obj_leaf = os.path.splitext(os.path.basename(single_path))[0]
-            child_out = f"{base}_{obj_leaf}{ext}"
+            path_hash = hashlib.sha1(single_path.encode("utf-8")).hexdigest()[:8]
+            child_out = f"{base}_{obj_leaf}_{path_hash}{ext}"
             argv += ["-OutFile", child_out]
         sys.argv = argv
         rc = 0
@@ -288,7 +290,7 @@ def find_dump_anchor(start_dir):
 # Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
 # тело копируется во все *-validate без изменений. Возвращает None, если корень не распознан
 # или неоднозначен (Configuration без маркеров или с обоими наборами).
-def foreign_validator_hint(root):
+def foreign_validator_hint(root, path=None):
     """Возвращает подсказку валидатора для чужого корня или None."""
     if root is None or not isinstance(root.tag, str):
         return None
@@ -355,11 +357,12 @@ def foreign_validator_hint(root):
         family, skill = root_hints[root_name.lower()]
     else:
         return None
+    invoke = f'use /{skill} "{path}"' if path else f'use /{skill}'
     return {
         "family": family,
         "skill": skill,
-        "error": f"1. Wrong validator: this is {family} — use /{skill} instead",
-        "warning": f"1. Wrong validator: this is {family} — use /{skill} instead; only the basic structure was checked here",
+        "error": f"1. Wrong validator: this is {family} — {invoke}",
+        "warning": f"1. Wrong validator: this is {family} — {invoke}; only the basic structure was checked here",
     }
 
 
@@ -697,7 +700,7 @@ try:
 except Exception as e:
     out_line("=== Validation: (parse failed) ===")
     out_line("")
-    report_error(f"1. XML parse failed: {e}")
+    report_error(f'1. XML parse failed: {e} — file: "{resolved_path}"')
     finalize()
     sys.exit(1)
 
@@ -708,12 +711,12 @@ root = tree.getroot()
 check1_ok = True
 
 if local_name(root) != "MetaDataObject":
-    foreign_hint = foreign_validator_hint(root)
+    foreign_hint = foreign_validator_hint(root, resolved_path)
     if foreign_hint is not None:
         report_error(foreign_hint["error"])
         finalize()
         sys.exit(1)
-    report_error(f"1. Root element is '{local_name(root)}', expected 'MetaDataObject'")
+    report_error(f"1. Root element is '{local_name(root)}', expected 'MetaDataObject' — file: \"{resolved_path}\"")
     finalize()
     sys.exit(1)
 
@@ -746,7 +749,7 @@ for child in root:
         child_elements.append(child)
 
 if len(child_elements) == 0:
-    report_error("1. No metadata type element found inside MetaDataObject")
+    report_error(f'1. No metadata type element found inside MetaDataObject — file: "{resolved_path}"')
     finalize()
     sys.exit(1)
 elif len(child_elements) > 1:
@@ -758,12 +761,12 @@ type_node = child_elements[0]
 md_type = local_name(type_node)
 
 if md_type not in valid_types and md_type not in structural_only_types and md_type not in nested_descriptor_types and md_type not in partial_validator_types:
-    gate_hint = foreign_validator_hint(root)
+    gate_hint = foreign_validator_hint(root, resolved_path)
     if gate_hint is not None and gate_hint["skill"] != "meta-validate":
         report_error(gate_hint["error"])
         finalize()
         sys.exit(1)
-    report_error(f"1. Unrecognized metadata type: {md_type}")
+    report_error(f'1. Unrecognized metadata type: {md_type} — file: "{resolved_path}"')
     finalize()
     sys.exit(1)
 
@@ -1004,11 +1007,11 @@ if md_type in structural_only_types or md_type in partial_validator_types:
     check4()
     check26()
     if md_type in partial_validator_types:
-        partial_hint = foreign_validator_hint(root)
+        partial_hint = foreign_validator_hint(root, resolved_path)
         if partial_hint is not None:
             report_warn(partial_hint["warning"])
         elif md_type == "Configuration":
-            report_warn("1. Wrong validator: this is a configuration root — use /cf-validate for a base configuration or /cfe-validate for an extension instead; only the basic structure was checked here")
+            report_warn(f'1. Wrong validator: this is a configuration root — use /cf-validate "{resolved_path}" for a base configuration or /cfe-validate "{resolved_path}" for an extension; only the basic structure was checked here')
     finalize()
     sys.exit(1 if errors > 0 else 0)
 

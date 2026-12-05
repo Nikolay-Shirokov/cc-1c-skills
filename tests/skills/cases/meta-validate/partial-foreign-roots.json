@@ -6,10 +6,10 @@
   "noSnapshot": "фикстура статична и собрана навыками (cf-init/cfe-init/subsystem-compile/xdto-compile); meta-validate только читает и печатает — проверяется stdout",
   "expect": {
     "stdoutContains": [
-      "[WARN]  1. Wrong validator: this is a configuration root — use /cf-validate instead; only the basic structure was checked here",
-      "[WARN]  1. Wrong validator: this is a configuration extension root — use /cfe-validate instead; only the basic structure was checked here",
-      "[WARN]  1. Wrong validator: this is a subsystem — use /subsystem-validate instead; only the basic structure was checked here",
-      "[WARN]  1. Wrong validator: this is an XDTO package — use /xdto-validate instead; only the basic structure was checked here",
+      "[WARN]  1. Wrong validator: this is a configuration root — use /cf-validate \"{workDir}{pathSep}Configuration.xml\"; only the basic structure was checked here",
+      "[WARN]  1. Wrong validator: this is a configuration extension root — use /cfe-validate \"{workDir}{pathSep}cfe{pathSep}Configuration.xml\"; only the basic structure was checked here",
+      "[WARN]  1. Wrong validator: this is a subsystem — use /subsystem-validate \"{workDir}{pathSep}Subsystems{pathSep}Тестовая.xml\"; only the basic structure was checked here",
+      "[WARN]  1. Wrong validator: this is an XDTO package — use /xdto-validate \"{workDir}{pathSep}XDTOPackages{pathSep}Пакет.xml\"; only the basic structure was checked here",
       "=== Batch: 4 objects, 0 passed, 0 failed, 4 partial (wrong validator) ==="
     ]
   }

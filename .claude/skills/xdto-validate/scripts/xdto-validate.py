@@ -1,4 +1,4 @@
-# xdto-validate v1.8 — Validate a 1C XDTO package (Python port)
+# xdto-validate v1.9 — Validate a 1C XDTO package (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import os
@@ -91,7 +91,7 @@ def report_warn(msg):
 # Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
 # тело копируется во все *-validate без изменений. Возвращает None, если корень не распознан
 # или неоднозначен (Configuration без маркеров или с обоими наборами).
-def foreign_validator_hint(root):
+def foreign_validator_hint(root, path=None):
     """Возвращает подсказку валидатора для чужого корня или None."""
     if root is None or not isinstance(root.tag, str):
         return None
@@ -158,11 +158,12 @@ def foreign_validator_hint(root):
         family, skill = root_hints[root_name.lower()]
     else:
         return None
+    invoke = f'use /{skill} "{path}"' if path else f'use /{skill}'
     return {
         "family": family,
         "skill": skill,
-        "error": f"1. Wrong validator: this is {family} — use /{skill} instead",
-        "warning": f"1. Wrong validator: this is {family} — use /{skill} instead; only the basic structure was checked here",
+        "error": f"1. Wrong validator: this is {family} — {invoke}",
+        "warning": f"1. Wrong validator: this is {family} — {invoke}; only the basic structure was checked here",
     }
 
 
@@ -204,7 +205,7 @@ if not bin_path:
             candidate = c
     if candidate:
         try:
-            hint = foreign_validator_hint(etree.parse(candidate).getroot())
+            hint = foreign_validator_hint(etree.parse(candidate).getroot(), candidate)
             if hint is not None and hint["skill"] != "xdto-validate":
                 print(f"[ERROR] {hint['error']}")
                 sys.exit(1)
@@ -269,7 +270,7 @@ except Exception as e:  # noqa: BLE001
 
 pkg = doc.getroot()
 if local(pkg) != "package":
-    hint = foreign_validator_hint(pkg)
+    hint = foreign_validator_hint(pkg, package_path)
     if hint is not None and hint["skill"] != "xdto-validate":
         report_error(hint["error"])
     else:

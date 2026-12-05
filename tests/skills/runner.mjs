@@ -4,7 +4,7 @@
 
 import { execFileSync, execFile } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, unlinkSync, readFileSync, writeFileSync,
-         readdirSync, statSync, copyFileSync, chmodSync } from 'fs';
+         readdirSync, statSync, copyFileSync, chmodSync, realpathSync } from 'fs';
 import { createHash } from 'crypto';
 import { join, resolve, dirname, relative, basename, extname } from 'path';
 import { tmpdir, cpus } from 'os';
@@ -299,7 +299,7 @@ function createWorkspace(fixturePath, readOnly) {
     // Use fixture path directly without copying (for large external dirs)
     return { path: fixturePath, readOnly: true };
   }
-  const tmp = mkdtempSync(join(tmpdir(), 'skill-test-'));
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'skill-test-')));
   if (fixturePath) {
     copyTreeSync(fixturePath, tmp);
   }
@@ -327,7 +327,9 @@ function cleanupWorkspace(ws) {
 // выбор платформы пришлось бы писать двумя копиями под osOnly.
 function substPlaceholders(s, workDir) {
   const fakePath = join(workDir, process.platform === 'win32' ? 'fake.cmd' : 'fake.sh');
-  return s.replaceAll('{workDir}', workDir).replaceAll('{fakePlatform}', fakePath).replaceAll('{repoRoot}', REPO_ROOT);
+  const pathSep = process.platform === 'win32' ? '\\' : '/';
+  return s.replaceAll('{workDir}', workDir).replaceAll('{pathSep}', pathSep)
+    .replaceAll('{fakePlatform}', fakePath).replaceAll('{repoRoot}', REPO_ROOT);
 }
 
 function substDeep(value, workDir) {
@@ -397,6 +399,11 @@ function buildArgs(skillConfig, caseData, workDir, inputFilePath, runtime) {
             break;
           }
           args.push(join(workDir, ''));
+        } else if (String(wpVal).includes('|') &&
+          (caseData.cwd === 'workDir' || (typeof caseData.cwd === 'string' && caseData.cwd.startsWith('workDir/')))) {
+          // Batch: paths must stay relative so the child resolves them against its cwd.
+          // Joining the whole pipe string would make only the first path absolute.
+          args.push(substPlaceholders(String(wpVal), workDir));
         } else {
           args.push(join(workDir, wpVal));
         }

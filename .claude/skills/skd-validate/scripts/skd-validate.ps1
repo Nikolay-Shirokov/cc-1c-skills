@@ -1,4 +1,4 @@
-﻿# skd-validate v1.10 — Validate 1C DCS structure
+﻿# skd-validate v1.11 — Validate 1C DCS structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -110,7 +110,7 @@ $finalize = {
 # Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
 # тело копируется во все *-validate без изменений. Возвращает $null, если корень не распознан
 # или неоднозначен (Configuration без маркеров или с обоими наборами).
-function Get-ForeignValidatorHint($Root) {
+function Get-ForeignValidatorHint($Root, $Path) {
 	if (-not $Root) { return $null }
 	$mdNs = "http://v8.1c.ru/8.3/MDClasses"
 	$mxNs = "http://v8.1c.ru/8.2/data/spreadsheet"
@@ -141,15 +141,15 @@ function Get-ForeignValidatorHint($Root) {
 		if ($typeName -eq "Configuration") {
 			$props = $null
 			foreach ($c in $typeNodes[0].ChildNodes) {
-				if ($c.NodeType -eq 'Element' -and $c.LocalName -eq "Properties" -and $c.NamespaceURI -eq $mdNs) { $props = $c; break }
+				if ($c.NodeType -eq 'Element' -and $c.LocalName -ceq "Properties" -and $c.NamespaceURI -eq $mdNs) { $props = $c; break }
 			}
 			$hasExt = $false
 			$hasBase = $false
 			if ($props) {
 				foreach ($p in $props.ChildNodes) {
 					if ($p.NodeType -ne 'Element') { continue }
-					if ($p.LocalName -eq "ObjectBelonging" -or $p.LocalName -eq "ConfigurationExtensionPurpose") { $hasExt = $true }
-					if ($p.LocalName -eq "CompatibilityMode" -or $p.LocalName -eq "DataLockControlMode" -or $p.LocalName -eq "ObjectAutonumerationMode") { $hasBase = $true }
+					if ($p.LocalName -ceq "ObjectBelonging" -or $p.LocalName -ceq "ConfigurationExtensionPurpose") { $hasExt = $true }
+					if ($p.LocalName -ceq "CompatibilityMode" -or $p.LocalName -ceq "DataLockControlMode" -or $p.LocalName -ceq "ObjectAutonumerationMode") { $hasBase = $true }
 				}
 			}
 			if ($hasExt -and -not $hasBase) { $family = "a configuration extension root"; $skill = "cfe-validate" }
@@ -171,11 +171,12 @@ function Get-ForeignValidatorHint($Root) {
 	} else {
 		return $null
 	}
+	$invoke = if ($Path) { "use /$skill `"$Path`"" } else { "use /$skill" }
 	return [pscustomobject]@{
 		Family  = $family
 		Skill   = $skill
-		Error   = "1. Wrong validator: this is $family — use /$skill instead"
-		Warning = "1. Wrong validator: this is $family — use /$skill instead; only the basic structure was checked here"
+		Error   = "1. Wrong validator: this is $family — $invoke"
+		Warning = "1. Wrong validator: this is $family — $invoke; only the basic structure was checked here"
 	}
 }
 
@@ -217,7 +218,7 @@ $ns.AddNamespace("dcsat", "http://v8.1c.ru/8.1/data-composition-system/area-temp
 
 $root = $xmlDoc.DocumentElement
 
-$foreignHint = Get-ForeignValidatorHint $root
+$foreignHint = Get-ForeignValidatorHint $root $resolvedPath
 if ($foreignHint -and $foreignHint.Skill -ne "skd-validate") {
 	Report-Error $foreignHint.Error
 	& $finalize

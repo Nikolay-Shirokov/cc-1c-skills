@@ -11,7 +11,7 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "[ERROR] 1. Wrong validator: this is a configuration extension root — use /cfe-validate instead"
+      "[ERROR] 1. Wrong validator: this is a configuration extension root — use /cfe-validate \"{workDir}{pathSep}Configuration.xml\""
     ]
   }
 }

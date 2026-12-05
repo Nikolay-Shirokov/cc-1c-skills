@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# role-validate v1.11 — Validate 1C role Rights.xml structure
+# role-validate v1.12 — Validate 1C role Rights.xml structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates role Rights.xml: root element, global flags, objects, rights, RLS, templates."""
 import sys, os, argparse, re
@@ -366,7 +366,7 @@ def ext_body_owner(body_path):
 # Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
 # тело копируется во все *-validate без изменений. Возвращает None, если корень не распознан
 # или неоднозначен (Configuration без маркеров или с обоими наборами).
-def foreign_validator_hint(root):
+def foreign_validator_hint(root, path=None):
     """Возвращает подсказку валидатора для чужого корня или None."""
     if root is None or not isinstance(root.tag, str):
         return None
@@ -433,11 +433,12 @@ def foreign_validator_hint(root):
         family, skill = root_hints[root_name.lower()]
     else:
         return None
+    invoke = f'use /{skill} "{path}"' if path else f'use /{skill}'
     return {
         "family": family,
         "skill": skill,
-        "error": f"1. Wrong validator: this is {family} — use /{skill} instead",
-        "warning": f"1. Wrong validator: this is {family} — use /{skill} instead; only the basic structure was checked here",
+        "error": f"1. Wrong validator: this is {family} — {invoke}",
+        "warning": f"1. Wrong validator: this is {family} — {invoke}; only the basic structure was checked here",
     }
 
 
@@ -540,7 +541,7 @@ def main():
     root_local = etree.QName(root.tag).localname
     root_ns = etree.QName(root.tag).namespace or ''
 
-    foreign_hint = foreign_validator_hint(root)
+    foreign_hint = foreign_validator_hint(root, resolved_path)
     if foreign_hint is not None and foreign_hint["skill"] != "role-validate":
         report_error(foreign_hint["error"])
         checks = ok_count + errors + warnings

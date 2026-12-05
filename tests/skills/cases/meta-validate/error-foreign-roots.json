@@ -12,9 +12,9 @@
   "noSnapshot": "проверка только читает и печатает — проверяется stdout",
   "expect": {
     "stdoutContains": [
-      "[ERROR] 1. Wrong validator: this is a managed form — use /form-validate instead",
-      "[ERROR] 1. Wrong validator: this is a role — use /role-validate instead",
-      "[ERROR] 1. Wrong validator: this is a spreadsheet document — use /mxl-validate instead",
+      "[ERROR] 1. Wrong validator: this is a managed form — use /form-validate \"{workDir}{pathSep}Form.xml\"",
+      "[ERROR] 1. Wrong validator: this is a role — use /role-validate \"{workDir}{pathSep}Rights.xml\"",
+      "[ERROR] 1. Wrong validator: this is a spreadsheet document — use /mxl-validate \"{workDir}{pathSep}doc.xml\"",
       "=== Batch: 3 objects, 0 passed, 3 failed ==="
     ]
   }

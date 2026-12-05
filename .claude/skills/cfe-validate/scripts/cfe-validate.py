@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-validate v1.40 — Validate 1C configuration extension structure (CFE)
+# cfe-validate v1.41 — Validate 1C configuration extension structure (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates extension Configuration.xml: root, InternalInfo, extension properties, ChildObjects, borrowed objects."""
 import sys, os, argparse, re
@@ -338,7 +338,7 @@ def root_version(xml_path):
 # Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
 # тело копируется во все *-validate без изменений. Возвращает None, если корень не распознан
 # или неоднозначен (Configuration без маркеров или с обоими наборами).
-def foreign_validator_hint(root):
+def foreign_validator_hint(root, path=None):
     """Возвращает подсказку валидатора для чужого корня или None."""
     if root is None or not isinstance(root.tag, str):
         return None
@@ -405,11 +405,12 @@ def foreign_validator_hint(root):
         family, skill = root_hints[root_name.lower()]
     else:
         return None
+    invoke = f'use /{skill} "{path}"' if path else f'use /{skill}'
     return {
         "family": family,
         "skill": skill,
-        "error": f"1. Wrong validator: this is {family} — use /{skill} instead",
-        "warning": f"1. Wrong validator: this is {family} — use /{skill} instead; only the basic structure was checked here",
+        "error": f"1. Wrong validator: this is {family} — {invoke}",
+        "warning": f"1. Wrong validator: this is {family} — {invoke}; only the basic structure was checked here",
     }
 
 
@@ -523,7 +524,7 @@ def main():
 
     root = xml_doc.getroot()
 
-    foreign_hint = foreign_validator_hint(root)
+    foreign_hint = foreign_validator_hint(root, resolved_path)
     if foreign_hint is not None and foreign_hint["skill"] != "cfe-validate":
         r.error(foreign_hint["error"])
         r.finalize(out_file)

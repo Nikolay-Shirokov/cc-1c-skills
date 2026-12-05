@@ -1,4 +1,4 @@
-﻿# meta-validate v1.49 — Validate 1C metadata object structure
+﻿# meta-validate v1.50 — Validate 1C metadata object structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -31,7 +31,10 @@ if ($pathList.Count -gt 1) {
 			$dir = Split-Path $OutFile
 			if (-not $dir) { $dir = "." }
 			$objLeaf = [System.IO.Path]::GetFileNameWithoutExtension($singlePath)
-			$callArgs.OutFile = Join-Path $dir "$baseName`_$objLeaf$ext"
+			$sha1 = [System.Security.Cryptography.SHA1]::Create()
+			try { $hashBytes = $sha1.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($singlePath)) } finally { $sha1.Dispose() }
+			$pathHash = -join ($hashBytes[0..3] | ForEach-Object { $_.ToString("x2") })
+			$callArgs.OutFile = Join-Path $dir "$baseName`_$objLeaf`_$pathHash$ext"
 		}
 		$childLines = & $PSCommandPath @callArgs 6>&1 | ForEach-Object { $_.ToString() }
 		$childExit = $LASTEXITCODE
@@ -229,7 +232,7 @@ function Find-DumpAnchor([string]$startDir) {
 # Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
 # тело копируется во все *-validate без изменений. Возвращает $null, если корень не распознан
 # или неоднозначен (Configuration без маркеров или с обоими наборами).
-function Get-ForeignValidatorHint($Root) {
+function Get-ForeignValidatorHint($Root, $Path) {
 	if (-not $Root) { return $null }
 	$mdNs = "http://v8.1c.ru/8.3/MDClasses"
 	$mxNs = "http://v8.1c.ru/8.2/data/spreadsheet"
@@ -260,15 +263,15 @@ function Get-ForeignValidatorHint($Root) {
 		if ($typeName -eq "Configuration") {
 			$props = $null
 			foreach ($c in $typeNodes[0].ChildNodes) {
-				if ($c.NodeType -eq 'Element' -and $c.LocalName -eq "Properties" -and $c.NamespaceURI -eq $mdNs) { $props = $c; break }
+				if ($c.NodeType -eq 'Element' -and $c.LocalName -ceq "Properties" -and $c.NamespaceURI -eq $mdNs) { $props = $c; break }
 			}
 			$hasExt = $false
 			$hasBase = $false
 			if ($props) {
 				foreach ($p in $props.ChildNodes) {
 					if ($p.NodeType -ne 'Element') { continue }
-					if ($p.LocalName -eq "ObjectBelonging" -or $p.LocalName -eq "ConfigurationExtensionPurpose") { $hasExt = $true }
-					if ($p.LocalName -eq "CompatibilityMode" -or $p.LocalName -eq "DataLockControlMode" -or $p.LocalName -eq "ObjectAutonumerationMode") { $hasBase = $true }
+					if ($p.LocalName -ceq "ObjectBelonging" -or $p.LocalName -ceq "ConfigurationExtensionPurpose") { $hasExt = $true }
+					if ($p.LocalName -ceq "CompatibilityMode" -or $p.LocalName -ceq "DataLockControlMode" -or $p.LocalName -ceq "ObjectAutonumerationMode") { $hasBase = $true }
 				}
 			}
 			if ($hasExt -and -not $hasBase) { $family = "a configuration extension root"; $skill = "cfe-validate" }
@@ -290,11 +293,12 @@ function Get-ForeignValidatorHint($Root) {
 	} else {
 		return $null
 	}
+	$invoke = if ($Path) { "use /$skill `"$Path`"" } else { "use /$skill" }
 	return [pscustomobject]@{
 		Family  = $family
 		Skill   = $skill
-		Error   = "1. Wrong validator: this is $family — use /$skill instead"
-		Warning = "1. Wrong validator: this is $family — use /$skill instead; only the basic structure was checked here"
+		Error   = "1. Wrong validator: this is $family — $invoke"
+		Warning = "1. Wrong validator: this is $family — $invoke; only the basic structure was checked here"
 	}
 }
 
@@ -594,7 +598,7 @@ try {
 } catch {
 	Out-Line "=== Validation: (parse failed) ==="
 	Out-Line ""
-	Report-Error "1. XML parse failed: $($_.Exception.Message)"
+	Report-Error "1. XML parse failed: $($_.Exception.Message) — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 }
@@ -617,13 +621,13 @@ $check1Ok = $true
 
 # Root must be MetaDataObject
 if ($root.LocalName -ne "MetaDataObject") {
-	$foreignHint = Get-ForeignValidatorHint $root
+	$foreignHint = Get-ForeignValidatorHint $root $resolvedPath
 	if ($foreignHint) {
 		Report-Error $foreignHint.Error
 		& $finalize
 		exit 1
 	}
-	Report-Error "1. Root element is '$($root.LocalName)', expected 'MetaDataObject'"
+	Report-Error "1. Root element is '$($root.LocalName)', expected 'MetaDataObject' — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 }
@@ -658,7 +662,7 @@ foreach ($child in $root.ChildNodes) {
 }
 
 if ($childElements.Count -eq 0) {
-	Report-Error "1. No metadata type element found inside MetaDataObject"
+	Report-Error "1. No metadata type element found inside MetaDataObject — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 } elseif ($childElements.Count -gt 1) {
@@ -670,13 +674,13 @@ $typeNode = $childElements[0]
 $mdType = $typeNode.LocalName
 
 if (($validTypes -notcontains $mdType) -and ($structuralOnlyTypes -notcontains $mdType) -and ($nestedDescriptorTypes -notcontains $mdType) -and ($partialValidatorTypes -notcontains $mdType)) {
-	$gateHint = Get-ForeignValidatorHint $root
+	$gateHint = Get-ForeignValidatorHint $root $resolvedPath
 	if ($gateHint -and $gateHint.Skill -ne "meta-validate") {
 		Report-Error $gateHint.Error
 		& $finalize
 		exit 1
 	}
-	Report-Error "1. Unrecognized metadata type: $mdType"
+	Report-Error "1. Unrecognized metadata type: $mdType — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 }
@@ -920,11 +924,11 @@ if (($structuralOnlyTypes -contains $mdType) -or ($partialValidatorTypes -contai
 	& $check4
 	& $check26
 	if ($partialValidatorTypes -contains $mdType) {
-		$partialHint = Get-ForeignValidatorHint $root
+		$partialHint = Get-ForeignValidatorHint $root $resolvedPath
 		if ($partialHint) {
 			Report-Warn $partialHint.Warning
 		} elseif ($mdType -eq "Configuration") {
-			Report-Warn "1. Wrong validator: this is a configuration root — use /cf-validate for a base configuration or /cfe-validate for an extension instead; only the basic structure was checked here"
+			Report-Warn "1. Wrong validator: this is a configuration root — use /cf-validate `"$resolvedPath`" for a base configuration or /cfe-validate `"$resolvedPath`" for an extension; only the basic structure was checked here"
 		}
 	}
 	& $finalize

@@ -9,7 +9,7 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "[ERROR] 1. Root element is 'foo', expected 'document' in namespace http://v8.1c.ru/8.2/data/spreadsheet"
+      "[ERROR] 1. Root element is 'foo', expected 'document' in namespace http://v8.1c.ru/8.2/data/spreadsheet — file: \"{workDir}{pathSep}Foo.xml\""
     ]
   }
 }

@@ -8,6 +8,6 @@
   "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
   "expectError": true,
   "expect": {
-    "stdoutContains": ["[ERROR] 1. Wrong validator: this is a metadata object — use /meta-validate instead"]
+    "stdoutContains": ["[ERROR] 1. Wrong validator: this is a metadata object — use /meta-validate \"{workDir}{pathSep}Catalog.xml\""]
   }
 }

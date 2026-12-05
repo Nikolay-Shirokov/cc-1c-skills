@@ -5,6 +5,6 @@
   "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
   "expectError": true,
   "expect": {
-    "stdoutContains": ["[ERROR] 1. Wrong validator: this is a configuration root — use /cf-validate instead"]
+    "stdoutContains": ["[ERROR] 1. Wrong validator: this is a configuration root — use /cf-validate \"{workDir}{pathSep}Configuration.xml\""]
   }
 }

@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-validate v1.13 — Validate 1C spreadsheet document Template.xml
+# mxl-validate v1.14 — Validate 1C spreadsheet document Template.xml
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates spreadsheet Template.xml: height, palette refs, column/row indices, areas, merges."""
 import sys, os, re, argparse
@@ -119,7 +119,7 @@ def format_xml_parse_error(path, exception):
 # Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
 # тело копируется во все *-validate без изменений. Возвращает None, если корень не распознан
 # или неоднозначен (Configuration без маркеров или с обоими наборами).
-def foreign_validator_hint(root):
+def foreign_validator_hint(root, path=None):
     """Возвращает подсказку валидатора для чужого корня или None."""
     if root is None or not isinstance(root.tag, str):
         return None
@@ -186,11 +186,12 @@ def foreign_validator_hint(root):
         family, skill = root_hints[root_name.lower()]
     else:
         return None
+    invoke = f'use /{skill} "{path}"' if path else f'use /{skill}'
     return {
         "family": family,
         "skill": skill,
-        "error": f"1. Wrong validator: this is {family} — use /{skill} instead",
-        "warning": f"1. Wrong validator: this is {family} — use /{skill} instead; only the basic structure was checked here",
+        "error": f"1. Wrong validator: this is {family} — {invoke}",
+        "warning": f"1. Wrong validator: this is {family} — {invoke}; only the basic structure was checked here",
     }
 
 
@@ -280,11 +281,11 @@ def main():
         root_q.localname == "SpreadsheetDocument" and (root_q.namespace or "") == "http://v8.1c.ru/spreadsheet/document"
     )
     if not is_mxl_root:
-        mxl_hint = foreign_validator_hint(root)
+        mxl_hint = foreign_validator_hint(root, resolved_path)
         if mxl_hint is not None:
             r.error(mxl_hint["error"])
         else:
-            r.error(f"1. Root element is '{etree.QName(root.tag).localname}', expected 'document' in namespace {NS_D}")
+            r.error(f"1. Root element is '{etree.QName(root.tag).localname}', expected 'document' in namespace {NS_D} — file: \"{resolved_path}\"")
         r.lines.append('')
         r.lines.append(f"=== Result: {r.errors} errors, {r.warnings} warnings ({r.ok_count + r.errors + r.warnings} checks) ===")
         print("\n".join(r.lines))
