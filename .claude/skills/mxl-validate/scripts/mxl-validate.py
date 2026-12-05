@@ -125,6 +125,7 @@ def foreign_validator_hint(root):
         return None
     md_ns = "http://v8.1c.ru/8.3/MDClasses"
     mx_ns = "http://v8.1c.ru/8.2/data/spreadsheet"
+    mx_doc_ns = "http://v8.1c.ru/spreadsheet/document"
     type_hints = {
         "externaldataprocessor": ("an external data processor", "epf-validate"),
         "externalreport": ("an external report", "erf-validate"),
@@ -179,9 +180,7 @@ def foreign_validator_hint(root):
             family, skill = type_hints[tn]
         else:
             family, skill = "a metadata object", "meta-validate"
-    elif root_name == "document":
-        if root_ns != mx_ns:
-            return None
+    elif (root_name == "document" and root_ns == mx_ns) or (root_name == "SpreadsheetDocument" and root_ns == mx_doc_ns):
         family, skill = "a spreadsheet document", "mxl-validate"
     elif root_name.lower() in root_hints:
         family, skill = root_hints[root_name.lower()]
@@ -274,9 +273,13 @@ def main():
     r.lines.append(f'=== Validation: Template.{template_display_name} ===')
     r.lines.append('')
 
-    # Корень макета — <document> в пространстве имён табличного документа. Без этой проверки
-    # валидатор принимал любой well-formed XML и печатал Validation OK.
-    if etree.QName(root.tag).localname != "document" or (etree.QName(root.tag).namespace or "") != NS_D:
+    # Корень макета — <document> в пространстве имён табличного документа. Пустые макеты
+    # template-add пишут в парной форме <SpreadsheetDocument>; обе формы платформа принимает.
+    root_q = etree.QName(root.tag)
+    is_mxl_root = (root_q.localname == "document" and (root_q.namespace or "") == NS_D) or (
+        root_q.localname == "SpreadsheetDocument" and (root_q.namespace or "") == "http://v8.1c.ru/spreadsheet/document"
+    )
+    if not is_mxl_root:
         mxl_hint = foreign_validator_hint(root)
         if mxl_hint is not None:
             r.error(mxl_hint["error"])

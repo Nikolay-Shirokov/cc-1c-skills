@@ -118,6 +118,7 @@ function Get-ForeignValidatorHint($Root) {
 	if (-not $Root) { return $null }
 	$mdNs = "http://v8.1c.ru/8.3/MDClasses"
 	$mxNs = "http://v8.1c.ru/8.2/data/spreadsheet"
+	$mxDocNs = "http://v8.1c.ru/spreadsheet/document"
 	$typeHints = @{
 		"ExternalDataProcessor" = @("an external data processor", "epf-validate")
 		"ExternalReport"        = @("an external report", "erf-validate")
@@ -165,8 +166,7 @@ function Get-ForeignValidatorHint($Root) {
 			$family = "a metadata object"
 			$skill = "meta-validate"
 		}
-	} elseif ($rootName -ceq "document") {
-		if ($rootNs -ne $mxNs) { return $null }
+	} elseif ((($rootName -ceq "document") -and ($rootNs -eq $mxNs)) -or (($rootName -ceq "SpreadsheetDocument") -and ($rootNs -eq $mxDocNs))) {
 		$family = "a spreadsheet document"
 		$skill = "mxl-validate"
 	} elseif ($rootHints.ContainsKey($rootName)) {

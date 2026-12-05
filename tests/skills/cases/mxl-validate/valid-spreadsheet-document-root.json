@@ -1,0 +1,9 @@
+{
+  "name": "mxl-validate: корень SpreadsheetDocument (форма template-add) принимается",
+  "setup": "fixture:legacy-root",
+  "params": { "templatePath": "Template.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout",
+  "expect": {
+    "stdoutContains": ["=== Validation OK: Template."]
+  }
+}
