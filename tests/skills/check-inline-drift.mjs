@@ -134,6 +134,12 @@ const FAMILIES = [
     ],
   },
   {
+    name: 'validator routing: foreign_validator_hint', py: 'foreign_validator_hint', ps1: 'Get-ForeignValidatorHint',
+    variants: [
+      { id: 'base', authority: 'meta-validate', consumers: ['cf-validate', 'cfe-validate', 'epf-validate', 'form-validate', 'interface-validate', 'mxl-validate', 'role-validate', 'skd-validate', 'subsystem-validate', 'xdto-validate'] },
+    ],
+  },
+  {
     name: 'find_dump_anchor', py: 'find_dump_anchor', ps1: 'Find-DumpAnchor',
     variants: [
       { id: 'base', authority: 'meta-validate', consumers: ['form-validate', 'interface-validate', 'role-validate', 'skd-validate', 'subsystem-validate'] },

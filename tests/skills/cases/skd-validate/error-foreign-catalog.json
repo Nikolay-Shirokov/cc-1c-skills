@@ -1,0 +1,13 @@
+{
+  "name": "skd-validate: объект метаданных — Wrong validator — /meta-validate, exit 1",
+  "setup": "none",
+  "preRun": [
+    { "writeFile": { "path": "Catalog.xml", "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\" version=\"2.17\"><Catalog uuid=\"33333333-3333-3333-3333-333333333333\"><InternalInfo/><Properties><Name>Товары</Name></Properties><ChildObjects/></Catalog></MetaDataObject>" } }
+  ],
+  "params": { "templatePath": "Catalog.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": ["[ERROR] 1. Wrong validator: this is a metadata object — use /meta-validate instead"]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "cfe-validate: базовая конфигурация — Wrong validator — /cf-validate, exit 1",
+  "setup": "none",
+  "preRun": [
+    {
+      "script": "cf-init/scripts/cf-init",
+      "args": { "-Name": "TestConfig", "-OutputDir": "{workDir}/cfe" }
+    }
+  ],
+  "params": { "extensionPath": "cfe" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "[ERROR] 1. Wrong validator: this is a configuration root — use /cf-validate instead"
+    ]
+  }
+}

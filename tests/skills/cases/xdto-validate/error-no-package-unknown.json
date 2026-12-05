@@ -1,0 +1,14 @@
+{
+  "name": "xdto-validate: произвольный XML без Package.bin — прежняя ошибка, без Wrong validator",
+  "setup": "none",
+  "preRun": [
+    { "writeFile": { "path": "Foo.xml", "content": "<foo/>" } }
+  ],
+  "params": { "packagePath": "Foo.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": ["Ext/Package.bin not found for path:"],
+    "stdoutNotContains": ["Wrong validator"]
+  }
+}

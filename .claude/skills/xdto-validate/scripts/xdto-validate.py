@@ -1,4 +1,4 @@
-# xdto-validate v1.7 — Validate a 1C XDTO package (Python port)
+# xdto-validate v1.8 — Validate a 1C XDTO package (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import os
@@ -88,6 +88,85 @@ def report_warn(msg):
     out_line(f"[WARN]  {msg}")
 
 
+# Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
+# тело копируется во все *-validate без изменений. Возвращает None, если корень не распознан
+# или неоднозначен (Configuration без маркеров или с обоими наборами).
+def foreign_validator_hint(root):
+    """Возвращает подсказку валидатора для чужого корня или None."""
+    if root is None or not isinstance(root.tag, str):
+        return None
+    md_ns = "http://v8.1c.ru/8.3/MDClasses"
+    mx_ns = "http://v8.1c.ru/8.2/data/spreadsheet"
+    type_hints = {
+        "externaldataprocessor": ("an external data processor", "epf-validate"),
+        "externalreport": ("an external report", "erf-validate"),
+        "subsystem": ("a subsystem", "subsystem-validate"),
+        "xdtopackage": ("an XDTO package", "xdto-validate"),
+    }
+    root_hints = {
+        "form": ("a managed form", "form-validate"),
+        "rights": ("a role", "role-validate"),
+        "commandinterface": ("a command interface", "interface-validate"),
+        "datacompositionschema": ("a data composition schema", "skd-validate"),
+    }
+    q = etree.QName(root.tag)
+    root_name = q.localname
+    root_ns = q.namespace or ""
+    family = None
+    skill = None
+    if root_name.lower() == "metadataobject" and root_ns == md_ns:
+        type_nodes = []
+        for c in root:
+            if isinstance(c.tag, str) and (etree.QName(c.tag).namespace or "") == md_ns:
+                type_nodes.append(c)
+        if len(type_nodes) != 1:
+            return None
+        tn = etree.QName(type_nodes[0].tag).localname.lower()
+        if tn == "configuration":
+            props = None
+            for c in type_nodes[0]:
+                if isinstance(c.tag, str) and etree.QName(c.tag).localname == "Properties" and (etree.QName(c.tag).namespace or "") == md_ns:
+                    props = c
+                    break
+            has_ext = False
+            has_base = False
+            if props is not None:
+                for p in props:
+                    if not isinstance(p.tag, str):
+                        continue
+                    ln = etree.QName(p.tag).localname
+                    if ln in ("ObjectBelonging", "ConfigurationExtensionPurpose"):
+                        has_ext = True
+                    if ln in ("CompatibilityMode", "DataLockControlMode", "ObjectAutonumerationMode"):
+                        has_base = True
+            if has_ext and not has_base:
+                family = "a configuration extension root"
+                skill = "cfe-validate"
+            elif has_base and not has_ext:
+                family = "a configuration root"
+                skill = "cf-validate"
+            else:
+                return None
+        elif tn in type_hints:
+            family, skill = type_hints[tn]
+        else:
+            family, skill = "a metadata object", "meta-validate"
+    elif root_name == "document":
+        if root_ns != mx_ns:
+            return None
+        family, skill = "a spreadsheet document", "mxl-validate"
+    elif root_name.lower() in root_hints:
+        family, skill = root_hints[root_name.lower()]
+    else:
+        return None
+    return {
+        "family": family,
+        "skill": skill,
+        "error": f"1. Wrong validator: this is {family} — use /{skill} instead",
+        "warning": f"1. Wrong validator: this is {family} — use /{skill} instead; only the basic structure was checked here",
+    }
+
+
 # ── resolve paths ────────────────────────────────────────────
 
 bin_path = None
@@ -115,6 +194,23 @@ elif os.path.isdir(package_path):
             md_path = m
 
 if not bin_path:
+    candidate = None
+    if md_path and os.path.isfile(md_path):
+        candidate = md_path
+    elif package_path.endswith(".xml") and os.path.isfile(package_path):
+        candidate = package_path
+    elif os.path.isdir(package_path):
+        c = os.path.join(package_path, "Configuration.xml")
+        if os.path.isfile(c):
+            candidate = c
+    if candidate:
+        try:
+            hint = foreign_validator_hint(etree.parse(candidate).getroot())
+            if hint is not None and hint["skill"] != "xdto-validate":
+                print(f"[ERROR] {hint['error']}")
+                sys.exit(1)
+        except Exception:
+            pass
     print(f"[ERROR] Ext/Package.bin not found for path: {package_path}")
     sys.exit(1)
 
@@ -174,7 +270,11 @@ except Exception as e:  # noqa: BLE001
 
 pkg = doc.getroot()
 if local(pkg) != "package":
-    report_error(f"Expected root <package>, found <{local(pkg)}>")
+    hint = foreign_validator_hint(pkg)
+    if hint is not None and hint["skill"] != "xdto-validate":
+        report_error(hint["error"])
+    else:
+        report_error(f"Expected root <package>, found <{local(pkg)}>")
     finalize()
     sys.exit(1)
 report_ok("Package.bin: well-formed XML, root <package>")

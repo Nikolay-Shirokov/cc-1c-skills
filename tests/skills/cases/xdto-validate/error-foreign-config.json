@@ -1,0 +1,10 @@
+{
+  "name": "xdto-validate: корень конфигурации — Wrong validator — /cf-validate, exit 1",
+  "setup": "empty-config",
+  "params": { "packagePath": "Configuration.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": ["[ERROR] 1. Wrong validator: this is a configuration root — use /cf-validate instead"]
+  }
+}

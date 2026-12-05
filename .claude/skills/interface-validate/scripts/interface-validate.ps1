@@ -1,4 +1,4 @@
-﻿# interface-validate v1.7 — Validate 1C CommandInterface.xml structure
+﻿# interface-validate v1.8 — Validate 1C CommandInterface.xml structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -126,6 +126,78 @@ function Report-Warn {
 	Out-Line "[WARN]  $msg"
 }
 
+# Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
+# тело копируется во все *-validate без изменений. Возвращает $null, если корень не распознан
+# или неоднозначен (Configuration без маркеров или с обоими наборами).
+function Get-ForeignValidatorHint($Root) {
+	if (-not $Root) { return $null }
+	$mdNs = "http://v8.1c.ru/8.3/MDClasses"
+	$mxNs = "http://v8.1c.ru/8.2/data/spreadsheet"
+	$typeHints = @{
+		"ExternalDataProcessor" = @("an external data processor", "epf-validate")
+		"ExternalReport"        = @("an external report", "erf-validate")
+		"Subsystem"             = @("a subsystem", "subsystem-validate")
+		"XDTOPackage"           = @("an XDTO package", "xdto-validate")
+	}
+	$rootHints = @{
+		"Form"                  = @("a managed form", "form-validate")
+		"Rights"                = @("a role", "role-validate")
+		"CommandInterface"      = @("a command interface", "interface-validate")
+		"DataCompositionSchema" = @("a data composition schema", "skd-validate")
+	}
+	$rootName = $Root.LocalName
+	$rootNs = $Root.NamespaceURI
+	$family = $null
+	$skill = $null
+	if ($rootName -eq "MetaDataObject" -and $rootNs -eq $mdNs) {
+		$typeNodes = @()
+		foreach ($c in $Root.ChildNodes) {
+			if ($c.NodeType -eq 'Element' -and $c.NamespaceURI -eq $mdNs) { $typeNodes += $c }
+		}
+		if ($typeNodes.Count -ne 1) { return $null }
+		$typeName = $typeNodes[0].LocalName
+		if ($typeName -eq "Configuration") {
+			$props = $null
+			foreach ($c in $typeNodes[0].ChildNodes) {
+				if ($c.NodeType -eq 'Element' -and $c.LocalName -eq "Properties" -and $c.NamespaceURI -eq $mdNs) { $props = $c; break }
+			}
+			$hasExt = $false
+			$hasBase = $false
+			if ($props) {
+				foreach ($p in $props.ChildNodes) {
+					if ($p.NodeType -ne 'Element') { continue }
+					if ($p.LocalName -eq "ObjectBelonging" -or $p.LocalName -eq "ConfigurationExtensionPurpose") { $hasExt = $true }
+					if ($p.LocalName -eq "CompatibilityMode" -or $p.LocalName -eq "DataLockControlMode" -or $p.LocalName -eq "ObjectAutonumerationMode") { $hasBase = $true }
+				}
+			}
+			if ($hasExt -and -not $hasBase) { $family = "a configuration extension root"; $skill = "cfe-validate" }
+			elseif ($hasBase -and -not $hasExt) { $family = "a configuration root"; $skill = "cf-validate" }
+			else { return $null }
+		} elseif ($typeHints.ContainsKey($typeName)) {
+			$family = $typeHints[$typeName][0]
+			$skill = $typeHints[$typeName][1]
+		} else {
+			$family = "a metadata object"
+			$skill = "meta-validate"
+		}
+	} elseif ($rootName -ceq "document") {
+		if ($rootNs -ne $mxNs) { return $null }
+		$family = "a spreadsheet document"
+		$skill = "mxl-validate"
+	} elseif ($rootHints.ContainsKey($rootName)) {
+		$family = $rootHints[$rootName][0]
+		$skill = $rootHints[$rootName][1]
+	} else {
+		return $null
+	}
+	return [pscustomobject]@{
+		Family  = $family
+		Skill   = $skill
+		Error   = "1. Wrong validator: this is $family — use /$skill instead"
+		Warning = "1. Wrong validator: this is $family — use /$skill instead; only the basic structure was checked here"
+	}
+}
+
 Out-Line "=== Validation: CommandInterface ($contextName) ==="
 Out-Line ""
 
@@ -149,6 +221,25 @@ try {
 
 if (-not $script:stopped) {
 	$root = $xmlDoc.DocumentElement
+
+	$foreignHint = Get-ForeignValidatorHint $root
+	if ($foreignHint -and $foreignHint.Skill -ne "interface-validate") {
+		Report-Error $foreignHint.Error
+		$checks = $script:okCount + $script:errors + $script:warnings
+		Out-Line ""
+		Out-Line "=== Result: $($script:errors) errors, $($script:warnings) warnings ($checks checks) ==="
+		$result = $script:output.ToString()
+		Write-Host $result
+		if ($OutFile) {
+			if (-not [System.IO.Path]::IsPathRooted($OutFile)) {
+				$OutFile = Join-Path (Get-Location).ProviderPath $OutFile
+			}
+			$utf8Bom = New-Object System.Text.UTF8Encoding($true)
+			[System.IO.File]::WriteAllText($OutFile, $result, $utf8Bom)
+			Write-Host "Written to: $OutFile"
+		}
+		exit 1
+	}
 
 	if ($root.LocalName -ne "CommandInterface") {
 		Report-Error "1. Root element: expected <CommandInterface>, got <$($root.LocalName)>"

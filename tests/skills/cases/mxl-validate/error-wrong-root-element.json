@@ -1,0 +1,15 @@
+{
+  "name": "mxl-validate: произвольный well-formed XML — ошибка корня, а не Validation OK",
+  "setup": "none",
+  "preRun": [
+    { "writeFile": { "path": "Foo.xml", "content": "<foo/>" } }
+  ],
+  "params": { "templatePath": "Foo.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "[ERROR] 1. Root element is 'foo', expected 'document' in namespace http://v8.1c.ru/8.2/data/spreadsheet"
+    ]
+  }
+}

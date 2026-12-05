@@ -1,0 +1,21 @@
+{
+  "name": "meta-validate: чужие корни (Form/Rights/документ MXL) — Wrong validator, exit 1 (batch)",
+  "setup": "none",
+  "preRun": [
+    { "writeFile": { "path": "Form.xml", "content": "<Form xmlns=\"http://v8.1c.ru/8.3/xcf/logform\"/>" } },
+    { "writeFile": { "path": "Rights.xml", "content": "<Rights xmlns=\"http://v8.1c.ru/8.2/roles\"/>" } },
+    { "writeFile": { "path": "doc.xml", "content": "<document xmlns=\"http://v8.1c.ru/8.2/data/spreadsheet\"/>" } }
+  ],
+  "cwd": "workDir",
+  "params": { "objectPath": "Form.xml|Rights.xml|doc.xml" },
+  "expectError": true,
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout",
+  "expect": {
+    "stdoutContains": [
+      "[ERROR] 1. Wrong validator: this is a managed form — use /form-validate instead",
+      "[ERROR] 1. Wrong validator: this is a role — use /role-validate instead",
+      "[ERROR] 1. Wrong validator: this is a spreadsheet document — use /mxl-validate instead",
+      "=== Batch: 3 objects, 0 passed, 3 failed ==="
+    ]
+  }
+}
