@@ -8,20 +8,10 @@ import { tmpdir } from 'os';
 import { join as pathJoin, resolve as pathResolve } from 'path';
 import { pathToFileURL } from 'url';
 import { projectRoot } from '../core/state.mjs';
+import { readProjectConfig } from '../core/project-config.mjs';
 
-/**
- * The project's .v8-project.json (parsed), {} when absent. Re-read only when the file changes — callers
- * on the recording path (every slide, every caption) must not hit the disk and the parser each time.
- */
-let _cfgCache = { mtime: -1, value: {} };
-export function readProjectConfig() {
-  const file = pathJoin(projectRoot, '.v8-project.json');
-  try {
-    const mtime = statSync(file).mtimeMs;
-    if (mtime !== _cfgCache.mtime) _cfgCache = { mtime, value: JSON.parse(readFileSync(file, 'utf8')) || {} };
-  } catch { _cfgCache = { mtime: -1, value: {} }; }
-  return _cfgCache.value;
-}
+// Re-exported for the recording modules; the single parser lives in core/project-config.
+export { readProjectConfig };
 
 /** Resolve ffmpeg binary path. */
 let _autoFfmpeg = null;   // found without an explicit path: probing spawns processes, so once per process

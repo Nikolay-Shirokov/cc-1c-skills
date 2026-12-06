@@ -107,6 +107,7 @@ Commands:
   shot [file]              Take screenshot (default: shot.png)
   stop                     Logout and close browser
   status                   Check session status
+  sessions                 List live browser sessions
   test <dir|file>...       Run regression tests (*.test.mjs); accepts multiple paths
   play <slides.mjs> --out=<file.mp4> [--no-narration] [--music=<preset|file>]
                            Slides video without 1C: blank page, recording + narration
@@ -122,6 +123,11 @@ Options for start and run:
 
 Options for exec:
   --no-record              Skip video recording (record() becomes no-op)
+
+Sessions (start, exec, shot, stop, status):
+  --session=NAME           Named browser session; default: default.
+                           Use one name per parallel task; run \`sessions\` to list live ones.
+                           run and test open their own browser and take no --session.
 
 Global options (any command):
   --no-preserve-clipboard  Don't save/restore OS clipboard around action calls.

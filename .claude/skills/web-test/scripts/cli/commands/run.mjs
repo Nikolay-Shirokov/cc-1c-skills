@@ -1,10 +1,11 @@
 // web-test cli/commands/run v1.5 — autonomous connect → exec → disconnect (no server)
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import { join, resolve } from 'path';
 import * as browser from '../../browser.mjs';
 import { die, readStdin } from '../util.mjs';
-import { executeScript } from '../exec-context.mjs';
+import { executeScript, setErrorShotScope } from '../exec-context.mjs';
+import { resolveStateDir } from '../session-store.mjs';
 import { connectWeb } from '../../engine/web/pages.mjs';
 
 // Exit codes: 0 — ok, 1 — script error, 2 — script hit --timeout (same code as `test --global-timeout`).
@@ -23,6 +24,14 @@ export async function cmdRun(url, fileOrDash, execTimeoutMs, { user, password } 
     else await browser.connect(url, { user, password });
   } catch (e) {
     die(e.message);
+  }
+  // Autonomous mode has no session file: name error shots after this process. A broken project
+  // config must not stop the hot path — fall back to the legacy fixed file with a warning.
+  try {
+    const { stateDir } = resolveStateDir({});
+    setErrorShotScope({ dir: join(stateDir, 'error-shots'), prefix: String(process.pid) });
+  } catch (e) {
+    process.stderr.write(`warning: error screenshots will use the legacy default: ${e.message}\n`);
   }
   const result = await executeScript(code, { timeoutMs: execTimeoutMs });
   // disconnect() bounds every step itself and kills Chromium as the last resort.

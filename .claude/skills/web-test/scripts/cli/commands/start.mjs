@@ -1,15 +1,47 @@
-// web-test cli/commands/start v1.3
+// web-test cli/commands/start v2.0 — claim a named session, connect, serve requests
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import http from 'http';
-import { writeFileSync } from 'fs';
+import { randomBytes } from 'crypto';
 import * as browser from '../../browser.mjs';
-import { out, die } from '../util.mjs';
-import { SESSION_FILE, cleanup } from '../session.mjs';
-import { handleRequest } from '../server.mjs';
+import { out, die, softDeadline } from '../util.mjs';
+import { resolveSessionContext, takeSessionSlot, writeSessionAtomic, releaseSession, SessionBusy } from '../session-store.mjs';
+import { busyMessage } from '../session.mjs';
+import { createHandler } from '../server.mjs';
 import { connectWeb } from '../../engine/web/pages.mjs';
+import { setErrorShotScope } from '../exec-context.mjs';
 
-export async function cmdStart(url, { user, password } = {}, web = null) {
-  if (!url) die('Usage: node src/run.mjs start <url> [--user=<name> [--password=<pwd>]]');
+export async function cmdStart(url, { user, password, session } = {}, web = null) {
+  if (!url) die('Usage: node src/run.mjs start <url> [--session=<name>] [--user=<name> [--password=<pwd>]]');
+
+  let ctx;
+  try {
+    ctx = resolveSessionContext({ flag: session });
+  } catch (e) {
+    die(e.message);
+  }
+
+  const token = randomBytes(16).toString('hex');
+  let slot;
+  try {
+    // Claim before connect: a second start must fail fast, not after 30-60 s of 1C startup.
+    slot = await takeSessionSlot(ctx, { token });
+  } catch (e) {
+    if (e instanceof SessionBusy) die(busyMessage({ ...(e.probe || {}), kind: e.kind }, ctx));
+    die(e.message);
+  }
+
+  let exiting = false;
+  const shutdown = async (code) => {
+    if (exiting) return;
+    exiting = true;
+    await softDeadline(browser.disconnect(), 20000, 'disconnect');
+    releaseSession(ctx, { token });
+    process.exit(code);
+  };
+  process.once('SIGINT', () => { void shutdown(0); });
+  process.once('SIGTERM', () => { void shutdown(0); });
+  // A crash (or a normal exit after /stop) must not leave a handle nobody can use.
+  process.on('exit', () => { releaseSession(ctx, { token }); });
 
   // A startup blocker (no free 1C licence, publication asking for credentials) is a diagnosis,
   // not a crash — connect() already released the seance and closed the browser, so print the
@@ -18,26 +50,39 @@ export async function cmdStart(url, { user, password } = {}, web = null) {
   try {
     state = web ? await connectWeb(url, web) : await browser.connect(url, { user, password });
   } catch (e) {
+    releaseSession(ctx, { token });
     die(e.message);
   }
 
-  const httpServer = http.createServer(handleRequest);
-  httpServer.listen(0, '127.0.0.1', () => {
-    const port = httpServer.address().port;
-    const session = {
-      port,
-      url,
-      pid: process.pid,
-      startedAt: new Date().toISOString()
-    };
-    writeFileSync(SESSION_FILE, JSON.stringify(session, null, 2));
-    // The session file and this reply carry the user, never the password.
-    out({ ok: true, message: 'Browser ready', port, ...(user ? { user } : {}), ...state });
+  setErrorShotScope({ dir: ctx.errorShotDir, prefix: ctx.name });
+
+  const httpServer = http.createServer(createHandler({
+    session: ctx.name,
+    token,
+    onStop: () => releaseSession(ctx, { token }),
+  }));
+  httpServer.on('error', (e) => {
+    void (async () => {
+      await softDeadline(browser.disconnect(), 20000, 'disconnect');
+      releaseSession(ctx, { token });
+      die(e.message);
+    })();
   });
 
-  process.on('SIGINT', async () => {
-    await browser.disconnect();
-    cleanup();
-    process.exit(0);
+  httpServer.listen(0, '127.0.0.1', () => {
+    const port = httpServer.address().port;
+    const record = { ...slot, state: 'ready', port, url, ...(user ? { user } : {}) };
+    try {
+      writeSessionAtomic(ctx.file, record);
+    } catch (e) {
+      void (async () => {
+        await softDeadline(browser.disconnect(), 20000, 'disconnect');
+        releaseSession(ctx, { token });
+        die(e.message);
+      })();
+      return;
+    }
+    // The session file and this reply carry the user, never the password or the token.
+    out({ ok: true, message: 'Browser ready', port, ...(user ? { user } : {}), ...state, session: ctx.name });
   });
 }

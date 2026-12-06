@@ -1,6 +1,6 @@
 // web-test cli/exec-context v1.5 — buildContext + executeScript для run/exec/test
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
-import { readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import * as browser from '../browser.mjs';
@@ -15,16 +15,31 @@ const DEFAULT_ERROR_SHOT_PATH = resolve(__dirname, '..', '..', 'error-shot.png')
 // interactive `exec`/`run` (last error wins, easy to find), wrong for a test run
 // where every test needs its own file inside reportDir. cmdTest overrides this.
 let errorShotDir = null;
+let errorShotPrefix = null;
 let errorShotSeq = 0;
 
+/** `test` contract: one directory, names stay `onec-error-<n>-<slug>.png`. */
 export function setErrorShotDir(dir) {
   errorShotDir = dir;
+  errorShotPrefix = null;
   errorShotSeq = 0;
 }
 
-function nextErrorShotPath(label) {
+/** `start`/`run`: a directory plus an owner prefix, so parallel sessions do not overwrite. */
+export function setErrorShotScope({ dir, prefix } = {}) {
+  errorShotDir = dir || null;
+  errorShotPrefix = prefix || null;
+  errorShotSeq = 0;
+}
+
+export function nextErrorShotPath(label) {
+  const slug = slugify(label || 'shot');
   if (!errorShotDir) return DEFAULT_ERROR_SHOT_PATH;
-  return resolve(errorShotDir, `onec-error-${++errorShotSeq}-${slugify(label || 'shot')}.png`);
+  mkdirSync(errorShotDir, { recursive: true }); // lazy: no directory until an error happens
+  if (errorShotPrefix) {
+    return resolve(errorShotDir, `error-${errorShotPrefix}-${++errorShotSeq}-${slug}.png`);
+  }
+  return resolve(errorShotDir, `onec-error-${++errorShotSeq}-${slug}.png`);
 }
 
 /**

@@ -1,4 +1,4 @@
-// web-test cli/commands/exec v1.0 — send script to running server
+// web-test cli/commands/exec v2.0 — send script to the named session's server
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import http from 'http';
 import { readFileSync } from 'fs';
@@ -7,15 +7,16 @@ import { out, die, readStdin } from '../util.mjs';
 import { loadSession } from '../session.mjs';
 
 export async function cmdExec(fileOrDash, flags = {}) {
-  if (!fileOrDash) die('Usage: node src/run.mjs exec <file|-> [--no-record]');
+  if (!fileOrDash) die('Usage: node src/run.mjs exec <file|-> [--session=<name>] [--no-record]');
 
   const code = fileOrDash === '-'
     ? await readStdin()
     : readFileSync(resolve(fileOrDash), 'utf-8');
 
-  const sess = loadSession();
+  const sess = await loadSession(flags.session);
   const headers = {};
   if (flags.noRecord) headers['x-no-record'] = '1';
+  if (sess.token) headers['x-web-test-token'] = sess.token;
   const timeoutMs = flags.execTimeoutMs ?? 30 * 60 * 1000;
   const result = await new Promise((resolveP, reject) => {
     const req = http.request({
@@ -31,6 +32,9 @@ export async function cmdExec(fileOrDash, flags = {}) {
     req.write(code);
     req.end();
   });
+  if (result.error === 'session-mismatch') {
+    result.hint = 'Run `sessions` to list live sessions; the session file may be stale.';
+  }
   out(result);
   if (!result.ok) process.exit(1);
 }

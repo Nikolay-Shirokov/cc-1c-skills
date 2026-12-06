@@ -1,0 +1,402 @@
+// web-test cli/session-store v1.0 — session file layout, state dir, claim/probe/release
+// Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
+//
+// Pure plumbing: no die()/process.exit(), no dependency on the recording subsystem. Every
+// function that touches the environment takes it as an argument, so the offline check can
+// drive the whole matrix on temporary trees and fake HTTP servers.
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { homedir as osHomedir } from 'os';
+import { basename, dirname, isAbsolute, join, resolve } from 'path';
+import { fileURLToPath } from 'url';
+import { projectRoot as defaultProjectRoot } from '../engine/core/state.mjs';
+import { projectConfigPath, readProjectConfigInfo } from '../engine/core/project-config.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+export const DEFAULT_SESSION = 'default';
+export const DEFAULT_PROJECT_ROOT = defaultProjectRoot;
+export const DEFAULT_SKILL_ROOT = resolve(__dirname, '..', '..');
+export const LEGACY_SESSION_FILE = resolve(DEFAULT_SKILL_ROOT, '.browser-session.json');
+
+const NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const WIN_DEVICE_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+const FRESH_MS = 2000;
+const stripBom = (s) => (s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s);
+
+/** Thrown by takeSessionSlot when the name is held or being started. */
+export class SessionBusy extends Error {
+  constructor(kind, probe = null) {
+    super(`session busy: ${kind}`);
+    this.name = 'SessionBusy';
+    this.kind = kind;
+    this.probe = probe;
+  }
+}
+
+export function normalizeSessionName(raw, source = '--session') {
+  const name = String(raw).trim();
+  if (!name) throw new Error(`${source}: session name is empty`);
+  if (name === '.' || name === '..') throw new Error(`${source}: invalid session name "${name}"`);
+  if (!NAME_RE.test(name)) {
+    throw new Error(`${source}: invalid session name "${name}" (letters, digits, ".", "_", "-"; max 64)`);
+  }
+  if (WIN_DEVICE_RE.test(name)) throw new Error(`${source}: "${name}" is a reserved Windows device name`);
+  return name;
+}
+
+/** --session=NAME > WEB_TEST_SESSION > default. A bad value is an error, never a silent fallback. */
+export function resolveSessionName({ flag, env = process.env } = {}) {
+  if (flag !== undefined) return normalizeSessionName(flag, '--session');
+  const e = env.WEB_TEST_SESSION;
+  if (e !== undefined && String(e).trim() !== '') return normalizeSessionName(e, 'WEB_TEST_SESSION');
+  return DEFAULT_SESSION;
+}
+
+function expandEnv(raw, platform, env, source) {
+  if (platform === 'win32') {
+    return raw.replace(/%([^%]+)%/g, (whole, name) => {
+      const v = env[name];
+      if (v === undefined) throw new Error(`${source}: environment variable %${name}% is not set`);
+      return v;
+    });
+  }
+  return raw.replace(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g, (whole, braced, bare) => {
+    const name = braced || bare;
+    const v = env[name];
+    if (v === undefined) throw new Error(`${source}: environment variable $${name} is not set`);
+    return v;
+  });
+}
+
+/** Lenient path input lives here only; SKILL.md shows the single canonical form. */
+function normalizePathValue(raw, { base = null, platform, homedir, env, source }) {
+  let p = String(raw).trim();
+  if (!p) throw new Error(`${source}: path is empty`);
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) {
+    p = p === '~' ? homedir : join(homedir, p.slice(2));
+  } else if (p.startsWith('~')) {
+    throw new Error(`${source}: "~user" is not supported; use an absolute path`);
+  }
+  p = expandEnv(p, platform, env, source);
+  return base ? resolve(base, p) : p;
+}
+
+/**
+ * Where session files live. Precedence: WEB_TEST_STATE_DIR (absolute) > .v8-project.json
+ * "webTest.stateDir" (relative to the config dir) > <project>/.web-test-state > <skill>/.web-test-state.
+ */
+export function resolveStateDir({
+  env = process.env,
+  projectRoot = DEFAULT_PROJECT_ROOT,
+  skillRoot = DEFAULT_SKILL_ROOT,
+  platform = process.platform,
+  homedir = osHomedir(),
+} = {}) {
+  let stateDir;
+  let stateDirSource;
+
+  const envRaw = env.WEB_TEST_STATE_DIR;
+  if (envRaw !== undefined && String(envRaw).trim() !== '') {
+    const p = normalizePathValue(envRaw, { platform, homedir, env, source: 'WEB_TEST_STATE_DIR' });
+    if (!isAbsolute(p)) throw new Error('WEB_TEST_STATE_DIR must be an absolute path');
+    stateDir = resolve(p);
+    stateDirSource = 'env';
+  } else {
+    const info = readProjectConfigInfo(projectRoot);
+    if (info.error) {
+      throw new Error(`${projectConfigPath(projectRoot)}: ${info.error.message}`);
+    }
+    const webTest = info.value?.webTest;
+    if (webTest !== undefined) {
+      if (webTest === null || typeof webTest !== 'object' || Array.isArray(webTest)) {
+        throw new Error(`${projectConfigPath(projectRoot)}: "webTest" must be an object`);
+      }
+      if (webTest.stateDir !== undefined) {
+        if (typeof webTest.stateDir !== 'string') {
+          throw new Error(`${projectConfigPath(projectRoot)}: "webTest.stateDir" must be a string`);
+        }
+        stateDir = normalizePathValue(webTest.stateDir, {
+          base: projectRoot,
+          platform,
+          homedir,
+          env,
+          source: `${projectConfigPath(projectRoot)} "webTest.stateDir"`,
+        });
+        stateDirSource = 'config';
+      }
+    }
+    if (stateDir === undefined) {
+      if (info.exists) {
+        stateDir = join(projectRoot, '.web-test-state');
+        stateDirSource = 'project-default';
+      } else {
+        stateDir = join(skillRoot, '.web-test-state');
+        stateDirSource = 'skill-default';
+      }
+    }
+  }
+
+  try {
+    if (!statSync(stateDir).isDirectory()) {
+      throw new Error(`state dir is a file, not a directory: ${stateDir}`);
+    }
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  return { stateDir, stateDirSource };
+}
+
+export function resolveSessionContext({
+  flag,
+  env = process.env,
+  projectRoot = DEFAULT_PROJECT_ROOT,
+  skillRoot = DEFAULT_SKILL_ROOT,
+  platform = process.platform,
+  homedir = osHomedir(),
+} = {}) {
+  const name = resolveSessionName({ flag, env });
+  const { stateDir, stateDirSource } = resolveStateDir({ env, projectRoot, skillRoot, platform, homedir });
+  const sessionsDir = join(stateDir, 'sessions');
+  return {
+    name,
+    stateDir,
+    stateDirSource,
+    sessionsDir,
+    file: join(sessionsDir, `${name}.json`),
+    legacyFile: resolve(skillRoot, '.browser-session.json'),
+    errorShotDir: join(stateDir, 'error-shots'),
+  };
+}
+
+/** Create the state dir, sessions/ and a self-ignoring .gitignore. Idempotent. */
+export function ensureStateDir(stateDir) {
+  mkdirSync(join(stateDir, 'sessions'), { recursive: true });
+  try {
+    writeFileSync(join(stateDir, '.gitignore'), '*\n', { flag: 'wx' });
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  }
+}
+
+export function listSessionFiles(sessionsDir) {
+  let names;
+  try { names = readdirSync(sessionsDir); } catch { return []; }
+  const files = [];
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue; // .tmp and stray files are not sessions
+    const file = join(sessionsDir, n);
+    try { normalizeSessionName(basename(n, '.json')); } catch { continue; }
+    files.push(file);
+  }
+  return files;
+}
+
+export function readSessionFile(file) {
+  let st;
+  try { st = statSync(file); } catch { return { exists: false, file }; }
+  let raw;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (error) {
+    return { exists: true, file, raw: null, data: null, error, mtimeMs: st.mtimeMs };
+  }
+  try {
+    const data = JSON.parse(stripBom(raw));
+    return { exists: true, file, raw, data, error: null, mtimeMs: st.mtimeMs };
+  } catch (error) {
+    return { exists: true, file, raw, data: null, error, mtimeMs: st.mtimeMs };
+  }
+}
+
+/** Atomic no-clobber claim. True when this process created the file. */
+export function claimSession(file, record) {
+  try {
+    writeFileSync(file, JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
+    return true;
+  } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    try { unlinkSync(file); } catch { /* our own partial file, best effort */ }
+    throw e;
+  }
+}
+
+function sleepSync(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no Atomics */ }
+}
+
+/** Replace the record; tmp + rename is atomic, and renameSync replaces an existing file on Windows. */
+export function writeSessionAtomic(file, record) {
+  const tmp = join(dirname(file), `.${basename(file)}.${process.pid}.${Date.now()}.tmp`);
+  writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (e) {
+      if (attempt < 5 && ['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) {
+        sleepSync(20);
+        continue;
+      }
+      try { unlinkSync(tmp); } catch { /* best effort */ }
+      throw e;
+    }
+  }
+}
+
+/** Remove the file only if its content is still what the caller saw. */
+export function removeIfUnchanged(file, expectedRaw) {
+  if (expectedRaw === null || expectedRaw === undefined) return false;
+  let current;
+  try { current = readFileSync(file, 'utf8'); } catch { return false; }
+  if (current !== expectedRaw) return false;
+  try { unlinkSync(file); return true; } catch { return false; }
+}
+
+/**
+ * Delete the file this process owns. Identity is checked against the file content (token or raw),
+ * so a successor that took the same name is never deleted.
+ */
+export function releaseSession(ctx, { token, raw } = {}) {
+  if (token === undefined && raw === undefined) return false;
+  const file = typeof ctx === 'string' ? ctx : ctx.file;
+  let current;
+  try { current = readFileSync(file, 'utf8'); } catch { return true; } // already gone
+  let data;
+  try { data = JSON.parse(stripBom(current)); } catch { return false; }
+  if (token !== undefined && data?.token !== token) return false;
+  if (raw !== undefined && raw !== null && current !== raw) return false;
+  try { unlinkSync(file); return true; } catch { return false; }
+}
+
+export function pidAlive(pid, killImpl = process.kill) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    killImpl(n, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM'; // alive but inaccessible; ESRCH/EINVAL mean gone
+  }
+}
+
+function mismatch(kind, file, data, raw, body, alive, legacy) {
+  return { kind, file, data, raw, body, pidAlive: alive, legacy };
+}
+
+/**
+ * Classify a session file by probing /status. Never throws on network errors.
+ * Kinds: missing | invalid | initializing | starting-live | running |
+ *        browser-disconnected | unresponsive-live | session-mismatch | stale.
+ */
+export async function probeSessionFile(file, {
+  expectedSession,
+  fetchImpl = globalThis.fetch,
+  killImpl = process.kill,
+  timeoutMs = 2000,
+  freshMs = FRESH_MS,
+  now = Date.now(),
+} = {}) {
+  const read = readSessionFile(file);
+  if (!read.exists) return mismatch('missing', file, null, null, null, false, false);
+  if (read.error || !read.data || typeof read.data !== 'object') {
+    const fresh = read.mtimeMs !== undefined && now - read.mtimeMs < freshMs;
+    return mismatch(fresh ? 'initializing' : 'invalid', file, null, read.raw, null, false, false);
+  }
+  const data = read.data;
+  const legacy = data.state === undefined && data.token === undefined && data.session === undefined;
+  const alive = pidAlive(data.pid, killImpl);
+
+  if (!legacy && data.state === 'starting') {
+    return mismatch(alive ? 'starting-live' : 'stale', file, data, read.raw, null, alive, false);
+  }
+  if (!legacy && data.state !== undefined && data.state !== 'ready') {
+    return mismatch('invalid', file, data, read.raw, null, alive, false);
+  }
+  if (!legacy && data.session !== expectedSession) {
+    return mismatch('session-mismatch', file, data, read.raw, null, alive, false);
+  }
+  // A new-format handle without a token cannot be identity-checked; never trust it.
+  if (!legacy && !data.token) {
+    return mismatch('invalid', file, data, read.raw, null, alive, false);
+  }
+
+  const port = Number(data.port);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    return mismatch('stale', file, data, read.raw, null, alive, legacy);
+  }
+
+  const headers = {};
+  const token = data.token;
+  if (!legacy && token) headers['x-web-test-token'] = token;
+
+  let body = null;
+  try {
+    const resp = await fetchImpl(`http://127.0.0.1:${port}/status`, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (resp.ok) body = await resp.json();
+  } catch { /* unreachable or non-JSON */ }
+
+  if (!body || typeof body !== 'object') {
+    return mismatch(alive ? 'unresponsive-live' : 'stale', file, data, read.raw, null, alive, legacy);
+  }
+
+  if (legacy) {
+    // An old server has no session/tokenOk. A new one on this port is not the legacy server.
+    if (body.session !== undefined || body.tokenOk !== undefined) {
+      return mismatch('session-mismatch', file, data, read.raw, body, alive, true);
+    }
+  } else {
+    if (body.session !== expectedSession) {
+      return mismatch('session-mismatch', file, data, read.raw, body, alive, false);
+    }
+    if (token && body.tokenOk !== true) {
+      return mismatch('session-mismatch', file, data, read.raw, body, alive, false);
+    }
+  }
+
+  if (body.connected === true) return mismatch('running', file, data, read.raw, body, alive, legacy);
+  if (body.connected === false) return mismatch('browser-disconnected', file, data, read.raw, body, alive, legacy);
+  return mismatch(alive ? 'unresponsive-live' : 'stale', file, data, read.raw, body, alive, legacy);
+}
+
+/**
+ * Claim the name for this process, or throw SessionBusy. The legacy default is checked first:
+ * an old live session must not be hidden by a new default file.
+ */
+export async function takeSessionSlot(ctx, { token, probeOpts = {} } = {}) {
+  if (ctx.name === DEFAULT_SESSION && existsSync(ctx.legacyFile)) {
+    const legacy = await probeSessionFile(ctx.legacyFile, { ...probeOpts, expectedSession: DEFAULT_SESSION });
+    if (['running', 'browser-disconnected', 'unresponsive-live'].includes(legacy.kind)) {
+      throw new SessionBusy('legacy-live', legacy);
+    }
+    if (['stale', 'invalid', 'session-mismatch'].includes(legacy.kind)) {
+      removeIfUnchanged(ctx.legacyFile, legacy.raw);
+    }
+  }
+
+  const record = {
+    state: 'starting',
+    session: ctx.name,
+    pid: process.pid,
+    cwd: process.cwd(),
+    startedAt: new Date().toISOString(),
+    token,
+  };
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const probe = await probeSessionFile(ctx.file, { ...probeOpts, expectedSession: ctx.name });
+    if (probe.kind === 'missing') {
+      ensureStateDir(ctx.stateDir); // no directory until a claim is actually possible
+      if (claimSession(ctx.file, record)) return record;
+      continue;
+    }
+    if (['stale', 'invalid', 'session-mismatch'].includes(probe.kind)) {
+      removeIfUnchanged(ctx.file, probe.raw);
+      continue;
+    }
+    throw new SessionBusy(probe.kind, probe);
+  }
+  throw new SessionBusy('contention');
+}

@@ -109,6 +109,22 @@ node $RUN stop
 
 `start` runs an HTTP server in background. Use `exec`/`shot`/`stop` from other shells.
 
+### Parallel sessions
+
+One agent, one name-less session: `start` … `stop` works as before (session `default`). For parallel
+tasks, give each a name and pass the same `--session=<name>` to every command:
+
+```bash
+node $RUN start <url> --session=orders      # run_in_background=true
+node $RUN exec script.js --session=orders
+node $RUN stop --session=orders
+node $RUN sessions                          # live sessions: name, url, cwd
+```
+
+`start` refuses a name that is already live — use another name instead. A running session keeps the
+engine it loaded at start; `stop` then `start` is how a skill update takes effect. `run` and `test`
+open their own browser and take no `--session`.
+
 ### Writing exec scripts
 
 All browser.mjs exports are globals — no `import` needed.
@@ -642,8 +658,11 @@ await page.keyboard.press('F8');  // example: create new item in focused referen
 
 On error (auto-screenshot taken):
 ```json
-{ "ok": false, "error": "Element not found", "output": "...", "screenshot": "error-shot.png", "elapsed": 1.5 }
+{ "ok": false, "error": "Element not found", "output": "...", "screenshot": "<project>/.web-test-state/error-shots/error-default-1-script.png", "elapsed": 1.5 }
 ```
+
+The `screenshot` field carries the path: `exec`/`run` write under the project's state dir
+(`webTest.stateDir`, default `.web-test-state`); `test` keeps its `reportDir`.
 
 On `run` timeout:
 ```json

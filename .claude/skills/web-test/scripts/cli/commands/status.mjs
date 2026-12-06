@@ -1,32 +1,69 @@
-// web-test cli/commands/status v1.1 — check session (active liveness probe)
+// web-test cli/commands/status v2.0 — readiness probe for one named session
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
-import { existsSync, readFileSync } from 'fs';
-import { out } from '../util.mjs';
-import { SESSION_FILE, cleanup } from '../session.mjs';
+import { out, die } from '../util.mjs';
+import { publicSession } from '../session.mjs';
+import {
+  DEFAULT_SESSION,
+  probeSessionFile,
+  removeIfUnchanged,
+  resolveSessionContext,
+} from '../session-store.mjs';
 
-export async function cmdStatus() {
-  if (!existsSync(SESSION_FILE)) {
-    out({ ok: false, ready: false, message: 'No active session' });
-    process.exit(1);
-  }
-  const sess = JSON.parse(readFileSync(SESSION_FILE, 'utf-8'));
-  // The session file is written only after connect() finished, but the server process may have
-  // died since (crash/reboot) and left the file behind. Don't trust the file — probe the
-  // in-process /status endpoint for real liveness.
+export async function cmdStatus(session) {
+  let ctx;
   try {
-    const resp = await fetch(`http://127.0.0.1:${sess.port}/status`, { signal: AbortSignal.timeout(2000) });
-    const body = await resp.json();
-    if (body.connected) {
-      out({ ok: true, ready: true, ...sess });
-    } else {
-      out({ ok: false, ready: false, reason: 'browser-disconnected', ...sess });
-      process.exit(1);
+    ctx = resolveSessionContext({ flag: session });
+  } catch (e) {
+    die(e.message);
+  }
+
+  let probe = await probeSessionFile(ctx.file, { expectedSession: ctx.name });
+  let legacy = false;
+  // A stale/missing new-format file must not hide a live old-format default.
+  if (ctx.name === DEFAULT_SESSION && ['missing', 'stale', 'invalid'].includes(probe.kind)) {
+    const lp = await probeSessionFile(ctx.legacyFile, { expectedSession: DEFAULT_SESSION });
+    if (!['missing', 'stale', 'invalid'].includes(lp.kind)) {
+      probe = lp;
+      legacy = true;
     }
-  } catch {
-    // Server unreachable → the file is stale (process gone). Self-heal by removing it so the
-    // next status/start reads clean.
-    cleanup();
-    out({ ok: false, ready: false, reason: 'server-unreachable', ...sess });
+  }
+
+  const base = { session: ctx.name, stateDir: ctx.stateDir, stateDirSource: ctx.stateDirSource };
+  const fail = (obj) => {
+    out({ ok: false, ready: false, ...obj, ...base });
     process.exit(1);
+  };
+
+  switch (probe.kind) {
+    case 'running':
+      out({ ok: true, ready: true, ...publicSession(probe.data), ...(legacy ? { legacy: true } : {}), ...base });
+      return;
+    case 'starting-live':
+    case 'initializing':
+      return fail({ reason: 'starting', message: `Session "${ctx.name}" is starting.` });
+    case 'browser-disconnected':
+      return fail({ reason: 'browser-disconnected', message: `Run: stop --session=${ctx.name}` });
+    case 'unresponsive-live':
+      return fail({
+        reason: 'server-unresponsive',
+        message: `Session "${ctx.name}" is held by pid ${probe.data?.pid}, which does not answer.`,
+      });
+    case 'session-mismatch':
+      return fail({
+        reason: 'session-mismatch',
+        message: `Session "${ctx.name}" points at a different live server. Run \`sessions\`.`,
+      });
+    case 'stale':
+    case 'invalid':
+      removeIfUnchanged(probe.file, probe.raw);
+      return fail({
+        reason: 'no-session',
+        message: `No active session "${ctx.name}". Run \`sessions\` to list live ones.`,
+      });
+    default:
+      return fail({
+        reason: 'no-session',
+        message: `No active session "${ctx.name}". Run \`sessions\` to list live ones.`,
+      });
   }
 }

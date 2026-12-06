@@ -1,4 +1,5 @@
 scripts/node_modules/
 .browser-session.json
+.web-test-state/
 *.png
 *.mp4

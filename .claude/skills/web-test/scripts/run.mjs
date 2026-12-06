@@ -16,6 +16,8 @@
  *   node src/run.mjs shot [file]            — take screenshot
  *   node src/run.mjs stop                   — logout + close browser
  *   node src/run.mjs status                 — check session
+ *   node src/run.mjs sessions               — list live sessions
+ *     start/exec/shot/stop/status: --session=<name> — named session (default: "default")
  *   node src/run.mjs test <dir|file>... [--url]  — run regression tests
  *   node src/run.mjs play <slides.mjs> --out=<mp4> [--no-narration] [--music=<preset|file>] — slides video without 1C (record + narrate)
  *   node src/run.mjs preview <slides.mjs> [--out-dir=]  — a PNG per slide step + checks
@@ -31,6 +33,7 @@ import { cmdExec } from './cli/commands/exec.mjs';
 import { cmdShot } from './cli/commands/shot.mjs';
 import { cmdStop } from './cli/commands/stop.mjs';
 import { cmdStatus } from './cli/commands/status.mjs';
+import { cmdSessions } from './cli/commands/sessions.mjs';
 import { cmdTest } from './cli/commands/test.mjs';
 import { cmdPlay, cmdPreview } from './cli/commands/slides.mjs';
 
@@ -47,6 +50,16 @@ const args = rawArgs.filter(a => !a.startsWith('--'));
 function flagValue(name, argv = rawArgs) {
   const a = argv.find(x => x.startsWith(`--${name}=`));
   return a === undefined ? undefined : a.slice(name.length + 3);
+}
+
+// Named browser sessions. `run` and `test` open their own browser and have no session file;
+// `sessions` lists all of them, so a filter there would only hide entries.
+const sessionFlag = flagValue('session');
+if (sessionFlag !== undefined) {
+  if (cmd === 'sessions') die('sessions lists all live sessions; --session= is not used');
+  if (!['start', 'exec', 'shot', 'stop', 'status'].includes(cmd)) {
+    die('--session= applies to start, exec, shot, stop, status; run and test open their own browser');
+  }
 }
 
 // Login for start/run. An empty --user= usually means an unset shell variable — refuse rather
@@ -90,14 +103,15 @@ function parseExecTimeoutMs(argv) {
 }
 
 switch (cmd) {
-  case 'start':  await cmdStart(args[0], login, webOpts); break;
-  case 'run':    await cmdRun(args[0], args[1], flags.execTimeoutMs, login, webOpts); break;
-  case 'exec':   await cmdExec(args[0], flags); break;
-  case 'shot':   await cmdShot(args[0]); break;
-  case 'stop':   await cmdStop(); break;
-  case 'status': await cmdStatus(); break;
-  case 'test':   await cmdTest(rawArgs); break;
-  case 'play':   await cmdPlay(args[0], flagValue('out'), { narrate: !rawArgs.includes('--no-narration'), music: flagValue('music') ?? undefined }); break;
-  case 'preview': await cmdPreview(args[0], flagValue('out-dir')); break;
+  case 'start':    await cmdStart(args[0], { ...login, session: sessionFlag }, webOpts); break;
+  case 'run':      await cmdRun(args[0], args[1], flags.execTimeoutMs, login, webOpts); break;
+  case 'exec':     await cmdExec(args[0], { ...flags, session: sessionFlag }); break;
+  case 'shot':     await cmdShot(args[0], sessionFlag); break;
+  case 'stop':     await cmdStop(sessionFlag); break;
+  case 'status':   await cmdStatus(sessionFlag); break;
+  case 'sessions': await cmdSessions(); break;
+  case 'test':     await cmdTest(rawArgs); break;
+  case 'play':     await cmdPlay(args[0], flagValue('out'), { narrate: !rawArgs.includes('--no-narration'), music: flagValue('music') ?? undefined }); break;
+  case 'preview':  await cmdPreview(args[0], flagValue('out-dir')); break;
   default:       usage();
 }

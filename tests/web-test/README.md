@@ -227,9 +227,22 @@ node tests/web-test/_login/check.mjs
 **Когда гонять:** правки `navigateTo` / `describeStartRefusal` в `engine/core/session.mjs`, разбора
 `--user=` / `--password=` в `run.mjs` и проверки полей входа в `cli/commands/test.mjs`.
 
+## Фикстура сеансов — `_sessions/`
+
+Не часть регресса: проверяет именованные сеансы и каталог состояния без 1С и Chromium.
+
+```bash
+node tests/web-test/_sessions/check.mjs
+```
+
+`check.mjs` закрепляет: валидацию имён `--session`, приоритет `WEB_TEST_STATE_DIR` → `webTest.stateDir` → `.web-test-state` проекта → копия навыка, прощающий разбор путей, двухфазный резерв (`wx`) и атомарную замену, матрицу liveness по `/status`, token mismatch, legacy-мост, листинг `sessions`, имена скриншотов ошибок и CLI-smoke без браузера.
+
+**Когда гонять:** правки `cli/session-store.mjs`, `cli/session.mjs`, разбора `--session` в `run.mjs` и `cli/exec-context.mjs`.
+
 ## Артефакты
 
 - `tests/web-test/error-*.png` — скриншоты упавших шагов (auto на `--screenshot=on-failure`)
+- `.web-test-state/error-shots/` — скриншоты ошибок `exec`/`run` в каталоге состояния проекта
 - `tests/web-test/_allure/` — Allure-результаты (на `--format=allure`)
 - `tests/skills/.cache/webtest-stand/` — lockfiles стенда (config-hash, epf-hash, data-hash)
 
