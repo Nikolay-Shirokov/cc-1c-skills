@@ -124,14 +124,11 @@ node $RUN stop --session=orders
 node $RUN sessions                          # live sessions: name, url, cwd
 ```
 
-`--session` is part of the session's identity: pass it to `status`/`exec`/`shot`/`stop` as well.
-Without it a command means `default`, which may be another task's session. `start` refuses a name
-that is already live — use another name instead. A running session keeps the engine it loaded at
-start; `stop` then `start` is how a skill update takes effect. `run` and `test` open their own
-browser and take no `--session`.
+Pass the same `--session` to `status`/`exec`/`shot`/`stop`; without it the command means `default`,
+which may be another task's session. `start` fails if the name is already live — choose another.
+`run` and `test` take no `--session`.
 
-Use a name unique to this task. If `start` exits before `status` is ready, read its output: a live
-name, a licence blocker, or a login prompt will not become ready.
+Use a name unique to this task. If `start` exits, read its output instead of polling.
 
 ### Writing exec scripts
 
@@ -669,8 +666,7 @@ On error (auto-screenshot taken):
 { "ok": false, "error": "Element not found", "output": "...", "screenshot": "<project>/.web-test-state/error-shots/error-default-1-script.png", "elapsed": 1.5 }
 ```
 
-The `screenshot` field carries the path: `exec`/`run` write under the project's state dir
-(`webTest.stateDir`, default `.web-test-state`); `test` keeps its `reportDir`.
+The `screenshot` field carries the path; use it.
 
 On `run` timeout:
 ```json
