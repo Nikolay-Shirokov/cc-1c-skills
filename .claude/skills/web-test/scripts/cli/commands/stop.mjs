@@ -1,5 +1,6 @@
 // web-test cli/commands/stop v2.0 — stop the named session's server
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
+import { existsSync } from 'fs';
 import { out, die } from '../util.mjs';
 import { loadSession, releaseLoadedSession, pidAlive, removeIfUnchanged } from '../session.mjs';
 
@@ -12,7 +13,11 @@ export async function cmdStop(session) {
   });
   // A crash leaves a dead handle; stop is the natural cleanup and must be idempotent.
   if (sess.dead) {
-    removeIfUnchanged(sess.__ctx.file, sess.__probe.raw);
+    const removed = removeIfUnchanged(sess.__ctx.file, sess.__probe.raw);
+    if (!removed && existsSync(sess.__ctx.file)) {
+      out({ ok: false, error: 'session handle changed while stopping; it was not removed', session: sess.session });
+      process.exit(1);
+    }
     out({
       ok: true,
       message: sess.__probe.kind === 'session-mismatch' ? 'Removed stale session file' : 'Stopped',
@@ -28,8 +33,12 @@ export async function cmdStop(session) {
     });
     if (resp.status === 409) {
       // The file points at a different live server; drop the stale handle, not someone else's browser.
-      releaseLoadedSession(sess);
-      die(`Session "${sess.session}" points at a different live server; removed the stale entry.`);
+      const removed = releaseLoadedSession(sess);
+      if (!removed && existsSync(sess.__ctx.file)) {
+        die(`Session "${sess.session}": the handle changed while stopping; it was not removed.`);
+      }
+      die(`Session "${sess.session}" points at a different live server; `
+        + (removed ? 'removed the stale entry.' : 'the stale handle is already gone.'));
     }
     const result = await resp.json();
     if (!resp.ok) die(`Stop failed: ${result.error || resp.status}. Session file kept.`);
@@ -39,9 +48,13 @@ export async function cmdStop(session) {
     // deleting it would lose the only handle to a browser we cannot stop.
     if (pidAlive(sess.pid)) {
       die(`Session "${sess.session}" is held by pid ${sess.pid}, which does not answer. `
-        + 'Not deleting a live session file. Inspect or kill it manually.');
+        + 'Not deleting a live session file. Inspect the recorded process or remove the file manually; '
+        + 'the PID may have been reused.');
     }
-    releaseLoadedSession(sess);
+    const removed = releaseLoadedSession(sess);
+    if (!removed && existsSync(sess.__ctx.file)) {
+      die(`Session "${sess.session}": the handle changed while stopping; it was not removed.`);
+    }
     out({ ok: true, message: 'Stopped' });
     return;
   }

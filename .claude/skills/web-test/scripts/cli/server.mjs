@@ -13,25 +13,28 @@ const TOKEN_HEADER = 'x-web-test-token';
  */
 export function createHandler({ session, token, onStop }) {
   const authorized = (req) => req.headers[TOKEN_HEADER] === token;
-  const deny = (res) => json(res, { ok: false, error: 'session-mismatch', session }, 409);
+  const deny = (req, res) => {
+    req.resume(); // drain the body so a large /exec reads the 409 instead of ECONNRESET
+    json(res, { ok: false, error: 'session-mismatch', session }, 409);
+  };
 
   return async function handleRequest(req, res) {
     try {
       if (req.method === 'POST' && req.url === '/exec') {
-        if (!authorized(req)) return deny(res);
+        if (!authorized(req)) return deny(req, res);
         const code = await readBody(req);
         const noRecord = req.headers['x-no-record'] === '1';
         const result = await executeScript(code, { noRecord });
         json(res, result);
 
       } else if (req.method === 'GET' && req.url === '/shot') {
-        if (!authorized(req)) return deny(res);
+        if (!authorized(req)) return deny(req, res);
         const png = await browser.screenshot();
         res.writeHead(200, { 'Content-Type': 'image/png' });
         res.end(png);
 
       } else if (req.method === 'POST' && req.url === '/stop') {
-        if (!authorized(req)) return deny(res);
+        if (!authorized(req)) return deny(req, res);
         // Release the handle before answering: a client that gets 200 may immediately start
         // a session with the same name. Bound the disconnect like the signal path in start.
         await softDeadline(browser.disconnect(), 20000, 'disconnect');

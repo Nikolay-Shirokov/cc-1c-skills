@@ -38,16 +38,20 @@ import { cmdTest } from './cli/commands/test.mjs';
 import { cmdPlay, cmdPreview } from './cli/commands/slides.mjs';
 
 const [,, cmd, ...rawArgs] = process.argv;
+// Everything after `--` belongs to `test` hooks and must not be parsed as runner flags.
+const sep = rawArgs.indexOf('--');
+const mainArgs = sep === -1 ? rawArgs : rawArgs.slice(0, sep);
+
 const flags = {
-  noRecord: rawArgs.includes('--no-record'),
+  noRecord: mainArgs.includes('--no-record'),
   // `test` has its own per-test --timeout=ms — parse the exec bound only where it applies.
-  execTimeoutMs: (cmd === 'run' || cmd === 'exec') ? parseExecTimeoutMs(rawArgs) : undefined,
+  execTimeoutMs: (cmd === 'run' || cmd === 'exec') ? parseExecTimeoutMs(mainArgs) : undefined,
 };
-const args = rawArgs.filter(a => !a.startsWith('--'));
+const args = mainArgs.filter(a => !a.startsWith('--'));
 
 // Value of a --name=value flag (first occurrence), undefined when absent. Bare words are
 // positional arguments, so every valued flag uses this form.
-function flagValue(name, argv = rawArgs) {
+function flagValue(name, argv = mainArgs) {
   const a = argv.find(x => x.startsWith(`--${name}=`));
   return a === undefined ? undefined : a.slice(name.length + 3);
 }
@@ -61,7 +65,7 @@ if (sessionFlag !== undefined) {
     die('--session= applies to start, exec, shot, stop, status; run and test open their own browser');
   }
 }
-if (rawArgs.includes('--session')) die('--session= requires a name: --session=<name>');
+if (mainArgs.includes('--session')) die('--session= requires a name: --session=<name>');
 
 // Unknown options on session commands would otherwise be dropped and the command would
 // silently act on `default` (e.g. a typo `--sesion=orders` before `stop`).
@@ -72,7 +76,7 @@ if (SESSION_COMMANDS.includes(cmd)) {
     '--timeout=', '--timeout-min=', '--web', '--login=', '--ready=',
     '--no-preserve-clipboard',
   ];
-  const unknown = rawArgs.find(a => a.startsWith('--')
+  const unknown = mainArgs.find(a => a.startsWith('--')
     && !KNOWN.some(k => (k.endsWith('=') ? a.startsWith(k) : a === k)));
   if (unknown) die(`Unknown option: ${unknown}`);
 }
@@ -100,14 +104,14 @@ if (cmd === 'start' || cmd === 'run') {
   if (login.password !== undefined && login.user === undefined) die('--password= requires --user=');
 }
 // --web: the session opens a web page instead of 1C (an adjacent system, a video without 1C)
-const webOpts = (cmd === 'start' || cmd === 'run') && rawArgs.includes('--web')
+const webOpts = (cmd === 'start' || cmd === 'run') && mainArgs.includes('--web')
   ? { login: flagValue('login'), ready: flagValue('ready') } : null;
 if (webOpts && login.user !== undefined) die('--user= is for 1C; on a web page log in by hand in the window, or --login=<file> saved by web.saveLogin');
 if (!webOpts && (flagValue('login') !== undefined || flagValue('ready') !== undefined)) die('--login= / --ready= go with --web');
 
 // Clipboard preservation: default ON. Disabled by --no-preserve-clipboard CLI flag
 // or WEB_TEST_PRESERVE_CLIPBOARD=0 env. cmdTest may further disable via config.
-const preserveClipboard = !rawArgs.includes('--no-preserve-clipboard')
+const preserveClipboard = !mainArgs.includes('--no-preserve-clipboard')
   && process.env.WEB_TEST_PRESERVE_CLIPBOARD !== '0';
 browser.setPreserveClipboard(preserveClipboard);
 

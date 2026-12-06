@@ -1,7 +1,7 @@
 // web-test cli/commands/status v2.0 — readiness probe for one named session
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import { out, die } from '../util.mjs';
-import { publicSession, probeMessage } from '../session.mjs';
+import { configWarning, publicSession, probeMessage } from '../session.mjs';
 import {
   DEFAULT_SESSION,
   probeSessionFile,
@@ -16,9 +16,8 @@ export async function cmdStatus(session) {
   } catch (e) {
     die(e.message);
   }
-  if (ctx.configError) {
-    process.stderr.write(`warning: ${ctx.configError.message}; using ${ctx.stateDir}\n`);
-  }
+  const warning = configWarning(ctx);
+  if (warning) process.stderr.write(warning);
 
   let probe = await probeSessionFile(ctx.file, { expectedSession: ctx.name });
   let legacy = false;
@@ -47,10 +46,7 @@ export async function cmdStatus(session) {
     case 'browser-disconnected':
       return fail({ reason: 'browser-disconnected', message: `Run: stop --session=${ctx.name}` });
     case 'unresponsive-live':
-      return fail({
-        reason: 'server-unresponsive',
-        message: `Session "${ctx.name}" is held by pid ${probe.data?.pid}, which does not answer.`,
-      });
+      return fail({ reason: 'server-unresponsive', message: probeMessage(probe, ctx) });
     case 'session-mismatch':
       return fail({ reason: 'session-mismatch', message: probeMessage(probe, ctx) });
     case 'stale':

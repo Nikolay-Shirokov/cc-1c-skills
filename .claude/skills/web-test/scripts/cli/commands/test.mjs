@@ -4,7 +4,7 @@ import { existsSync, writeFileSync, mkdirSync, renameSync, copyFileSync, unlinkS
 import { resolve, dirname, basename, relative } from 'path';
 import * as browser from '../../browser.mjs';
 import { out, die, elapsed, slugify, formatDuration, interpolate, printSteps, softDeadline } from '../util.mjs';
-import { buildContext, buildScopedContext, setErrorShotDir } from '../exec-context.mjs';
+import { buildContext, buildScopedContext, setErrorShotDir, setErrorShotsDisabled } from '../exec-context.mjs';
 import { createAssertions } from '../test-runner/assertions.mjs';
 import { buildSeverityIndex } from '../test-runner/severity.mjs';
 import { writeAllure, buildJUnit, syncAllureExtras } from '../test-runner/reporters.mjs';
@@ -211,10 +211,11 @@ export async function cmdTest(rawArgs) {
     : (opts.report && !reportToStdout ? dirname(resolve(opts.report)) : suiteRoot);
   if (opts.screenshot !== 'off') {
     try { mkdirSync(reportDir, { recursive: true }); } catch {}
-    // 1C-error screenshots (taken inside the action wrapper) default to a single
-    // fixed file at the skill root — outside reportDir and shared by every test.
-    // Point them at reportDir so each failure keeps its own attachable file.
+    // 1C-error screenshots (taken inside the action wrapper) go to the session/run state dir
+    // by default; point them at reportDir so each failed test keeps its own attachable file.
     setErrorShotDir(reportDir);
+  } else {
+    setErrorShotsDisabled(true);
   }
 
   // Discover test files

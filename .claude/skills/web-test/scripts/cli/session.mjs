@@ -40,6 +40,12 @@ export function publicSession(data, { includePort = true } = {}) {
   return out;
 }
 
+export function configWarning(ctx) {
+  if (!ctx?.configError) return '';
+  return `warning: ${ctx.configError.message}; using ${ctx.stateDir}. `
+    + 'If the session used a custom webTest.stateDir, fix the config or set WEB_TEST_STATE_DIR.\n';
+}
+
 export function probeMessage(probe, ctx) {
   const data = probe?.data || {};
   const pid = data.pid !== undefined ? `pid ${data.pid}` : 'unknown pid';
@@ -55,7 +61,8 @@ export function probeMessage(probe, ctx) {
       return `Session "${ctx.name}" is running, but its browser is disconnected. Run: stop --session=${ctx.name}`;
     case 'unresponsive-live':
       return `Session "${ctx.name}" is held by ${pid}, which does not answer on port ${data.port}. `
-        + `Inspect or stop it manually. File: ${probe.file}`;
+        + 'Inspect the recorded process or remove the session file manually; the PID may have been reused. '
+        + `File: ${probe.file}`;
     case 'session-mismatch':
       return `Session "${ctx.name}" points at a different live server (session-mismatch). `
         + `Run \`sessions\`; use the live name, or stop this stale handle: stop --session=${ctx.name}. ${where(ctx)}`;
@@ -90,7 +97,8 @@ export function busyMessage(probe, ctx) {
       return `Session "${ctx.name}" exists but its browser is disconnected. Run: stop --session=${ctx.name}`;
     case 'unresponsive-live':
       return `Session "${ctx.name}" is held by pid ${data.pid}, which does not answer. `
-        + `Inspect or stop it manually. File: ${probe.file}`;
+        + 'Inspect the recorded process or remove the session file manually; the PID may have been reused. '
+        + `File: ${probe.file}`;
     case 'contention':
       return `Could not claim session "${ctx.name}" — another start is racing it. Retry.`;
     default:
@@ -114,9 +122,8 @@ export async function loadSession(flag, {
   } catch (e) {
     die(e.message);
   }
-  if (ctx.configError) {
-    process.stderr.write(`warning: ${ctx.configError.message}; using ${ctx.stateDir}\n`);
-  }
+  const warning = configWarning(ctx);
+  if (warning) process.stderr.write(warning);
 
   let probe = await probeSessionFile(ctx.file, { expectedSession: ctx.name });
   let legacy = false;

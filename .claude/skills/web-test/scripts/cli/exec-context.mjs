@@ -11,28 +11,36 @@ import { elapsed, slugify, withDeadline, softDeadline, DeadlineError } from './u
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ERROR_SHOT_PATH = resolve(__dirname, '..', '..', 'error-shot.png');
 
-// Where 1C-error screenshots go. The default is a single fixed file: fine for
-// interactive `exec`/`run` (last error wins, easy to find), wrong for a test run
-// where every test needs its own file inside reportDir. cmdTest overrides this.
+// Where 1C-error screenshots go. Unconfigured calls fall back to a fixed file; start/run set
+// a scoped directory; cmdTest points them at reportDir (or disables them entirely).
 let errorShotDir = null;
 let errorShotPrefix = null;
 let errorShotSeq = 0;
+let errorShotsDisabled = false;
 
 /** `test` contract: one directory, names stay `onec-error-<n>-<slug>.png`. */
 export function setErrorShotDir(dir) {
   errorShotDir = dir;
   errorShotPrefix = null;
   errorShotSeq = 0;
+  errorShotsDisabled = false;
 }
 
 /** `start`/`run`: a directory plus an owner prefix, so parallel sessions do not overwrite. */
-export function setErrorShotScope({ dir, prefix } = {}) {
+export function setErrorShotScope({ dir, prefix, disabled = false } = {}) {
   errorShotDir = dir || null;
   errorShotPrefix = prefix || null;
   errorShotSeq = 0;
+  errorShotsDisabled = !!disabled;
+}
+
+/** `test --screenshot=off`: never take or write an error screenshot. */
+export function setErrorShotsDisabled(disabled = true) {
+  errorShotsDisabled = !!disabled;
 }
 
 export function nextErrorShotPath(label) {
+  if (errorShotsDisabled) return null;
   const slug = slugify(label || 'shot');
   if (!errorShotDir) return DEFAULT_ERROR_SHOT_PATH;
   mkdirSync(errorShotDir, { recursive: true }); // lazy: no directory until an error happens
@@ -110,11 +118,13 @@ export function buildContext({ noRecord = false } = {}) {
       if (errors?.modal || errors?.balloon) {
         // Screenshot while the error modal is still visible (before fetchErrorStack closes it)
         let errorShot;
-        try {
-          const png = await ctx.screenshot();
-          errorShot = nextErrorShotPath(name);
-          writeFileSync(errorShot, png);
-        } catch {}
+        if (!errorShotsDisabled) {
+          try {
+            const png = await ctx.screenshot();
+            errorShot = nextErrorShotPath(name);
+            writeFileSync(errorShot, png);
+          } catch {}
+        }
         // Try to fetch call stack for modal errors before throwing
         let stack = null;
         if (errors?.modal && typeof ctx.fetchErrorStack === 'function') {
@@ -180,7 +190,7 @@ export async function executeScript(code, { noRecord, timeoutMs } = {}) {
 
     // Error screenshot (skip if already taken before fetchErrorStack closed the modal)
     let shotFile = e.onecError?.screenshot;
-    if (!shotFile) {
+    if (!shotFile && !errorShotsDisabled) {
       const shot = await softDeadline(browser.screenshot(), 5000, 'screenshot');
       if (shot.ok) {
         try {

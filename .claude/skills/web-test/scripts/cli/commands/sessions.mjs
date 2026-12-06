@@ -2,7 +2,7 @@
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import { basename, join } from 'path';
 import { out, die } from '../util.mjs';
-import { publicSession } from '../session.mjs';
+import { configWarning, publicSession } from '../session.mjs';
 import {
   DEFAULT_SESSION,
   LEGACY_SESSION_FILE,
@@ -29,9 +29,8 @@ export async function cmdSessions() {
     die(e.message);
   }
   const { stateDir, stateDirSource, configError } = state;
-  if (configError) {
-    process.stderr.write(`warning: ${configError.message}; using ${stateDir}\n`);
-  }
+  const warning = configWarning({ configError, stateDir });
+  if (warning) process.stderr.write(warning);
   const files = listSessionFiles(join(stateDir, 'sessions'));
 
   const probes = await Promise.all(files.map(file =>

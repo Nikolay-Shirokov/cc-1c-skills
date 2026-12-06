@@ -127,7 +127,7 @@ Claude пишет `.js` файл со сценарием и запускает �
 При ошибке — автоматический скриншот (пока модалка ещё видна) и стек вызова:
 ```json
 { "ok": false, "error": "Тестовая проверка: запись запрещена",
-  "screenshot": "<project>/.web-test-state/error-shots/error-<pid>-1-script.png",
+  "screenshot": "<project>/.web-test-state/error-shots/error-<pid>-<n>-<step>.png",
   "stack": { "raw": "...", "entries": [{"location": "Модуль(4)", "code": "ВызватьИсключение..."}] } }
 ```
 Путь к скриншоту приходит в поле `screenshot`: `exec`/`run` пишут в каталог состояния проекта (по умолчанию `.web-test-state`), `test` — в `reportDir`.

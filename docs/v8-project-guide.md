@@ -534,6 +534,9 @@ headless-машине, укажите `ibcmd` в настройках один �
     }
   ],
   "default": "dev",
+  "webTest": {
+    "stateDir": ".web-test-state"
+  },
   "webPath": "C:\\tools\\apache24",
   "ffmpegPath": "C:\\tools\\ffmpeg\\bin\\ffmpeg.exe",
   "tts": {

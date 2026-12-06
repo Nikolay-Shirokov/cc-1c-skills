@@ -5,7 +5,7 @@
 // function that touches the environment takes it as an argument, so the offline check can
 // drive the whole matrix on temporary trees and fake HTTP servers.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
-import { homedir as osHomedir } from 'os';
+import { homedir as osHomedir, uptime as osUptime } from 'os';
 import { basename, dirname, isAbsolute, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { projectRoot as defaultProjectRoot } from '../engine/core/state.mjs';
@@ -24,6 +24,13 @@ const NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const WIN_DEVICE_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
 const FRESH_MS = 2000;
 const stripBom = (s) => (s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s);
+
+/** A file created before the current boot cannot belong to a live process, even if its PID was reused. */
+function startedBeforeBoot(data, now) {
+  const started = Date.parse(data?.startedAt);
+  if (!Number.isFinite(started)) return false;
+  return started < now - osUptime() * 1000 - 5000;
+}
 
 /** Thrown by takeSessionSlot when the name is held or being started. */
 export class SessionBusy extends Error {
@@ -329,6 +336,11 @@ export async function probeSessionFile(file, {
   // Windows (and default macOS) filesystems are case-insensitive: `a.json` and `A.json` are the
   // same file. On those, a case typo must never look like a safe takeover.
   const caseInsensitiveFs = platform === 'win32' || platform === 'darwin';
+
+  // A recorded PID may have been reused after a reboot; the start time proves the session died.
+  if (startedBeforeBoot(data, now)) {
+    return mismatch('stale', file, data, read.raw, null, false, legacy);
+  }
 
   if (!legacy && data.state === 'starting') {
     return mismatch(alive ? 'starting-live' : 'stale', file, data, read.raw, null, alive, false);

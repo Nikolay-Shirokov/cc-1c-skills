@@ -318,6 +318,13 @@ console.log('\n# probe matrix');
   write({ state: 'ready', session: 'B', pid: 999999999, port: 1, token: 't' });
   check('dead mismatched handle is stale',
     (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
+
+  write({ state: 'ready', session: 'a', pid: process.pid, port: 1, token: 't', startedAt: '2000-01-01T00:00:00.000Z' });
+  check('handle from a previous boot is stale',
+    (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
+  write({ state: 'starting', session: 'a', pid: process.pid, startedAt: '2000-01-01T00:00:00.000Z' });
+  check('starting handle from a previous boot is stale',
+    (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
 }
 
 console.log('\n# takeSessionSlot');
@@ -384,8 +391,10 @@ console.log('\n# error-shot names');
   const fallback = join(SKILL, 'error-shot.png');
   EXEC_CTX.setErrorShotScope({});
   check('default fallback', EXEC_CTX.nextErrorShotPath('x'), fallback);
+  EXEC_CTX.setErrorShotsDisabled(true);
+  check('disabled shots return null', EXEC_CTX.nextErrorShotPath('x'), null);
   EXEC_CTX.setErrorShotDir(null);
-  check('reset fallback', EXEC_CTX.nextErrorShotPath('x'), fallback);
+  check('setErrorShotDir re-enables', EXEC_CTX.nextErrorShotPath('x'), fallback);
 }
 
 console.log('\n# CLI smoke (no browser)');
@@ -481,6 +490,9 @@ console.log('\n# CLI smoke (no browser)');
   r = cli(['test', '.', '--session=a']);
   check('test rejects --session', r.status, 1);
   check('test rejection message', /--session= applies/.test(r.stderr), true);
+
+  r = cli(['test', 'no-such-tests-dir', '--', '--session=main']);
+  check('test hook --session is not parsed', /--session= applies/.test(r.stderr), false);
 }
 
 removePathSync(BASE);
