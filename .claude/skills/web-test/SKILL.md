@@ -111,19 +111,24 @@ node $RUN stop
 
 ### Parallel sessions
 
-One agent, one name-less session: `start` … `stop` works as before (session `default`). For parallel
-tasks, give each a name and pass the same `--session=<name>` to every command:
+A single task can keep using the name-less session: `start`/`exec`/`stop` work as before (session
+`default`). For parallel tasks, give each a name and pass the same `--session=<name>` to every
+command. Names are short ASCII tokens: letters, digits, `.`, `_`, `-` (max 64).
 
 ```bash
 node $RUN start <url> --session=orders      # run_in_background=true
+until node $RUN status --session=orders >/dev/null 2>&1; do sleep 2; done
 node $RUN exec script.js --session=orders
+node $RUN shot result.png --session=orders
 node $RUN stop --session=orders
 node $RUN sessions                          # live sessions: name, url, cwd
 ```
 
-`start` refuses a name that is already live — use another name instead. A running session keeps the
-engine it loaded at start; `stop` then `start` is how a skill update takes effect. `run` and `test`
-open their own browser and take no `--session`.
+`--session` is part of the session's identity: pass it to `status`/`exec`/`shot`/`stop` as well.
+Without it a command means `default`, which may be another task's session. `start` refuses a name
+that is already live — use another name instead. A running session keeps the engine it loaded at
+start; `stop` then `start` is how a skill update takes effect. `run` and `test` open their own
+browser and take no `--session`.
 
 ### Writing exec scripts
 

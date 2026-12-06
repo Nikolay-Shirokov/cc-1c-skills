@@ -77,6 +77,9 @@
   },
   "slides": {                                         // слайды в видео
     "theme": { "primary": "#16213e", "accent": "#f0a202" }
+  },
+  "webTest": {                                        // сеансы /web-test (см. ниже)
+    "stateDir": ".web-test-state"
   }
 }
 ```

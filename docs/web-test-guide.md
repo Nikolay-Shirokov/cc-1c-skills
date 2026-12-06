@@ -153,6 +153,8 @@ node $RUN shot current-state.png             # скриншот
 node $RUN stop                               # завершить сессию
 ```
 
+Несколько независимых сеансов одновременно — `--session=<имя>` у `start`/`exec`/`shot`/`stop`/`status`; без имени сеанс называется `default`. Список живых — `node $RUN sessions`.
+
 Сессия на странице не из 1С (ролик о веб-продукте) — `start <адрес> --web`: видимое окно с сайтом, без входа
 в 1С. `--ready=<css>` — дождаться элемента, `--login=<файл>` — сохранённый вход (`web.saveLogin`). Подробнее —
 [запись видео](web-test-recording-guide.md).
