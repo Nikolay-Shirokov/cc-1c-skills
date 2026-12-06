@@ -1,10 +1,23 @@
 // web-test cli/commands/stop v2.0 — stop the named session's server
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import { out, die } from '../util.mjs';
-import { loadSession, releaseLoadedSession, pidAlive } from '../session.mjs';
+import { loadSession, releaseLoadedSession, pidAlive, removeIfUnchanged } from '../session.mjs';
 
 export async function cmdStop(session) {
-  const sess = await loadSession(session, { allowDisconnected: true, allowUnresponsive: true });
+  const sess = await loadSession(session, {
+    allowDisconnected: true,
+    allowUnresponsive: true,
+    allowDead: true,
+  });
+  // A crash leaves a dead handle; stop is the natural cleanup and must be idempotent.
+  if (sess.dead) {
+    removeIfUnchanged(sess.__ctx.file, sess.__probe.raw);
+    out({
+      ok: true,
+      message: sess.__probe.kind === 'session-mismatch' ? 'Removed stale session file' : 'Stopped',
+    });
+    return;
+  }
   const headers = sess.token ? { 'x-web-test-token': sess.token } : {};
   try {
     const resp = await fetch(`http://127.0.0.1:${sess.port}/stop`, {

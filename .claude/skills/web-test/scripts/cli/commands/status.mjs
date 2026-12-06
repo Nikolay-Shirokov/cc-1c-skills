@@ -1,7 +1,7 @@
 // web-test cli/commands/status v2.0 — readiness probe for one named session
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import { out, die } from '../util.mjs';
-import { publicSession } from '../session.mjs';
+import { publicSession, probeMessage } from '../session.mjs';
 import {
   DEFAULT_SESSION,
   probeSessionFile,
@@ -22,7 +22,7 @@ export async function cmdStatus(session) {
   // A stale/missing new-format file must not hide a live old-format default.
   if (ctx.name === DEFAULT_SESSION && ['missing', 'stale', 'invalid'].includes(probe.kind)) {
     const lp = await probeSessionFile(ctx.legacyFile, { expectedSession: DEFAULT_SESSION });
-    if (!['missing', 'stale', 'invalid'].includes(lp.kind)) {
+    if (lp.kind !== 'missing') {
       probe = lp;
       legacy = true;
     }
@@ -49,10 +49,7 @@ export async function cmdStatus(session) {
         message: `Session "${ctx.name}" is held by pid ${probe.data?.pid}, which does not answer.`,
       });
     case 'session-mismatch':
-      return fail({
-        reason: 'session-mismatch',
-        message: `Session "${ctx.name}" points at a different live server. Run \`sessions\`.`,
-      });
+      return fail({ reason: 'session-mismatch', message: probeMessage(probe, ctx) });
     case 'stale':
     case 'invalid':
       removeIfUnchanged(probe.file, probe.raw);

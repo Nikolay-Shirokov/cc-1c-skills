@@ -295,6 +295,7 @@ export async function probeSessionFile(file, {
   timeoutMs = 2000,
   freshMs = FRESH_MS,
   now = Date.now(),
+  platform = process.platform,
 } = {}) {
   const read = readSessionFile(file);
   if (!read.exists) return mismatch('missing', file, null, null, null, false, false);
@@ -305,6 +306,9 @@ export async function probeSessionFile(file, {
   const data = read.data;
   const legacy = data.state === undefined && data.token === undefined && data.session === undefined;
   const alive = pidAlive(data.pid, killImpl);
+  // Windows (and default macOS) filesystems are case-insensitive: `a.json` and `A.json` are the
+  // same file. On those, a case typo must never look like a safe takeover.
+  const caseInsensitiveFs = platform === 'win32' || platform === 'darwin';
 
   if (!legacy && data.state === 'starting') {
     return mismatch(alive ? 'starting-live' : 'stale', file, data, read.raw, null, alive, false);
@@ -313,7 +317,12 @@ export async function probeSessionFile(file, {
     return mismatch('invalid', file, data, read.raw, null, alive, false);
   }
   if (!legacy && data.session !== expectedSession) {
-    return mismatch('session-mismatch', file, data, read.raw, null, alive, false);
+    const out = mismatch('session-mismatch', file, data, read.raw, null, alive, false);
+    // On Windows `a.json` and `A.json` are the same file: a case typo must not look like
+    // "another live server" and must never trigger a takeover that orphans the real session.
+    if (caseInsensitiveFs && typeof data.session === 'string' && typeof expectedSession === 'string'
+      && data.session.toLowerCase() === expectedSession.toLowerCase()) out.caseOnly = true;
+    return out;
   }
   // A new-format handle without a token cannot be identity-checked; never trust it.
   if (!legacy && !data.token) {
@@ -349,7 +358,10 @@ export async function probeSessionFile(file, {
     }
   } else {
     if (body.session !== expectedSession) {
-      return mismatch('session-mismatch', file, data, read.raw, body, alive, false);
+      const out = mismatch('session-mismatch', file, data, read.raw, body, alive, false);
+      if (caseInsensitiveFs && typeof body.session === 'string' && typeof expectedSession === 'string'
+        && body.session.toLowerCase() === expectedSession.toLowerCase()) out.caseOnly = true;
+      return out;
     }
     if (token && body.tokenOk !== true) {
       return mismatch('session-mismatch', file, data, read.raw, body, alive, false);
@@ -392,10 +404,12 @@ export async function takeSessionSlot(ctx, { token, probeOpts = {} } = {}) {
       if (claimSession(ctx.file, record)) return record;
       continue;
     }
-    if (['stale', 'invalid', 'session-mismatch'].includes(probe.kind)) {
+    if (['stale', 'invalid'].includes(probe.kind)) {
       removeIfUnchanged(ctx.file, probe.raw);
       continue;
     }
+    // A session-mismatch means a live server with a different identity. Removing its file
+    // could orphan that server, so refuse and let the caller resolve the name (or stop it).
     throw new SessionBusy(probe.kind, probe);
   }
   throw new SessionBusy('contention');

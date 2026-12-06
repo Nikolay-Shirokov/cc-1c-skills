@@ -8,6 +8,7 @@ import {
   pidAlive,
   probeSessionFile,
   releaseSession,
+  removeIfUnchanged,
   resolveSessionContext,
   resolveSessionName,
   resolveStateDir,
@@ -20,6 +21,7 @@ export {
   pidAlive,
   probeSessionFile,
   releaseSession,
+  removeIfUnchanged,
   resolveSessionContext,
   resolveSessionName,
   resolveStateDir,
@@ -39,6 +41,10 @@ export function publicSession(data = {}) {
 export function probeMessage(probe, ctx) {
   const data = probe?.data || {};
   const pid = data.pid !== undefined ? `pid ${data.pid}` : 'unknown pid';
+  const liveName = probe?.body?.session || probe?.data?.session;
+  if (probe?.kind === 'session-mismatch' && probe.caseOnly && liveName) {
+    return `Session name "${ctx.name}" differs only by case from the live "${liveName}". Use --session=${liveName}.`;
+  }
   switch (probe?.kind) {
     case 'starting-live':
     case 'initializing':
@@ -49,7 +55,8 @@ export function probeMessage(probe, ctx) {
       return `Session "${ctx.name}" is held by ${pid}, which does not answer on port ${data.port}. `
         + `Inspect or stop it manually. File: ${probe.file}`;
     case 'session-mismatch':
-      return `Session "${ctx.name}" points at a different live server (session-mismatch). ${where(ctx)}`;
+      return `Session "${ctx.name}" points at a different live server (session-mismatch). `
+        + `Run \`sessions\`; use the live name, or stop this stale handle: stop --session=${ctx.name}. ${where(ctx)}`;
     case 'missing':
     case 'stale':
     case 'invalid':
@@ -61,6 +68,11 @@ export function probeMessage(probe, ctx) {
 
 export function busyMessage(probe, ctx) {
   const data = probe?.data || {};
+  if (probe?.kind === 'session-mismatch' && probe.caseOnly) {
+    const live = probe.body?.session || probe.data?.session;
+    return `Session "${ctx.name}" differs only by case from the live "${live}". `
+      + `It is already running; reuse --session=${live}, or stop it.`;
+  }
   switch (probe?.kind) {
     case 'legacy-live':
       return `An older-version session "${DEFAULT_SESSION}" is still running (pid ${data.pid}). `
@@ -88,7 +100,11 @@ export function busyMessage(probe, ctx) {
  * Resolve the request to a live session and return its public fields plus private handles.
  * Read-only: never deletes a file. `status`/`sessions` own pruning.
  */
-export async function loadSession(flag, { allowDisconnected = false, allowUnresponsive = false } = {}) {
+export async function loadSession(flag, {
+  allowDisconnected = false,
+  allowUnresponsive = false,
+  allowDead = false,
+} = {}) {
   let ctx;
   try {
     ctx = resolveSessionContext({ flag });
@@ -102,10 +118,24 @@ export async function loadSession(flag, { allowDisconnected = false, allowUnresp
   // A stale/missing new-format file must not hide a live old-format default.
   if (ctx.name === DEFAULT_SESSION && ['missing', 'stale', 'invalid'].includes(probe.kind)) {
     const lp = await probeSessionFile(ctx.legacyFile, { expectedSession: DEFAULT_SESSION });
-    if (!['missing', 'stale', 'invalid'].includes(lp.kind)) {
+    if (lp.kind !== 'missing') {
       probe = lp;
       legacy = true;
     }
+  }
+
+  // `stop` may clean a provably dead handle. A case-only mismatch is NOT dead: on Windows it
+  // is the live session under the same file name, and deleting it would orphan the server.
+  const dead = ['stale', 'invalid'].includes(probe.kind)
+    || (probe.kind === 'session-mismatch' && !probe.caseOnly);
+  if (allowDead && dead) {
+    return {
+      dead: true,
+      session: ctx.name,
+      legacy,
+      __ctx: legacy ? { ...ctx, file: ctx.legacyFile } : ctx,
+      __probe: probe,
+    };
   }
 
   const usable = probe.kind === 'running'

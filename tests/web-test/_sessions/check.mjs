@@ -284,6 +284,11 @@ console.log('\n# probe matrix');
   check('fresh invalid is initializing', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'initializing');
   utimesSync(file, new Date(0), new Date(0));
   check('old invalid is invalid', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'invalid');
+
+  write({ state: 'ready', session: 'A', pid: process.pid, port: 1, token: 't' });
+  const caseProbe = await STORE.probeSessionFile(file, { expectedSession: 'a', platform: 'win32' });
+  check('case-only mismatch', caseProbe.kind, 'session-mismatch');
+  check('case-only marked', caseProbe.caseOnly, true);
 }
 
 console.log('\n# takeSessionSlot');
@@ -321,6 +326,17 @@ console.log('\n# takeSessionSlot');
     check('live legacy refused', e.kind, 'legacy-live');
   }
   await legacySrv.close();
+
+  // A case typo must not take over the live session's file (on Windows it is the same file).
+  writeJson(file, { state: 'ready', session: 'A', pid: process.pid, port: 1, token: 't' });
+  const caseRaw = readFileSync(file, 'utf8');
+  try {
+    await STORE.takeSessionSlot(ctx, { token: 'new', probeOpts: { platform: 'win32' } });
+    check('case-only takeover refused', 'did not throw', 'throws');
+  } catch (e) {
+    check('case-only takeover refused', e.kind, 'session-mismatch');
+  }
+  check('case-only file kept', readFileSync(file, 'utf8'), caseRaw);
 }
 
 console.log('\n# error-shot names');
@@ -353,6 +369,29 @@ console.log('\n# CLI smoke (no browser)');
   check('sessions exit 0', r.status, 0);
   check('sessions empty', JSON.parse(r.stdout).sessions.length, 0);
 
+  const staleFile = join(empty, 'sessions', 'stale.json');
+  writeJson(staleFile, { state: 'ready', session: 'stale', pid: 999999999, port: 1, token: 't' });
+  r = cli(['stop', '--session=stale']);
+  check('stop stale exit 0', r.status, 0);
+  check('stop stale removed', existsSync(staleFile), false);
+
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    const caseFile = join(empty, 'sessions', 'a.json');
+    writeJson(caseFile, { state: 'ready', session: 'A', pid: 999999999, port: 1, token: 't' });
+    r = cli(['stop', '--session=a']);
+    check('stop case-only exit 1', r.status, 1);
+    check('stop case-only hint', /differs only by case/.test(r.stderr), true);
+    check('stop case-only keeps file', existsSync(caseFile), true);
+
+    r = cli(['status', '--session=a']);
+    check('status case-only exit 1', r.status, 1);
+    check('status case-only hint', /differs only by case/.test(r.stdout), true);
+
+    r = cli(['sessions']);
+    const listed = JSON.parse(r.stdout).sessions.find(s => s.name === 'a');
+    check('sessions uses the file handle name', listed?.recordedSession, 'A');
+  }
+
   r = cli(['status']);
   check('status exit 1', r.status, 1);
   const statusOut = JSON.parse(r.stdout);
@@ -366,6 +405,19 @@ console.log('\n# CLI smoke (no browser)');
   r = cli(['exec', '-'], '');
   check('exec without session exit 1', r.status, 1);
   check('exec message', /No active session/.test(r.stderr), true);
+
+  r = cli(['stop', 'orders']);
+  check('stop positional rejected', r.status, 1);
+  check('stop positional hint', /use --session=/.test(r.stderr), true);
+
+  r = cli(['status', 'orders']);
+  check('status positional rejected', r.status, 1);
+
+  r = cli(['exec', 'x.js', 'orders'], '');
+  check('exec positional rejected', r.status, 1);
+
+  r = cli(['sessions', 'orders']);
+  check('sessions positional rejected', r.status, 1);
 
   r = cli(['run', 'http://127.0.0.1:1/', '-', '--session=a'], '');
   check('run rejects --session', r.status, 1);

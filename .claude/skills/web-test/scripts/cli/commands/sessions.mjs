@@ -14,7 +14,8 @@ import {
 
 function stateOf(kind) {
   if (kind === 'starting-live' || kind === 'initializing') return 'starting';
-  if (kind === 'running' || kind === 'browser-disconnected') return 'ready';
+  if (kind === 'running') return 'ready';
+  if (kind === 'browser-disconnected') return 'disconnected';
   if (kind === 'unresponsive-live') return 'unresponsive';
   if (kind === 'session-mismatch') return 'mismatch';
   return kind;
@@ -47,7 +48,9 @@ export async function cmdSessions() {
       removeIfUnchanged(probe.file, probe.raw);
       continue;
     }
-    const name = probe.data?.session || basename(probe.file, '.json');
+    // The file name is the actionable handle; `recordedSession` exposes a conflicting identity.
+    const name = basename(probe.file, '.json');
+    const recorded = probe.data?.session;
     if (name === DEFAULT_SESSION
       && ['running', 'browser-disconnected', 'starting-live'].includes(probe.kind)) {
       liveDefault = true;
@@ -56,6 +59,7 @@ export async function cmdSessions() {
       name,
       state: stateOf(probe.kind),
       ...publicSession(probe.data),
+      ...(recorded && recorded !== name ? { recordedSession: recorded } : {}),
       legacy: !!probe.legacy,
       connected: connectedOf(probe.kind),
     });

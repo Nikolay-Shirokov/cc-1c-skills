@@ -130,6 +130,9 @@ that is already live — use another name instead. A running session keeps the e
 start; `stop` then `start` is how a skill update takes effect. `run` and `test` open their own
 browser and take no `--session`.
 
+Use a name unique to this task. If `start` exits before `status` is ready, read its output: a live
+name, a licence blocker, or a login prompt will not become ready.
+
 ### Writing exec scripts
 
 All browser.mjs exports are globals — no `import` needed.

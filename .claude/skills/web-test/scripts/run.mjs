@@ -62,6 +62,21 @@ if (sessionFlag !== undefined) {
   }
 }
 
+// A session name is a flag, never a positional. Without this, `stop orders` would silently
+// stop the default session (possibly another task's) instead of the one the caller meant.
+const MAX_POSITIONAL = { start: 1, exec: 1, shot: 1, stop: 0, status: 0, sessions: 0 };
+const POSITIONAL_HINT = {
+  start: 'start takes one URL; use --session=<name> for a named session',
+  exec: 'exec takes one file; use --session=<name> for a named session',
+  shot: 'shot takes one file; use --session=<name> for a named session',
+  stop: 'stop takes no arguments; use --session=<name>',
+  status: 'status takes no arguments; use --session=<name>',
+  sessions: 'sessions takes no arguments',
+};
+if (MAX_POSITIONAL[cmd] !== undefined && args.length > MAX_POSITIONAL[cmd]) {
+  die(POSITIONAL_HINT[cmd]);
+}
+
 // Login for start/run. An empty --user= usually means an unset shell variable — refuse rather
 // than fall back to the publication's user unnoticed.
 const login = { user: flagValue('user'), password: flagValue('password') };
