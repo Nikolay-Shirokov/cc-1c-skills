@@ -61,6 +61,21 @@ if (sessionFlag !== undefined) {
     die('--session= applies to start, exec, shot, stop, status; run and test open their own browser');
   }
 }
+if (rawArgs.includes('--session')) die('--session= requires a name: --session=<name>');
+
+// Unknown options on session commands would otherwise be dropped and the command would
+// silently act on `default` (e.g. a typo `--sesion=orders` before `stop`).
+const SESSION_COMMANDS = ['start', 'exec', 'shot', 'stop', 'status', 'sessions'];
+if (SESSION_COMMANDS.includes(cmd)) {
+  const KNOWN = [
+    '--session=', '--user=', '--password=', '--no-record',
+    '--timeout=', '--timeout-min=', '--web', '--login=', '--ready=',
+    '--no-preserve-clipboard',
+  ];
+  const unknown = rawArgs.find(a => a.startsWith('--')
+    && !KNOWN.some(k => (k.endsWith('=') ? a.startsWith(k) : a === k)));
+  if (unknown) die(`Unknown option: ${unknown}`);
+}
 
 // A session name is a flag, never a positional. Without this, `stop orders` would silently
 // stop the default session (possibly another task's) instead of the one the caller meant.

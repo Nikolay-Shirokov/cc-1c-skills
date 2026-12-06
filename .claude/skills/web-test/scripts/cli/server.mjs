@@ -36,8 +36,14 @@ export function createHandler({ session, token, onStop }) {
         // a session with the same name. Bound the disconnect like the signal path in start.
         await softDeadline(browser.disconnect(), 20000, 'disconnect');
         try { onStop(); } catch { /* the file is a handle, not a reason to fail the stop */ }
-        res.on('finish', () => process.exit(0));
-        json(res, { ok: true, message: 'Stopping' });
+        // A client abort must not leave this one-shot server alive after the handle is gone:
+        // exit on close, with a fallback timer in case the response never emits it.
+        let exited = false;
+        const done = () => { if (exited) return; exited = true; process.exit(0); };
+        res.on('close', done);
+        const fallback = setTimeout(done, 1000);
+        fallback.unref?.();
+        try { json(res, { ok: true, message: 'Stopping' }); } catch { done(); }
 
       } else if (req.method === 'GET' && req.url === '/status') {
         json(res, {

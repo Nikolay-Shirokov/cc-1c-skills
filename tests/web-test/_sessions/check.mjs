@@ -134,6 +134,20 @@ checkThrows('broken config', () => {
   check('lenient broken config falls back', r.stateDir, join(proj, '.web-test-state'));
   check('lenient broken config reports error', r.configError instanceof Error, true);
 }
+{
+  const proj = mkdirp(join(BASE, 'p-lenient-shape'));
+  writeJson(join(proj, '.v8-project.json'), { webTest: { stateDir: 1 } });
+  const r = STORE.resolveStateDir({ env: {}, projectRoot: proj, skillRoot: BASE, lenientConfig: true });
+  check('lenient bad shape falls back', r.stateDir, join(proj, '.web-test-state'));
+  check('lenient bad shape reports error', r.configError instanceof Error, true);
+  checkThrows('strict bad shape', () => STORE.resolveStateDir({ env: {}, projectRoot: proj, skillRoot: BASE }), /must be a string/);
+}
+{
+  const proj = project('p-lenient-var', { webTest: { stateDir: '%NOPE%\\x' } });
+  const r = STORE.resolveStateDir({ env: {}, projectRoot: proj, skillRoot: BASE, platform: 'win32', lenientConfig: true });
+  check('lenient bad path falls back', r.stateDir, join(proj, '.web-test-state'));
+  check('lenient bad path reports error', r.configError instanceof Error, true);
+}
 checkThrows('webTest not object', () => STORE.resolveStateDir({ env: {}, projectRoot: project('p-bad-webTest', { webTest: [] }) }), /must be an object/);
 checkThrows('stateDir not string', () => STORE.resolveStateDir({ env: {}, projectRoot: project('p-bad-stateDir', { webTest: { stateDir: 1 } }) }), /must be a string/);
 checkThrows('empty stateDir', () => STORE.resolveStateDir({ env: {}, projectRoot: project('p-empty-stateDir', { webTest: { stateDir: '   ' } }) }), /path is empty/);
@@ -190,6 +204,10 @@ console.log('\n# session context');
   check('file', ctx.file, join(proj, '.state', 'sessions', 'a.json'));
   check('legacy', ctx.legacyFile, join(SKILL, '.browser-session.json'));
   check('error shots', ctx.errorShotDir, join(proj, '.state', 'error-shots'));
+
+  const tempSkill = mkdirp(join(BASE, 'skill-context'));
+  const isolated = STORE.resolveSessionContext({ flag: 'a', env: {}, projectRoot: proj, skillRoot: tempSkill });
+  check('legacy follows skillRoot', isolated.legacyFile, join(tempSkill, '.browser-session.json'));
 }
 
 console.log('\n# claim / atomic / release');
@@ -296,6 +314,10 @@ console.log('\n# probe matrix');
   const caseProbe = await STORE.probeSessionFile(file, { expectedSession: 'a', platform: 'win32' });
   check('case-only mismatch', caseProbe.kind, 'session-mismatch');
   check('case-only marked', caseProbe.caseOnly, true);
+
+  write({ state: 'ready', session: 'B', pid: 999999999, port: 1, token: 't' });
+  check('dead mismatched handle is stale',
+    (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
 }
 
 console.log('\n# takeSessionSlot');
@@ -398,7 +420,7 @@ console.log('\n# CLI smoke (no browser)');
 
   if (process.platform === 'win32' || process.platform === 'darwin') {
     const caseFile = join(empty, 'sessions', 'a.json');
-    writeJson(caseFile, { state: 'ready', session: 'A', pid: 999999999, port: 1, token: 't' });
+    writeJson(caseFile, { state: 'ready', session: 'A', pid: process.pid, port: 1, token: 't' });
     r = cli(['stop', '--session=a']);
     check('stop case-only exit 1', r.status, 1);
     check('stop case-only hint', /differs only by case/.test(r.stderr), true);
@@ -443,6 +465,14 @@ console.log('\n# CLI smoke (no browser)');
 
   r = cli(['sessions', 'orders']);
   check('sessions positional rejected', r.status, 1);
+
+  r = cli(['stop', '--session']);
+  check('bare --session rejected', r.status, 1);
+  check('bare --session hint', /requires a name/.test(r.stderr), true);
+
+  r = cli(['status', '--sesion=orders']);
+  check('unknown option rejected', r.status, 1);
+  check('unknown option hint', /Unknown option/.test(r.stderr), true);
 
   r = cli(['run', 'http://127.0.0.1:1/', '-', '--session=a'], '');
   check('run rejects --session', r.status, 1);

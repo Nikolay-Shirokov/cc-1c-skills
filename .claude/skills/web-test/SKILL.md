@@ -83,7 +83,7 @@ An adjacent web system next to 1C in one video, or a video of a web product with
 # 1. Start session in the background â€” `start` stays running as the server, so don't wait on
 #    its stdout. Poll `status` instead: it exits 0 only once the session is loaded and live.
 node $RUN start <url>            # run_in_background=true
-until node $RUN status >/dev/null 2>&1; do sleep 2; done   # exit 0 = ready
+for i in {1..60}; do node $RUN status >/dev/null 2>&1 && break; sleep 2; done   # exit 0 = ready
 
 # 2. Execute scripts against running session
 cat <<'SCRIPT' | node $RUN exec -
@@ -117,7 +117,7 @@ command. Names are short ASCII tokens: letters, digits, `.`, `_`, `-` (max 64).
 
 ```bash
 node $RUN start <url> --session=orders      # run_in_background=true
-until node $RUN status --session=orders >/dev/null 2>&1; do sleep 2; done
+for i in {1..60}; do node $RUN status --session=orders >/dev/null 2>&1 && break; sleep 2; done
 node $RUN exec script.js --session=orders
 node $RUN shot result.png --session=orders
 node $RUN stop --session=orders
@@ -129,6 +129,8 @@ which may be another task's session. `start` fails if the name is already live â
 `run` and `test` take no `--session`.
 
 Use a name unique to this task. If `start` exits, read its output instead of polling.
+Parallel sessions share one OS clipboard: don't fill fields in two sessions at the same moment;
+serialize field edits.
 
 ### Writing exec scripts
 

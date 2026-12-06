@@ -76,6 +76,7 @@ export async function cmdSessions() {
     removeIfUnchanged(LEGACY_SESSION_FILE, legacy.raw);
   }
 
-  live.sort((a, b) => a.session.localeCompare(b.session) || Number(a.legacy) - Number(b.legacy));
+  live.sort((a, b) => a.session.localeCompare(b.session)
+    || Number(Boolean(a.legacy)) - Number(Boolean(b.legacy)));
   out({ ok: true, stateDir, stateDirSource, sessions: live });
 }

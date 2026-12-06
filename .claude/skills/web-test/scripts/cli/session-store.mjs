@@ -98,6 +98,10 @@ export function resolveStateDir({
   let stateDir;
   let stateDirSource;
   let configError = null;
+  const configFailure = (err) => {
+    configError = err instanceof Error ? err : new Error(err);
+    if (!lenientConfig) throw configError;
+  };
 
   const envRaw = env.WEB_TEST_STATE_DIR;
   if (envRaw !== undefined && String(envRaw).trim() !== '') {
@@ -108,28 +112,31 @@ export function resolveStateDir({
   } else {
     const info = readProjectConfigInfo(projectRoot);
     if (info.error) {
-      configError = new Error(`${projectConfigPath(projectRoot)}: ${info.error.message}`);
       // Recovery commands (stop/status/sessions) must survive a config typo; start/exec/shot
       // keep failing loudly so a typo cannot silently move the handle.
-      if (!lenientConfig) throw configError;
+      configFailure(`${projectConfigPath(projectRoot)}: ${info.error.message}`);
     }
     const webTest = info.value?.webTest;
     if (webTest !== undefined) {
       if (webTest === null || typeof webTest !== 'object' || Array.isArray(webTest)) {
-        throw new Error(`${projectConfigPath(projectRoot)}: "webTest" must be an object`);
-      }
-      if (webTest.stateDir !== undefined) {
+        configFailure(`${projectConfigPath(projectRoot)}: "webTest" must be an object`);
+      } else if (webTest.stateDir !== undefined) {
         if (typeof webTest.stateDir !== 'string') {
-          throw new Error(`${projectConfigPath(projectRoot)}: "webTest.stateDir" must be a string`);
+          configFailure(`${projectConfigPath(projectRoot)}: "webTest.stateDir" must be a string`);
+        } else {
+          try {
+            stateDir = normalizePathValue(webTest.stateDir, {
+              base: projectRoot,
+              platform,
+              homedir,
+              env,
+              source: `${projectConfigPath(projectRoot)} "webTest.stateDir"`,
+            });
+            stateDirSource = 'config';
+          } catch (e) {
+            configFailure(e);
+          }
         }
-        stateDir = normalizePathValue(webTest.stateDir, {
-          base: projectRoot,
-          platform,
-          homedir,
-          env,
-          source: `${projectConfigPath(projectRoot)} "webTest.stateDir"`,
-        });
-        stateDirSource = 'config';
       }
     }
     if (stateDir === undefined) {
@@ -174,7 +181,9 @@ export function resolveSessionContext({
     configError,
     sessionsDir,
     file: join(sessionsDir, `${name}.json`),
-    legacyFile: LEGACY_SESSION_FILE,
+    legacyFile: env.WEB_TEST_LEGACY_SESSION
+      ? resolve(env.WEB_TEST_LEGACY_SESSION)
+      : resolve(skillRoot, '.browser-session.json'),
     errorShotDir: join(stateDir, 'error-shots'),
   };
 }
@@ -328,6 +337,8 @@ export async function probeSessionFile(file, {
     return mismatch('invalid', file, data, read.raw, null, alive, false);
   }
   if (!legacy && data.session !== expectedSession) {
+    // A renamed/copied handle whose process is gone is stale, not a live stranger.
+    if (!alive) return mismatch('stale', file, data, read.raw, null, false, false);
     const out = mismatch('session-mismatch', file, data, read.raw, null, alive, false);
     // On Windows `a.json` and `A.json` are the same file: a case typo must not look like
     // "another live server" and must never trigger a takeover that orphans the real session.
