@@ -12,9 +12,12 @@ import {
 export async function cmdStatus(session) {
   let ctx;
   try {
-    ctx = resolveSessionContext({ flag: session });
+    ctx = resolveSessionContext({ flag: session, lenientConfig: true });
   } catch (e) {
     die(e.message);
+  }
+  if (ctx.configError) {
+    process.stderr.write(`warning: ${ctx.configError.message}; using ${ctx.stateDir}\n`);
   }
 
   let probe = await probeSessionFile(ctx.file, { expectedSession: ctx.name });

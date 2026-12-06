@@ -127,6 +127,13 @@ checkThrows('broken config', () => {
   writeFileSync(join(proj, '.v8-project.json'), '{ not json');
   return STORE.resolveStateDir({ env: {}, projectRoot: proj, skillRoot: BASE });
 }, /\.v8-project\.json/);
+{
+  const proj = mkdirp(join(BASE, 'p-lenient-broken'));
+  writeFileSync(join(proj, '.v8-project.json'), '{ not json');
+  const r = STORE.resolveStateDir({ env: {}, projectRoot: proj, skillRoot: BASE, lenientConfig: true });
+  check('lenient broken config falls back', r.stateDir, join(proj, '.web-test-state'));
+  check('lenient broken config reports error', r.configError instanceof Error, true);
+}
 checkThrows('webTest not object', () => STORE.resolveStateDir({ env: {}, projectRoot: project('p-bad-webTest', { webTest: [] }) }), /must be an object/);
 checkThrows('stateDir not string', () => STORE.resolveStateDir({ env: {}, projectRoot: project('p-bad-stateDir', { webTest: { stateDir: 1 } }) }), /must be a string/);
 checkThrows('empty stateDir', () => STORE.resolveStateDir({ env: {}, projectRoot: project('p-empty-stateDir', { webTest: { stateDir: '   ' } }) }), /path is empty/);
@@ -362,12 +369,26 @@ console.log('\n# error-shot names');
 console.log('\n# CLI smoke (no browser)');
 {
   const empty = mkdirp(join(BASE, 'cli-empty'));
-  const env = { ...process.env, WEB_TEST_STATE_DIR: empty };
+  const env = {
+    ...process.env,
+    WEB_TEST_STATE_DIR: empty,
+    WEB_TEST_SESSION: '',
+    WEB_TEST_LEGACY_SESSION: join(BASE, 'no-legacy.json'),
+  };
   const cli = (args, input) => spawnSync(process.execPath, [RUN, ...args], { encoding: 'utf8', env, input });
 
   let r = cli(['sessions']);
   check('sessions exit 0', r.status, 0);
   check('sessions empty', JSON.parse(r.stdout).sessions.length, 0);
+
+  const initFile = join(empty, 'sessions', 'init.json');
+  mkdirp(join(empty, 'sessions'));
+  writeFileSync(initFile, '{');
+  r = cli(['sessions']);
+  check('sessions survives a mid-write file', r.status, 0);
+  const initEntry = JSON.parse(r.stdout).sessions.find(s => s.session === 'init');
+  check('mid-write listed as starting', initEntry?.state, 'starting');
+  removePathSync(initFile);
 
   const staleFile = join(empty, 'sessions', 'stale.json');
   writeJson(staleFile, { state: 'ready', session: 'stale', pid: 999999999, port: 1, token: 't' });
@@ -388,8 +409,12 @@ console.log('\n# CLI smoke (no browser)');
     check('status case-only hint', /differs only by case/.test(r.stdout), true);
 
     r = cli(['sessions']);
-    const listed = JSON.parse(r.stdout).sessions.find(s => s.name === 'a');
-    check('sessions uses the file handle name', listed?.recordedSession, 'A');
+    const listed = JSON.parse(r.stdout).sessions.find(s => s.session === 'a');
+    check('sessions uses session key', listed?.session, 'a');
+    check('sessions records the conflicting identity', listed?.recordedSession, 'A');
+    check('sessions omits port', listed?.port, undefined);
+    check('sessions omits connected', listed?.connected, undefined);
+    check('sessions omits legacy:false', listed?.legacy, undefined);
   }
 
   r = cli(['status']);

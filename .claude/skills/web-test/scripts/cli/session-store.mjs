@@ -16,7 +16,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SESSION = 'default';
 export const DEFAULT_PROJECT_ROOT = defaultProjectRoot;
 export const DEFAULT_SKILL_ROOT = resolve(__dirname, '..', '..');
-export const LEGACY_SESSION_FILE = resolve(DEFAULT_SKILL_ROOT, '.browser-session.json');
+export const LEGACY_SESSION_FILE = process.env.WEB_TEST_LEGACY_SESSION
+  ? resolve(process.env.WEB_TEST_LEGACY_SESSION)
+  : resolve(DEFAULT_SKILL_ROOT, '.browser-session.json');
 
 const NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const WIN_DEVICE_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
@@ -91,9 +93,11 @@ export function resolveStateDir({
   skillRoot = DEFAULT_SKILL_ROOT,
   platform = process.platform,
   homedir = osHomedir(),
+  lenientConfig = false,
 } = {}) {
   let stateDir;
   let stateDirSource;
+  let configError = null;
 
   const envRaw = env.WEB_TEST_STATE_DIR;
   if (envRaw !== undefined && String(envRaw).trim() !== '') {
@@ -104,7 +108,10 @@ export function resolveStateDir({
   } else {
     const info = readProjectConfigInfo(projectRoot);
     if (info.error) {
-      throw new Error(`${projectConfigPath(projectRoot)}: ${info.error.message}`);
+      configError = new Error(`${projectConfigPath(projectRoot)}: ${info.error.message}`);
+      // Recovery commands (stop/status/sessions) must survive a config typo; start/exec/shot
+      // keep failing loudly so a typo cannot silently move the handle.
+      if (!lenientConfig) throw configError;
     }
     const webTest = info.value?.webTest;
     if (webTest !== undefined) {
@@ -143,7 +150,7 @@ export function resolveStateDir({
   } catch (e) {
     if (e.code !== 'ENOENT') throw e;
   }
-  return { stateDir, stateDirSource };
+  return { stateDir, stateDirSource, configError };
 }
 
 export function resolveSessionContext({
@@ -153,24 +160,28 @@ export function resolveSessionContext({
   skillRoot = DEFAULT_SKILL_ROOT,
   platform = process.platform,
   homedir = osHomedir(),
+  lenientConfig = false,
 } = {}) {
   const name = resolveSessionName({ flag, env });
-  const { stateDir, stateDirSource } = resolveStateDir({ env, projectRoot, skillRoot, platform, homedir });
+  const { stateDir, stateDirSource, configError } = resolveStateDir({
+    env, projectRoot, skillRoot, platform, homedir, lenientConfig,
+  });
   const sessionsDir = join(stateDir, 'sessions');
   return {
     name,
     stateDir,
     stateDirSource,
+    configError,
     sessionsDir,
     file: join(sessionsDir, `${name}.json`),
-    legacyFile: resolve(skillRoot, '.browser-session.json'),
+    legacyFile: LEGACY_SESSION_FILE,
     errorShotDir: join(stateDir, 'error-shots'),
   };
 }
 
 /** Create the state dir, sessions/ and a self-ignoring .gitignore. Idempotent. */
 export function ensureStateDir(stateDir) {
-  mkdirSync(join(stateDir, 'sessions'), { recursive: true });
+  mkdirSync(join(stateDir, 'sessions'), { recursive: true, mode: 0o700 });
   try {
     writeFileSync(join(stateDir, '.gitignore'), '*\n', { flag: 'wx' });
   } catch (e) {
@@ -211,11 +222,11 @@ export function readSessionFile(file) {
 /** Atomic no-clobber claim. True when this process created the file. */
 export function claimSession(file, record) {
   try {
-    writeFileSync(file, JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
+    writeFileSync(file, JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     return true;
   } catch (e) {
     if (e.code === 'EEXIST') return false;
-    try { unlinkSync(file); } catch { /* our own partial file, best effort */ }
+    // `wx` did not create the file; do not unlink a path another process may own.
     throw e;
   }
 }
@@ -227,7 +238,7 @@ function sleepSync(ms) {
 /** Replace the record; tmp + rename is atomic, and renameSync replaces an existing file on Windows. */
 export function writeSessionAtomic(file, record) {
   const tmp = join(dirname(file), `.${basename(file)}.${process.pid}.${Date.now()}.tmp`);
-  writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n');
+  writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
   for (let attempt = 0; ; attempt++) {
     try {
       renameSync(tmp, file);

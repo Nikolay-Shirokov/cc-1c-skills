@@ -1,7 +1,7 @@
 // web-test cli/server v2.0 — HTTP server для exec/shot/stop/status в процессе start
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import * as browser from '../browser.mjs';
-import { json, readBody } from './util.mjs';
+import { json, readBody, softDeadline } from './util.mjs';
 import { executeScript } from './exec-context.mjs';
 
 const TOKEN_HEADER = 'x-web-test-token';
@@ -32,10 +32,12 @@ export function createHandler({ session, token, onStop }) {
 
       } else if (req.method === 'POST' && req.url === '/stop') {
         if (!authorized(req)) return deny(res);
-        json(res, { ok: true, message: 'Stopping' });
-        await browser.disconnect();
+        // Release the handle before answering: a client that gets 200 may immediately start
+        // a session with the same name. Bound the disconnect like the signal path in start.
+        await softDeadline(browser.disconnect(), 20000, 'disconnect');
         try { onStop(); } catch { /* the file is a handle, not a reason to fail the stop */ }
-        process.exit(0);
+        res.on('finish', () => process.exit(0));
+        json(res, { ok: true, message: 'Stopping' });
 
       } else if (req.method === 'GET' && req.url === '/status') {
         json(res, {

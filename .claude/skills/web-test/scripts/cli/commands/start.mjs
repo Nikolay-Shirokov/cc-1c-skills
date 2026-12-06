@@ -82,7 +82,8 @@ export async function cmdStart(url, { user, password, session } = {}, web = null
       })();
       return;
     }
-    // The session file and this reply carry the user, never the password or the token.
+    // This reply carries the user, never the password or the token. The session file
+    // carries the token for exec/stop and is written owner-only.
     out({ ok: true, message: 'Browser ready', port, ...(user ? { user } : {}), ...state, session: ctx.name });
   });
 }

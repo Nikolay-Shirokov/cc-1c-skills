@@ -21,20 +21,17 @@ function stateOf(kind) {
   return kind;
 }
 
-function connectedOf(kind) {
-  if (kind === 'running') return true;
-  if (kind === 'browser-disconnected') return false;
-  return null;
-}
-
 export async function cmdSessions() {
   let state;
   try {
-    state = resolveStateDir({});
+    state = resolveStateDir({ lenientConfig: true });
   } catch (e) {
     die(e.message);
   }
-  const { stateDir, stateDirSource } = state;
+  const { stateDir, stateDirSource, configError } = state;
+  if (configError) {
+    process.stderr.write(`warning: ${configError.message}; using ${stateDir}\n`);
+  }
   const files = listSessionFiles(join(stateDir, 'sessions'));
 
   const probes = await Promise.all(files.map(file =>
@@ -56,12 +53,11 @@ export async function cmdSessions() {
       liveDefault = true;
     }
     live.push({
-      name,
+      session: name,
       state: stateOf(probe.kind),
-      ...publicSession(probe.data),
+      ...publicSession(probe.data, { includePort: false }),
       ...(recorded && recorded !== name ? { recordedSession: recorded } : {}),
-      legacy: !!probe.legacy,
-      connected: connectedOf(probe.kind),
+      ...(probe.legacy ? { legacy: true } : {}),
     });
   }
 
@@ -70,17 +66,16 @@ export async function cmdSessions() {
   const legacy = await probeSessionFile(LEGACY_SESSION_FILE, { expectedSession: DEFAULT_SESSION });
   if (['running', 'browser-disconnected', 'unresponsive-live'].includes(legacy.kind)) {
     live.push({
-      name: DEFAULT_SESSION,
+      session: DEFAULT_SESSION,
       state: stateOf(legacy.kind),
-      ...publicSession(legacy.data),
+      ...publicSession(legacy.data, { includePort: false }),
       legacy: true,
-      connected: connectedOf(legacy.kind),
       ...(liveDefault ? { superseded: true } : {}),
     });
   } else if (['stale', 'invalid', 'session-mismatch'].includes(legacy.kind)) {
     removeIfUnchanged(LEGACY_SESSION_FILE, legacy.raw);
   }
 
-  live.sort((a, b) => a.name.localeCompare(b.name) || Number(a.legacy) - Number(b.legacy));
+  live.sort((a, b) => a.session.localeCompare(b.session) || Number(a.legacy) - Number(b.legacy));
   out({ ok: true, stateDir, stateDirSource, sessions: live });
 }

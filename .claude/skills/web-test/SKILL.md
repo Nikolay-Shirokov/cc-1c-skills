@@ -121,7 +121,7 @@ until node $RUN status --session=orders >/dev/null 2>&1; do sleep 2; done
 node $RUN exec script.js --session=orders
 node $RUN shot result.png --session=orders
 node $RUN stop --session=orders
-node $RUN sessions                          # live sessions: name, url, cwd
+node $RUN sessions                          # live sessions: session, url, cwd
 ```
 
 Pass the same `--session` to `status`/`exec`/`shot`/`stop`; without it the command means `default`,

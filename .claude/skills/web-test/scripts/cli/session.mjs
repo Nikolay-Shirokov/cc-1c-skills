@@ -30,9 +30,11 @@ export {
 const where = (ctx) => `State dir: ${ctx.stateDir}. Run \`sessions\` to list live ones.`;
 
 /** Public session fields for CLI output: never the token, never internal handles. */
-export function publicSession(data = {}) {
+export function publicSession(data, { includePort = true } = {}) {
+  data = data || {};
   const out = {};
   for (const k of ['url', 'port', 'pid', 'cwd', 'startedAt', 'user']) {
+    if (k === 'port' && !includePort) continue;
     if (data[k] !== undefined) out[k] = data[k];
   }
   return out;
@@ -104,12 +106,16 @@ export async function loadSession(flag, {
   allowDisconnected = false,
   allowUnresponsive = false,
   allowDead = false,
+  lenientConfig = false,
 } = {}) {
   let ctx;
   try {
-    ctx = resolveSessionContext({ flag });
+    ctx = resolveSessionContext({ flag, lenientConfig });
   } catch (e) {
     die(e.message);
+  }
+  if (ctx.configError) {
+    process.stderr.write(`warning: ${ctx.configError.message}; using ${ctx.stateDir}\n`);
   }
 
   let probe = await probeSessionFile(ctx.file, { expectedSession: ctx.name });

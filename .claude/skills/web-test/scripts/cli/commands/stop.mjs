@@ -8,6 +8,7 @@ export async function cmdStop(session) {
     allowDisconnected: true,
     allowUnresponsive: true,
     allowDead: true,
+    lenientConfig: true,
   });
   // A crash leaves a dead handle; stop is the natural cleanup and must be idempotent.
   if (sess.dead) {
