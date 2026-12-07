@@ -94,9 +94,9 @@ SCRIPT
 # 2b. Execute without video recording (for debugging/testing)
 cat script.js | node $RUN exec - --no-record
 
-# 2c. Override exec HTTP timeout (default 30 min). Use for long scripts
-#     such as multi-block recordings + addNarration. This bounds only the client's
-#     wait; the server-side script keeps running.
+# 2c. Timeout for one exec call (default 30 min). Use for long scripts
+#     such as multi-block recordings + addNarration. On timeout the script keeps
+#     running and the session stays busy until it ends.
 cat script.js | node $RUN exec - --timeout-min=120
 cat script.js | node $RUN exec - --timeout=7200000
 WEB_TEST_EXEC_TIMEOUT_MS=7200000 node $RUN exec script.js
@@ -145,13 +145,9 @@ node $RUN sessions                          # live sessions: session, url, cwd
 
 Pass the same `--session` to `status`/`exec`/`shot`/`stop`; without it the command means `default`,
 which may be another task's session. `start` fails if the name is already live — choose another.
-`run` and `test` take no `--session`.
+Stop only a session you started. `run` and `test` take no `--session`.
 
 Use a name unique to this task. If `start` exits, read its output instead of polling.
-Only one `exec` runs per session at a time: a second concurrent `exec` exits 1 with `session-busy`.
-Use another `--session` or retry after the running script finishes. A client `--timeout` bounds only
-the wait; the server-side script keeps running, so the session stays busy until it ends. Stop only a
-session you started.
 
 Clipboard writes are serialized across sessions on this machine; parallel field fills are safe.
 
