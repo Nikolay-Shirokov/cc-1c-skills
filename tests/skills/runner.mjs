@@ -238,8 +238,9 @@ function timeoutError(error, timeoutMs) {
   return err;
 }
 
-function execSkillRaw(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
+function execSkillRaw(runtime, scriptPath, args, cwd, timeoutMs = 60_000, extraEnv = {}) {
   const execCwd = cwd || REPO_ROOT;
+  const env = { ...process.env, ...extraEnv };
   try {
     if (runtime === 'python') {
       return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
@@ -247,6 +248,7 @@ function execSkillRaw(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
         timeout: timeoutMs,
         stdio: ['pipe', 'pipe', 'pipe'],
         cwd: execCwd,
+        env,
       });
     }
     // PowerShell
@@ -258,6 +260,7 @@ function execSkillRaw(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
       timeout: timeoutMs,
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: execCwd,
+      env,
     });
   } catch (e) {
     if (isTimeout(e)) throw timeoutError(e, timeoutMs);
@@ -265,9 +268,10 @@ function execSkillRaw(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
   }
 }
 
-function execSkillAsync(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
+function execSkillAsync(runtime, scriptPath, args, cwd, timeoutMs = 60_000, extraEnv = {}) {
   return new Promise((resolve, reject) => {
     const execCwd = cwd || REPO_ROOT;
+    const env = { ...process.env, ...extraEnv };
     const cmd = runtime === 'python'
       ? [process.env.PYTHON || 'python', [scriptPath, ...args]]
       : [process.env.POWERSHELL || 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args]];
@@ -276,6 +280,7 @@ function execSkillAsync(runtime, scriptPath, args, cwd, timeoutMs = 60_000) {
       encoding: 'utf8',
       timeout: timeoutMs,
       cwd: execCwd,
+      env,
     }, (error, stdout, stderr) => {
       if (error) {
         const err = isTimeout(error) ? timeoutError(error, timeoutMs) : new Error(error.message);
@@ -332,7 +337,18 @@ function substPlaceholders(s, workDir) {
   const fakePath = join(workDir, process.platform === 'win32' ? 'fake.cmd' : 'fake.sh');
   const pathSep = process.platform === 'win32' ? '\\' : '/';
   return s.replaceAll('{workDir}', workDir).replaceAll('{pathSep}', pathSep)
-    .replaceAll('{fakePlatform}', fakePath).replaceAll('{repoRoot}', REPO_ROOT);
+    .replaceAll('{fakePlatform}', fakePath).replaceAll('{repoRoot}', REPO_ROOT)
+    .replaceAll('{node}', process.execPath);
+}
+
+// Per-case environment for the skill invocation. Values are strings with the same
+// placeholders as args; merged over process.env (the case can override, e.g. PATH).
+function caseEnv(caseData, workDir) {
+  const out = {};
+  for (const [k, v] of Object.entries(caseData.env || {})) {
+    out[k] = substPlaceholders(String(v), workDir);
+  }
+  return out;
 }
 
 function substDeep(value, workDir) {
@@ -968,7 +984,7 @@ async function runPostValidationAsync(postValidate, caseData, workDir, runtime) 
   const script = resolveScript(postValidate.script, runtime);
   const args = [postValidate.flag, targetPath];
   try {
-    await execSkillAsync(runtime, script, args, undefined, caseTimeoutMs(caseData));
+    await execSkillAsync(runtime, script, args, undefined, caseTimeoutMs(caseData), caseEnv(caseData, workDir));
     return null;
   } catch (e) {
     const detail = e.stderr?.trim() || e.stdout?.trim() || e.message;
@@ -1090,7 +1106,7 @@ async function runCaseAsync(testCase, opts) {
         }
         try {
           const preCwd = step.cwd === '{workDir}' ? workDir : undefined;
-          await execSkillAsync(opts.runtime, preScript, preArgs, preCwd, stepTimeoutMs(step, caseData));
+          await execSkillAsync(opts.runtime, preScript, preArgs, preCwd, stepTimeoutMs(step, caseData), caseEnv(caseData, workDir));
         } catch (e) {
           throw new Error(`preRun step "${step.script}" failed: ${e.stderr || e.message}`);
         }
@@ -1115,7 +1131,7 @@ async function runCaseAsync(testCase, opts) {
     const execT0 = performance.now();
     try {
       const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-      ({ stdout, stderr } = await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData)));
+      ({ stdout, stderr } = await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData), caseEnv(caseData, workDir)));
     } catch (e) {
       exitCode = e.status ?? 1;
       stdout = e.stdout || '';
@@ -1236,7 +1252,7 @@ async function runCaseAsync(testCase, opts) {
         const before = snapshotWorkDirBytes(workDir);
         try {
           const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-          await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData));
+          await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData), caseEnv(caseData, workDir));
         } catch (e) {
           errors.push(`Idempotency rerun failed: ${e.timedOut ? e.message : `exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`}`);
         }

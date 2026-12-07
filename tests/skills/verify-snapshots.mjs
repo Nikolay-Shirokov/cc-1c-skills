@@ -167,18 +167,43 @@ function stepTimeoutMs(step, caseData) {
   return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : caseTimeoutMs(caseData);
 }
 
-function execSkill(runtime, scriptRelPath, args, timeout = 60_000, cwd = REPO_ROOT) {
+// Same placeholders as runner.mjs; the DSLs must stay in sync.
+function substPlaceholders(s, workDir) {
+  const fakePath = join(workDir, process.platform === 'win32' ? 'fake.cmd' : 'fake.sh');
+  const pathSep = process.platform === 'win32' ? '\\' : '/';
+  return s.replaceAll('{workDir}', workDir).replaceAll('{pathSep}', pathSep)
+    .replaceAll('{fakePlatform}', fakePath).replaceAll('{repoRoot}', REPO_ROOT)
+    .replaceAll('{node}', process.execPath);
+}
+function substDeep(value, workDir) {
+  if (typeof value === 'string') return substPlaceholders(value, workDir);
+  if (Array.isArray(value)) return value.map(v => substDeep(v, workDir));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substDeep(v, workDir)]));
+  }
+  return value;
+}
+function caseEnv(caseData, workDir) {
+  const out = {};
+  for (const [k, v] of Object.entries(caseData.env || {})) {
+    out[k] = substPlaceholders(String(v), workDir);
+  }
+  return out;
+}
+
+function execSkill(runtime, scriptRelPath, args, timeout = 60_000, cwd = REPO_ROOT, extraEnv = {}) {
   const scriptPath = resolveScript(scriptRelPath, runtime);
+  const env = { ...process.env, ...extraEnv };
   try {
     if (runtime === 'python') {
       return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
-        encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd,
+        encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd, env,
       });
     }
     return execFileSync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-File', scriptPath, ...args
-    ], { encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd });
+    ], { encoding: 'utf8', timeout, stdio: ['pipe', 'pipe', 'pipe'], cwd, env });
   } catch (e) {
     if (e.killed || e.signal === 'SIGTERM') {
       const err = new Error(`timed out after ${timeout} ms`);
@@ -639,9 +664,9 @@ function buildSkillArgs(skillConfig, caseData, workDir, inputFile, runtime) {
         }
     }
   }
-  // Плейсхолдер {workDir} раскрывается и в args_extra — как в runner.mjs.
+  // Плейсхолдеры раскрываются и в args_extra — как в runner.mjs.
   if (caseData.args_extra) {
-    args.push(...caseData.args_extra.map(a => typeof a === 'string' ? a.replace('{workDir}', workDir) : a));
+    args.push(...caseData.args_extra.map(a => typeof a === 'string' ? substPlaceholders(a, workDir) : a));
   }
   return { scriptPath, args };
 }
@@ -655,8 +680,8 @@ function runPreSteps(preRun, workDir, runtime, log, caseData) {
     if (step.writeFile) {
       const wfPath = join(workDir, step.writeFile.path);
       const wfContent = typeof step.writeFile.content === 'string'
-        ? step.writeFile.content
-        : JSON.stringify(step.writeFile.content, null, 2);
+        ? substPlaceholders(step.writeFile.content, workDir)
+        : JSON.stringify(substDeep(step.writeFile.content, workDir), null, 2);
       mkdirSync(dirname(wfPath), { recursive: true });
       writeFileSync(wfPath, wfContent, 'utf8');
       // Бит исполнения: на *nix навык запускает платформу через exec, и фейк без +x
@@ -706,7 +731,7 @@ function runPreSteps(preRun, workDir, runtime, log, caseData) {
       // cwd: "{workDir}" — шаг запускается из рабочего каталога, чтобы относительные
       // пути в его args (напр. -OutputPath Template.xml) легли в фикстуру, а не в репозиторий.
       const preCwd = step.cwd === '{workDir}' ? workDir : REPO_ROOT;
-      execSkill(runtime, step.script, preArgs, stepTimeoutMs(step, caseData), preCwd);
+      execSkill(runtime, step.script, preArgs, stepTimeoutMs(step, caseData), preCwd, caseEnv(caseData, workDir));
       log(`preRun: ${stepName}`, true);
     } catch (e) {
       log(`preRun: ${stepName}`, false, e.stderr || e.message);
@@ -1115,7 +1140,7 @@ async function verifyCase(skillName, caseName, skillConfig, caseData, opts) {
     try {
       const { args } = buildSkillArgs(skillConfig, caseData, workDir, inputFile, opts.runtime);
       const mainCwd = (caseData.cwd || skillConfig.cwd) === 'workDir' ? workDir : REPO_ROOT;
-      const output = execSkill(opts.runtime, skillConfig.script, args, caseTimeoutMs(caseData), mainCwd);
+      const output = execSkill(opts.runtime, skillConfig.script, args, caseTimeoutMs(caseData), mainCwd, caseEnv(caseData, workDir));
       const lastLine = output.trim().split('\n').pop();
       if (caseData.expectError) {
         log(skillName, false, 'expected non-zero exit but got success');

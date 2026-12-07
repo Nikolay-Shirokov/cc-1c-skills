@@ -26,7 +26,7 @@ const BASE = resolve(tmpdir(), 'web-test-secrets-check');
 removePathSync(BASE);
 mkdirSync(BASE, { recursive: true });
 
-const PROVIDER = resolve(__dirname, 'fixtures/provider.mjs');
+const PROVIDER = resolve(__dirname, '../../common/secret-provider.mjs');
 const CONFIG = join(BASE, 'secrets.json');
 const MISSING = join(BASE, 'missing.json');
 
