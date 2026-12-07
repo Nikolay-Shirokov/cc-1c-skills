@@ -239,6 +239,18 @@ node tests/web-test/_sessions/check.mjs
 
 **Когда гонять:** правки `cli/session-store.mjs`, `cli/session.mjs`, разбора `--session` в `run.mjs` и `cli/exec-context.mjs`.
 
+## Фикстура clipboard — `_clipboard/`
+
+Не часть регресса: проверяет межпроцессную сериализацию вставок через OS clipboard без 1С и браузера.
+
+```bash
+node tests/web-test/_clipboard/check.mjs
+```
+
+`check.mjs` закрепляет: путь lock-файла (хэш пользователя в tmpdir), claim/release, режим `0600`, свежий частично записанный файл не отбирается, старый/мёртвый/pre-boot — stale, release по токену, межпроцессный contention через `holder.mjs`, crash recovery и кириллический путь. `WEB_TEST_PRESERVE_CLIPBOARD=0` отключает save/restore, но не сериализацию.
+
+**Когда гонять:** правки `engine/core/clipboard-lock.mjs`, `engine/core/clipboard.mjs` или мест вызова `pasteText`.
+
 ## Артефакты
 
 - `tests/web-test/error-*.png` — скриншоты упавших шагов (auto на `--screenshot=on-failure`)
