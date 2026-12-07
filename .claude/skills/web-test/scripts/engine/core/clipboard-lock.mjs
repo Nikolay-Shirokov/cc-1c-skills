@@ -126,6 +126,7 @@ export async function acquireClipboardLock({
   const token = randomBytes(8).toString('hex');
   const startedAt = now();
   const deadline = startedAt + timeoutMs;
+  let probedDir = false;
 
   for (;;) {
     let fd;
@@ -139,6 +140,10 @@ export async function acquireClipboardLock({
           if (current.raw !== null) removeIfSame(path, current.raw);
           // An unremovable stale file (permissions/AV) must not spin forever.
           if (now() >= deadline) {
+            // A peer/AV lock means a timeout; an unusable directory may degrade instead.
+            if (!canCreateIn(dirname(path))) {
+              throw new Error(`Clipboard lock path is unusable: ${path}`);
+            }
             throw new ClipboardLockTimeout({
               path,
               holderPid: current.info?.pid ?? null,
@@ -159,9 +164,12 @@ export async function acquireClipboardLock({
         continue;
       }
       if (['EPERM', 'EBUSY'].includes(e.code)) {
-        // Contention on create (AV/SMB) is a wait; an unusable directory is not. At the deadline
-        // only a lock that no one can create means "paste without serialization" is the lesser
-        // evil — otherwise the caller must see a timeout.
+        // Contention on create (AV/SMB) is a wait; an unusable directory is not. Probe on the
+        // first failure so a broken temp does not stall every paste for the whole timeout.
+        if (!probedDir) {
+          probedDir = true;
+          if (!existsSync(path) && !canCreateIn(dirname(path))) throw e;
+        }
         if (now() >= deadline) {
           if (!existsSync(path) && !canCreateIn(dirname(path))) throw e;
           throw new ClipboardLockTimeout({ path, waitedMs: now() - startedAt });

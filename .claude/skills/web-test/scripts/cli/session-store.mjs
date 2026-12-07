@@ -238,7 +238,13 @@ export function listSessionFiles(sessionsDir) {
 
 export function readSessionFile(file) {
   let st;
-  try { st = statSync(file); } catch { return { exists: false, file }; }
+  try {
+    st = statSync(file);
+  } catch (error) {
+    // ENOENT means the handle is gone; other stat errors (EBUSY/EPERM) are transient and must
+    // not look like a missing handle to callers that distinguish ownership.
+    return error.code === 'ENOENT' ? { exists: false, file } : { exists: false, file, error };
+  }
   let raw;
   try {
     raw = readFileSync(file, 'utf8');
@@ -253,7 +259,8 @@ export function readSessionFile(file) {
   }
 }
 
-const OWNERSHIP_READ_RETRIES = 5;
+const OWNERSHIP_READ_RETRIES = 10;
+const OWNERSHIP_READ_DELAY_MS = 50;
 
 /**
  * Who owns the handle: 'mine' when it carries our token, 'foreign' when it is gone, corrupt,
@@ -269,14 +276,15 @@ export function sessionOwnership(file, token) {
     }
     if (current.exists && current.error && !(current.error instanceof SyntaxError)) {
       // Read error (EBUSY/EPERM/EACCES): a transient lock, not a verdict — read again.
+    } else if (!current.exists && current.error) {
+      // Non-ENOENT stat error: the same class of transient failure, retry it too.
     } else if (current.exists) {
       return 'foreign'; // partially written or corrupt record
-    } else if (!existsSync(file)) {
+    } else {
       return 'foreign'; // gone
     }
-    // stat failed while the path still exists: retry like a read error.
     if (attempt >= OWNERSHIP_READ_RETRIES - 1) return 'unknown';
-    sleepSync(20);
+    sleepSync(OWNERSHIP_READ_DELAY_MS);
   }
 }
 
