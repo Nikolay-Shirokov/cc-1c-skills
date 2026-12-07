@@ -8,7 +8,7 @@
 //   node tests/web-test/_secrets/check.mjs
 //
 // Exit codes: 0 — references resolve/validate as documented; 1 — a rule regressed.
-import { mkdirSync, writeFileSync } from 'fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'fs';
 import { dirname, join, posix as pathPosix, resolve, win32 as pathWin32 } from 'path';
 import { fileURLToPath } from 'url';
 import { tmpdir } from 'os';
@@ -187,19 +187,43 @@ console.log('\n# config path and validation');
   checkThrows('unknown provider key', () => SECRETS.loadSecretProviders(bad('bad-key.json', { version: 1, a: { ...providerEntry('ok'), shell: true } })), 'SECRET_CONFIG');
   checkThrows('bad timeoutMs', () => SECRETS.loadSecretProviders(bad('bad-timeout.json', { version: 1, a: providerEntry('ok', ['{ref}'], { timeoutMs: 0 }) })), 'SECRET_CONFIG');
 
+  // An explicit override that points nowhere is a misconfiguration, not "no providers".
+  const missingOverride = await resolves('secret://unknown/x', {
+    env: { CC_1C_SKILLS_SECRETS_CONFIG: MISSING }, configPath: undefined,
+  });
+  checkError('missing override config', missingOverride, 'SECRET_CONFIG');
+
+  const trimFile = join(BASE, 'trim.json');
+  writeConfig(trimFile, {
+    version: 1,
+    padded: { command: ` ${process.execPath} `, args: [PROVIDER, 'ok', '{ref}'] },
+  });
+  checkResolved('command is trimmed', await resolves('secret://padded/x', { configPath: trimFile }), 's3cr3t');
+
   // A config that exists but is invalid must fail even for an unknown provider name.
   const invalid = join(BASE, 'bad-for-unknown.json');
   writeFileSync(invalid, '{');
   const r = await resolves('secret://unknown/x', { configPath: invalid });
   checkError('invalid config is not a literal', r, 'SECRET_CONFIG');
 
-  // Cache: clearSecretCache makes a rewritten file visible.
+  // Cache: a hit reuses the parsed file at the same mtime; a new mtime re-reads it.
   const cacheFile = join(BASE, 'cache.json');
-  writeConfig(cacheFile, { version: 1, a: providerEntry('ok') });
-  check('cache sees a', [...SECRETS.loadSecretProviders(cacheFile).providers.keys()].join(','), 'a');
-  writeFileSync(cacheFile, JSON.stringify({ version: 1, b: providerEntry('ok') }));
+  const old = new Date(Date.now() - 60000);
+  writeFileSync(cacheFile, JSON.stringify({ version: 1, a: providerEntry('ok') }));
+  utimesSync(cacheFile, old, old);
   SECRETS.clearSecretCache();
-  check('cache sees b after clear', [...SECRETS.loadSecretProviders(cacheFile).providers.keys()].join(','), 'b');
+  check('cache first read', [...SECRETS.loadSecretProviders(cacheFile).providers.keys()].join(','), 'a');
+
+  // Same mtime, broken content: a hit must return the parsed providers, not re-parse.
+  writeFileSync(cacheFile, '{');
+  utimesSync(cacheFile, old, old);
+  check('cache hit by mtime', [...SECRETS.loadSecretProviders(cacheFile).providers.keys()].join(','), 'a');
+
+  // A new mtime re-reads the file.
+  const newer = new Date(old.getTime() + 2000);
+  writeFileSync(cacheFile, JSON.stringify({ version: 1, b: providerEntry('ok') }));
+  utimesSync(cacheFile, newer, newer);
+  check('cache invalidated by mtime', [...SECRETS.loadSecretProviders(cacheFile).providers.keys()].join(','), 'b');
 }
 
 console.log('\n# spawn failure');
@@ -251,6 +275,7 @@ console.log('\n# session resolves before launch');
   check('createContext rejects', !!ctxErr, true);
   check('createContext error names the context', /^context "x":/.test(ctxErr?.message || ''), true);
   check('createContext registered nothing', STATE.contexts.size, 0);
+  check('createContext did not launch', STATE.isConnected(), false);
 
   try { await SESSION.disconnect(); } catch { /* nothing was launched */ }
   delete process.env.CC_1C_SKILLS_SECRETS_CONFIG;

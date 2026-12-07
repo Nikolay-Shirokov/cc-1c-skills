@@ -144,7 +144,7 @@ function validateProvider(path, name, entry) {
     && (!Number.isInteger(entry.timeoutMs) || entry.timeoutMs <= 0 || entry.timeoutMs > MAX_TIMEOUT_MS)) {
     throw configError(path, `provider "${name}": "timeoutMs" must be a positive integer ≤ ${MAX_TIMEOUT_MS}`);
   }
-  return { command: entry.command, args: entry.args.slice(), timeoutMs: entry.timeoutMs };
+  return { command: entry.command.trim(), args: entry.args.slice(), timeoutMs: entry.timeoutMs };
 }
 
 /**
@@ -248,6 +248,7 @@ function runProvider(provider, spec, ref, { env, timeoutMs }) {
     }, ms);
 
     child.stdout.on('data', (buf) => {
+      if (done) return;
       size += buf.length;
       if (size > MAX_STDOUT_BYTES) {
         killTree(child);
@@ -302,8 +303,14 @@ export async function resolveSecret(value, {
     return v.value; // '' is a legitimate empty password
   }
 
+  const override = getEnvValue(env, CONFIG_ENV, platform);
   const cfgPath = configPath ?? secretConfigPath({ env, platform, home });
   const cfg = loadSecretProviders(cfgPath);
+  // An explicit override that points nowhere is a misconfiguration, not "no providers".
+  // The default user path may legitimately be absent.
+  if (!cfg.exists && configPath === undefined && override.exists) {
+    throw new SecretError(`${cfgPath}: secrets config not found (${CONFIG_ENV})`, 'SECRET_CONFIG');
+  }
   const spec = cfg.providers.get(provider);
   if (!spec) return value; // not registered — a literal password
   return runProvider(provider, spec, ref, { env, timeoutMs });
