@@ -6,7 +6,7 @@
 // interleave and paste each other's text. Pure fs/os/path/crypto — no Playwright or state.
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { createHash, randomBytes } from 'crypto';
-import { tmpdir as osTmpdir, uptime as osUptime, userInfo } from 'os';
+import { tmpdir as osTmpdir, userInfo } from 'os';
 import { join } from 'path';
 
 export const CLIPBOARD_LOCK_TIMEOUT_CODE = 'EWTCLIPBOARDLOCK';
@@ -53,7 +53,7 @@ function syncSleep(ms) {
 }
 
 // A release that could not unlink (AV/EPERM) must not block the next paste in this process
-// for the full stale TTL. Only that exact token may be treated as self-stale.
+// forever. Only that exact token may be treated as self-stale.
 let lastReleasedToken = null;
 
 function readLock(path) {
@@ -71,15 +71,17 @@ function readLock(path) {
   return { missing: false, raw, info, mtimeMs };
 }
 
-function isStale({ info, mtimeMs }, now, { freshMs, staleMs, killImpl }) {
+function isStale({ info, mtimeMs }, now, { freshMs, killImpl }) {
   if (!info || !Number.isInteger(info.pid) || !info.token || !Number.isFinite(info.startedAt)) {
     // A claim opens the file before writing the record; a fresh invalid file is still being written.
-    return now - mtimeMs > freshMs;
+    // A future mtime (clock jumped backwards) must not stay fresh until the clock catches up.
+    const age = now - mtimeMs;
+    return !(age > -freshMs && age < freshMs);
   }
   if (info.pid === process.pid && info.token === lastReleasedToken) return true;
-  if (info.startedAt < now - osUptime() * 1000 - 5000) return true; // created before the current boot
   if (!pidAlive(info.pid, killImpl)) return true;
-  return now - info.startedAt > staleMs;
+  // A live holder is never expired by age: stealing a wedged paste would interleave the clipboard.
+  return false;
 }
 
 function removeIfSame(path, raw) {
@@ -100,7 +102,6 @@ function removeIfSame(path, raw) {
 export async function acquireClipboardLock({
   path = lockPath(),
   timeoutMs = 15000,
-  staleMs = 60000,
   freshMs = 2000,
   pollMs = 50,
   now = Date.now,
@@ -118,7 +119,7 @@ export async function acquireClipboardLock({
       if (e.code === 'EEXIST') {
         const current = readLock(path);
         if (current.missing) continue;
-        if (isStale(current, now(), { freshMs, staleMs, killImpl })) {
+        if (isStale(current, now(), { freshMs, killImpl })) {
           if (current.raw !== null) removeIfSame(path, current.raw);
           // An unremovable stale file (permissions/AV) must not spin forever.
           if (now() >= deadline) {

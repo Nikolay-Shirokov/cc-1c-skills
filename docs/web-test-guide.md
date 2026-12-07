@@ -130,7 +130,7 @@ Claude пишет `.js` файл со сценарием и запускает �
   "screenshot": "<project>/.web-test-state/error-shots/error-<pid>-<n>-<step>.png",
   "stack": { "raw": "...", "entries": [{"location": "Модуль(4)", "code": "ВызватьИсключение..."}] } }
 ```
-Путь к скриншоту приходит в поле `screenshot`: `exec`/`run` пишут в каталог состояния проекта (по умолчанию `.web-test-state`), `test` — в `reportDir`.
+Путь к скриншоту приходит в поле `screenshot`. `exec` пишет `error-<session>-<n>-<step>.png`, `run` — `error-<pid>-<n>-<step>.png` в каталоге состояния проекта (по умолчанию `.web-test-state`); `test` — в `reportDir`.
 
 Стек извлекается автоматически — через OpenReport (платформенные исключения) или "О программе" → "Информация для техподдержки" (ВызватьИсключение).
 

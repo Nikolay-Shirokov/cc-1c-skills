@@ -101,6 +101,9 @@ export function busyMessage(probe, ctx) {
         + `File: ${probe.file}`;
     case 'contention':
       return `Could not claim session "${ctx.name}" — another start is racing it. Retry.`;
+    case 'remove-failed':
+      return `Cannot remove stale session file ${probe.file}: it still matches but cannot be deleted. `
+        + 'Check permissions or the antivirus lock.';
     default:
       return probeMessage(probe, ctx);
   }
@@ -114,16 +117,13 @@ export async function loadSession(flag, {
   allowDisconnected = false,
   allowUnresponsive = false,
   allowDead = false,
-  lenientConfig = false,
 } = {}) {
   let ctx;
   try {
-    ctx = resolveSessionContext({ flag, lenientConfig });
+    ctx = resolveSessionContext({ flag });
   } catch (e) {
     die(e.message);
   }
-  const warning = configWarning(ctx);
-  if (warning) process.stderr.write(warning);
 
   let probe = await probeSessionFile(ctx.file, { expectedSession: ctx.name });
   let legacy = false;

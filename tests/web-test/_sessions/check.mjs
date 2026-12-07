@@ -11,8 +11,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync,
 import http from 'http';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
-import { tmpdir } from 'os';
-import { spawnSync } from 'child_process';
+import { tmpdir, uptime } from 'os';
+import { spawn, spawnSync } from 'child_process';
 import { removePathSync } from '../../common/fsutil.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -215,7 +215,18 @@ console.log('\n# claim / atomic / release');
   const dir = join(BASE, 'store');
   const file = join(dir, 'sessions', 'a.json');
   STORE.ensureStateDir(dir);
-  check('self-ignoring .gitignore', readFileSync(join(dir, '.gitignore'), 'utf8').trim(), '*');
+  check('sessions self-ignore', readFileSync(join(dir, 'sessions', '.gitignore'), 'utf8').trim(), '*');
+  check('error-shots self-ignore', readFileSync(join(dir, 'error-shots', '.gitignore'), 'utf8').trim(), '*');
+  check('no root .gitignore', existsSync(join(dir, '.gitignore')), false);
+  const foreign = join(BASE, 'state-foreign');
+  mkdirp(join(foreign, 'sessions'));
+  writeFileSync(join(foreign, 'sessions', 'keep.txt'), 'x');
+  try {
+    STORE.ensureStateDir(foreign);
+    check('foreign state dir refused', 'did not throw', 'throws');
+  } catch (e) {
+    check('foreign state dir refused', /not dedicated/.test(e.message), true);
+  }
   check('claim first', STORE.claimSession(file, { state: 'starting', session: 'a', pid: process.pid, token: 't' }), true);
   check('claim second', STORE.claimSession(file, { state: 'starting', session: 'a', pid: process.pid, token: 't' }), false);
   check('release wrong token keeps file', STORE.releaseSession({ file }, { token: 'other' }), false);
@@ -297,6 +308,10 @@ console.log('\n# probe matrix');
 
   write({ state: 'starting', session: 'a', pid: process.pid });
   check('starting-live', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'starting-live');
+  write({ state: 'starting', session: 'a', pid: process.pid, bootUptime: uptime() - 1000 });
+  check('old starting is stale', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
+  write({ state: 'starting', session: 'a', pid: process.pid, bootUptime: uptime() });
+  check('fresh starting is starting-live', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'starting-live');
   write({ state: 'starting', session: 'a', pid: 999999999 });
   check('starting dead pid is stale', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
 
@@ -309,6 +324,9 @@ console.log('\n# probe matrix');
   check('fresh invalid is initializing', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'initializing');
   utimesSync(file, new Date(0), new Date(0));
   check('old invalid is invalid', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'invalid');
+  const future = new Date(Date.now() + 3600000);
+  utimesSync(file, future, future);
+  check('future invalid is invalid', (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'invalid');
 
   write({ state: 'ready', session: 'A', pid: process.pid, port: 1, token: 't' });
   const caseProbe = await STORE.probeSessionFile(file, { expectedSession: 'a', platform: 'win32' });
@@ -319,11 +337,15 @@ console.log('\n# probe matrix');
   check('dead mismatched handle is stale',
     (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
 
-  write({ state: 'ready', session: 'a', pid: process.pid, port: 1, token: 't', startedAt: '2000-01-01T00:00:00.000Z' });
+  write({ state: 'ready', session: 'a', pid: process.pid, port: 1, token: 't', bootUptime: uptime() + 1000 });
   check('handle from a previous boot is stale',
     (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
-  write({ state: 'starting', session: 'a', pid: process.pid, startedAt: '2000-01-01T00:00:00.000Z' });
+  write({ state: 'starting', session: 'a', pid: process.pid, bootUptime: uptime() + 1000 });
   check('starting handle from a previous boot is stale',
+    (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
+
+  write({ port: 1, url: 'x', pid: process.pid, startedAt: '2000-01-01T00:00:00.000Z' });
+  check('legacy pre-boot is stale',
     (await STORE.probeSessionFile(file, { expectedSession: 'a' })).kind, 'stale');
 }
 
@@ -350,6 +372,7 @@ console.log('\n# takeSessionSlot');
   check('stale name claimed', record.state, 'starting');
   check('record session', readJson(file).session, 'a');
   check('record token', readJson(file).token, 'new');
+  check('record bootUptime', Number.isFinite(readJson(file).bootUptime), true);
   STORE.releaseSession(ctx, { token: 'new' });
 
   const legacyCtx = { ...ctx, name: 'default', file: join(dir, 'sessions', 'default.json'), legacyFile: join(BASE, 'slot-legacy', '.browser-session.json') };
@@ -362,6 +385,15 @@ console.log('\n# takeSessionSlot');
     check('live legacy refused', e.kind, 'legacy-live');
   }
   await legacySrv.close();
+
+  // An old-version start caught mid-write must not be shadowed by a new default.
+  writeFileSync(legacyCtx.legacyFile, '');
+  try {
+    await STORE.takeSessionSlot(legacyCtx, { token: 'new' });
+    check('initializing legacy refused', 'did not throw', 'throws');
+  } catch (e) {
+    check('initializing legacy refused', e.kind, 'initializing');
+  }
 
   // A case typo must not take over the live session's file (on Windows it is the same file).
   writeJson(file, { state: 'ready', session: 'A', pid: process.pid, port: 1, token: 't' });
@@ -407,6 +439,17 @@ console.log('\n# CLI smoke (no browser)');
     WEB_TEST_LEGACY_SESSION: join(BASE, 'no-legacy.json'),
   };
   const cli = (args, input) => spawnSync(process.execPath, [RUN, ...args], { encoding: 'utf8', env, input });
+  // Async variant for cases backed by an HTTP server in this process: spawnSync would block
+  // the event loop and the child's /status probe would never get an answer.
+  const cliAsync = (args, input = '') => new Promise((resolveP) => {
+    const child = spawn(process.execPath, [RUN, ...args], { env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('exit', (status) => resolveP({ status, stdout, stderr }));
+    child.stdin.end(input);
+  });
 
   let r = cli(['sessions']);
   check('sessions exit 0', r.status, 0);
@@ -415,6 +458,7 @@ console.log('\n# CLI smoke (no browser)');
   const initFile = join(empty, 'sessions', 'init.json');
   mkdirp(join(empty, 'sessions'));
   writeFileSync(initFile, '{');
+  utimesSync(initFile, new Date(), new Date()); // keep it inside FRESH_MS for the spawned probe
   r = cli(['sessions']);
   check('sessions survives a mid-write file', r.status, 0);
   const initEntry = JSON.parse(r.stdout).sessions.find(s => s.session === 'init');
@@ -447,6 +491,29 @@ console.log('\n# CLI smoke (no browser)');
     check('sessions omits connected', listed?.connected, undefined);
     check('sessions omits legacy:false', listed?.legacy, undefined);
   }
+
+  const badSrv = await startServer((req, res) => {
+    if (req.url === '/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true, connected: true, session: 'badbody',
+        tokenOk: req.headers['x-web-test-token'] === 't',
+      }));
+    } else {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html>proxy</html>');
+    }
+  });
+  const badFile = join(empty, 'sessions', 'badbody.json');
+  writeJson(badFile, {
+    state: 'ready', session: 'badbody', pid: process.pid, port: badSrv.port,
+    token: 't', startedAt: new Date().toISOString(), bootUptime: uptime(),
+  });
+  r = await cliAsync(['stop', '--session=badbody']);
+  check('stop non-JSON exit 1', r.status, 1);
+  check('stop non-JSON message', /non-JSON/.test(r.stderr), true);
+  check('stop non-JSON keeps file', existsSync(badFile), true);
+  await badSrv.close();
 
   r = cli(['status']);
   check('status exit 1', r.status, 1);
@@ -485,14 +552,14 @@ console.log('\n# CLI smoke (no browser)');
 
   r = cli(['run', 'http://127.0.0.1:1/', '-', '--session=a'], '');
   check('run rejects --session', r.status, 1);
-  check('run rejection message', /--session= applies/.test(r.stderr), true);
+  check('run rejection message', /is accepted only by/.test(r.stderr), true);
 
   r = cli(['test', '.', '--session=a']);
   check('test rejects --session', r.status, 1);
-  check('test rejection message', /--session= applies/.test(r.stderr), true);
+  check('test rejection message', /is accepted only by/.test(r.stderr), true);
 
   r = cli(['test', 'no-such-tests-dir', '--', '--session=main']);
-  check('test hook --session is not parsed', /--session= applies/.test(r.stderr), false);
+  check('test hook --session is not parsed', /is accepted only by/.test(r.stderr), false);
 }
 
 removePathSync(BASE);

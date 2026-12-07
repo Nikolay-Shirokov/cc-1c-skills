@@ -62,7 +62,7 @@ const sessionFlag = flagValue('session');
 if (sessionFlag !== undefined) {
   if (cmd === 'sessions') die('sessions lists all live sessions; --session= is not used');
   if (!['start', 'exec', 'shot', 'stop', 'status'].includes(cmd)) {
-    die('--session= applies to start, exec, shot, stop, status; run and test open their own browser');
+    die('--session= is accepted only by start, exec, shot, stop, status');
   }
 }
 if (mainArgs.includes('--session')) die('--session= requires a name: --session=<name>');

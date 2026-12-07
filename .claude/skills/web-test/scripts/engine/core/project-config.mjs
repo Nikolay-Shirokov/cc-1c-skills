@@ -16,7 +16,8 @@ export function projectConfigPath(dir = projectRoot) {
 
 /**
  * { exists, value, error } — a parse error is reported, not swallowed, so callers that depend on
- * a deterministic path can fail loudly. Not cached: a fixed file must be picked up next call.
+ * a deterministic path can fail loudly. Cached by mtime: a change with the same mtime (coarse
+ * filesystems) is not re-read until the mtime moves.
  */
 export function readProjectConfigInfo(dir = projectRoot) {
   const file = projectConfigPath(dir);

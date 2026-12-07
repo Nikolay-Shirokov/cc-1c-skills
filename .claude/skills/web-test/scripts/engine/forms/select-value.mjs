@@ -496,7 +496,10 @@ export async function fillReferenceField(selector, fieldName, value, formNum) {
         await page.waitForTimeout(300);
       }
     }
-  } catch { /* DLB approach failed — fall through to paste */ }
+  } catch (e) {
+    if (isClipboardLockTimeout(e)) throw e;
+    /* DLB approach failed — fall through to paste */
+  }
 
   // 1. Focus (handle surface/modal overlay from previous interaction)
   await safeClick(selector, { dismissErrors: true });

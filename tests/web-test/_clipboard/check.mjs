@@ -111,15 +111,24 @@ console.log('\n# fresh vs stale invalid');
   const release = await STORE.acquireClipboardLock({ path: fresh, timeoutMs: 1000 });
   release();
   check('old invalid broken', existsSync(fresh), false);
+
+  const future = join(BASE, 'future-invalid.lock');
+  writeFileSync(future, '');
+  const f = new Date(Date.now() + 3600000);
+  utimesSync(future, f, f);
+  const relFuture = await STORE.acquireClipboardLock({ path: future, timeoutMs: 1000 });
+  relFuture();
+  check('future mtime invalid broken', existsSync(future), false);
 }
 
 console.log('\n# stale records');
 {
-  const boot = join(BASE, 'pre-boot.lock');
-  writeFileSync(boot, JSON.stringify({ pid: process.pid, token: 'x', startedAt: Date.parse('2000-01-01T00:00:00Z') }));
-  const relBoot = await STORE.acquireClipboardLock({ path: boot, timeoutMs: 1000 });
-  relBoot();
-  check('pre-boot record broken', existsSync(boot), false);
+  const live = join(BASE, 'live-holder.lock');
+  writeFileSync(live, JSON.stringify({ pid: process.pid, token: 'x', startedAt: Date.now() - 120000 }));
+  await checkRejects('live holder is not expired', () =>
+    STORE.acquireClipboardLock({ path: live, timeoutMs: 300 }), 'EWTCLIPBOARDLOCK');
+  check('live holder file kept', existsSync(live), true);
+  removePathSync(live);
 
   const dead = join(BASE, 'dead.lock');
   writeFileSync(dead, JSON.stringify({ pid: 999999999, token: 'x', startedAt: Date.now() }));

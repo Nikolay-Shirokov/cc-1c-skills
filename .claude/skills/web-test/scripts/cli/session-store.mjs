@@ -23,13 +23,17 @@ export const LEGACY_SESSION_FILE = process.env.WEB_TEST_LEGACY_SESSION
 const NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const WIN_DEVICE_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
 const FRESH_MS = 2000;
+// A live `starting` handle older than this (monotonic age) is a killed start whose PID was reused.
+const STARTING_GRACE_S = 300;
 const stripBom = (s) => (s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s);
 
-/** A file created before the current boot cannot belong to a live process, even if its PID was reused. */
-function startedBeforeBoot(data, now) {
+// `os.uptime()` is monotonic: if the current uptime is below the uptime recorded when the session
+// started, the machine has rebooted. Unlike wall-clock arithmetic this survives NTP/snapshot jumps.
+function rebootedSince(data, now) {
+  if (Number.isFinite(data?.bootUptime)) return osUptime() < data.bootUptime - 5;
+  // Legacy records have no bootUptime; best-effort wall-clock fallback for them only.
   const started = Date.parse(data?.startedAt);
-  if (!Number.isFinite(started)) return false;
-  return started < now - osUptime() * 1000 - 5000;
+  return Number.isFinite(started) && started < now - osUptime() * 1000 - 5000;
 }
 
 /** Thrown by takeSessionSlot when the name is held or being started. */
@@ -195,14 +199,28 @@ export function resolveSessionContext({
   };
 }
 
-/** Create the state dir, sessions/ and a self-ignoring .gitignore. Idempotent. */
-export function ensureStateDir(stateDir) {
-  mkdirSync(join(stateDir, 'sessions'), { recursive: true, mode: 0o700 });
+// Only our own files may live here; a project directory pointed at via webTest.stateDir is refused
+// rather than being made invisible to git by a `*` .gitignore.
+function ensurePrivateDir(dir, allowed) {
+  if (existsSync(dir)) {
+    const foreign = readdirSync(dir).filter(n => !allowed.some(re => re.test(n)));
+    if (foreign.length) {
+      throw new Error(`state dir is not dedicated: ${dir} contains ${foreign.slice(0, 3).join(', ')}; `
+        + 'choose a dedicated webTest.stateDir');
+    }
+  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    writeFileSync(join(stateDir, '.gitignore'), '*\n', { flag: 'wx' });
+    writeFileSync(join(dir, '.gitignore'), '*\n', { flag: 'wx' });
   } catch (e) {
     if (e.code !== 'EEXIST') throw e;
   }
+}
+
+/** Create sessions/ and error-shots/ with self-ignoring .gitignore; never touch the state-dir root. */
+export function ensureStateDir(stateDir) {
+  ensurePrivateDir(join(stateDir, 'sessions'), [/\.json$/, /^\.gitignore$/, /\.tmp$/]);
+  ensurePrivateDir(join(stateDir, 'error-shots'), [/\.png$/, /^\.gitignore$/]);
 }
 
 export function listSessionFiles(sessionsDir) {
@@ -327,7 +345,10 @@ export async function probeSessionFile(file, {
   const read = readSessionFile(file);
   if (!read.exists) return mismatch('missing', file, null, null, null, false, false);
   if (read.error || !read.data || typeof read.data !== 'object') {
-    const fresh = read.mtimeMs !== undefined && now - read.mtimeMs < freshMs;
+    // A future mtime (clock jumped backwards) must not stay "fresh" until the clock catches up.
+    const age = read.mtimeMs !== undefined ? now - read.mtimeMs : NaN;
+    // A just-written file may have a sub-millisecond future mtime; a real clock jump is far future.
+    const fresh = age > -freshMs && age < freshMs;
     return mismatch(fresh ? 'initializing' : 'invalid', file, null, read.raw, null, false, false);
   }
   const data = read.data;
@@ -337,13 +358,19 @@ export async function probeSessionFile(file, {
   // same file. On those, a case typo must never look like a safe takeover.
   const caseInsensitiveFs = platform === 'win32' || platform === 'darwin';
 
-  // A recorded PID may have been reused after a reboot; the start time proves the session died.
-  if (startedBeforeBoot(data, now)) {
+  // A recorded PID may have been reused after a reboot; monotonic uptime proves the boot changed.
+  if (rebootedSince(data, now)) {
     return mismatch('stale', file, data, read.raw, null, false, legacy);
   }
 
   if (!legacy && data.state === 'starting') {
-    return mismatch(alive ? 'starting-live' : 'stale', file, data, read.raw, null, alive, false);
+    if (!alive) return mismatch('stale', file, data, read.raw, null, false, false);
+    // A hard-killed start whose PID was reused must not stay "starting" forever.
+    const age = Number.isFinite(data.bootUptime) ? osUptime() - data.bootUptime : NaN;
+    if (Number.isFinite(age) && age > STARTING_GRACE_S) {
+      return mismatch('stale', file, data, read.raw, null, alive, false);
+    }
+    return mismatch('starting-live', file, data, read.raw, null, alive, false);
   }
   if (!legacy && data.state !== undefined && data.state !== 'ready') {
     return mismatch('invalid', file, data, read.raw, null, alive, false);
@@ -417,8 +444,16 @@ export async function takeSessionSlot(ctx, { token, probeOpts = {} } = {}) {
     if (['running', 'browser-disconnected', 'unresponsive-live'].includes(legacy.kind)) {
       throw new SessionBusy('legacy-live', legacy);
     }
+    // An old-version start can be caught mid-write; claiming a second default would race it.
+    if (['initializing', 'starting-live'].includes(legacy.kind)) {
+      throw new SessionBusy(legacy.kind, legacy);
+    }
     if (['stale', 'invalid', 'session-mismatch'].includes(legacy.kind)) {
-      removeIfUnchanged(ctx.legacyFile, legacy.raw);
+      const removed = removeIfUnchanged(ctx.legacyFile, legacy.raw);
+      if (!removed && existsSync(ctx.legacyFile)) {
+        const current = readSessionFile(ctx.legacyFile);
+        if (current.exists && current.raw === legacy.raw) throw new SessionBusy('remove-failed', legacy);
+      }
     }
   }
 
@@ -428,6 +463,7 @@ export async function takeSessionSlot(ctx, { token, probeOpts = {} } = {}) {
     pid: process.pid,
     cwd: process.cwd(),
     startedAt: new Date().toISOString(),
+    bootUptime: osUptime(),
     token,
   };
 
@@ -439,7 +475,11 @@ export async function takeSessionSlot(ctx, { token, probeOpts = {} } = {}) {
       continue;
     }
     if (['stale', 'invalid'].includes(probe.kind)) {
-      removeIfUnchanged(ctx.file, probe.raw);
+      const removed = removeIfUnchanged(ctx.file, probe.raw);
+      if (!removed && existsSync(ctx.file)) {
+        const current = readSessionFile(ctx.file);
+        if (current.exists && current.raw === probe.raw) throw new SessionBusy('remove-failed', probe);
+      }
       continue;
     }
     // A session-mismatch means a live server with a different identity. Removing its file
