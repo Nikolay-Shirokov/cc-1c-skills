@@ -58,14 +58,14 @@ export function probeMessage(probe, ctx) {
     case 'initializing':
       return `Session "${ctx.name}" is still starting (${pid}). Wait until status is ready.`;
     case 'browser-disconnected':
-      return `Session "${ctx.name}" is running, but its browser is disconnected. Run: stop --session=${ctx.name}`;
+      return `Session "${ctx.name}" is running, but its browser is disconnected; it cannot run scripts. Use another --session.`;
     case 'unresponsive-live':
       return `Session "${ctx.name}" is held by ${pid}, which does not answer on port ${data.port}. `
         + 'Inspect the recorded process or remove the session file manually; the PID may have been reused. '
         + `File: ${probe.file}`;
     case 'session-mismatch':
-      return `Session "${ctx.name}" points at a different live server (session-mismatch). `
-        + `Run \`sessions\`; use the live name, or stop this stale handle: stop --session=${ctx.name}. ${where(ctx)}`;
+      return `Session "${ctx.name}" points at a different live server (session-mismatch); this handle cannot be used. `
+        + `Run \`sessions\` to list live ones. ${where(ctx)}`;
     case 'missing':
     case 'stale':
     case 'invalid':
@@ -80,21 +80,21 @@ export function busyMessage(probe, ctx) {
   if (probe?.kind === 'session-mismatch' && probe.caseOnly) {
     const live = probe.body?.session || probe.data?.session;
     return `Session "${ctx.name}" differs only by case from the live "${live}". `
-      + `It is already running; reuse --session=${live}, or stop it.`;
+      + `It is already running; reuse --session=${live}.`;
   }
   switch (probe?.kind) {
     case 'legacy-live':
       return `An older-version session "${DEFAULT_SESSION}" is still running (pid ${data.pid}). `
-        + `Run: stop --session=${DEFAULT_SESSION}`;
+        + 'Choose another --session; run `sessions` to list live ones.';
     case 'running':
       return `Session "${ctx.name}" is already running (pid ${data.pid}, ${data.url}, started ${data.startedAt}). `
-        + `Pass --session=<name> for a parallel session, or stop it first.`;
+        + 'Pass --session=<name> for a parallel session.';
     case 'starting-live':
     case 'initializing':
       return `Session "${ctx.name}" is already starting (${data.pid !== undefined ? `pid ${data.pid}` : 'another process'}). `
         + 'Wait for status to become ready.';
     case 'browser-disconnected':
-      return `Session "${ctx.name}" exists but its browser is disconnected. Run: stop --session=${ctx.name}`;
+      return `Session "${ctx.name}" exists but its browser is disconnected; it cannot run scripts. Use another --session.`;
     case 'unresponsive-live':
       return `Session "${ctx.name}" is held by pid ${data.pid}, which does not answer. `
         + 'Inspect the recorded process or remove the session file manually; the PID may have been reused. '

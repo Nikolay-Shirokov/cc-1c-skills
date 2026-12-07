@@ -483,7 +483,7 @@ export async function takeSessionSlot(ctx, { token, probeOpts = {} } = {}) {
       continue;
     }
     // A session-mismatch means a live server with a different identity. Removing its file
-    // could orphan that server, so refuse and let the caller resolve the name (or stop it).
+    // could orphan that server, so refuse and let the caller resolve the name (or use another).
     throw new SessionBusy(probe.kind, probe);
   }
   throw new SessionBusy('contention');

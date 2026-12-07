@@ -251,6 +251,22 @@ node tests/web-test/_clipboard/check.mjs
 
 **Когда гонять:** правки `engine/core/clipboard-lock.mjs`, `engine/core/clipboard.mjs` или мест вызова `pasteText`.
 
+## Фикстура одного `exec` на сеанс — `_exec-busy/`
+
+Не часть регресса: проверяет `execBusy` в HTTP-сервере `start` без 1С и Chromium.
+
+```bash
+node tests/web-test/_exec-busy/check.mjs
+```
+
+`check.mjs` поднимает настоящий `createHandler` в процессе теста (фейковый только `/status`) и пишет
+временный файл сеанса. Первый `exec` паркуется внутри `executeScript`; пока он жив, прямой `POST /exec`
+и второй CLI-`exec` получают `409 session-busy` (код второго не выполняется, подсказка не предлагает
+`stop`), `/status` продолжает отвечать. После завершения первого флаг снимается и повторный `exec` проходит.
+
+**Когда гонять:** правки `/exec` в `cli/server.mjs`, `cli/commands/exec.mjs` или `cli/exec-context.mjs`
+(глобальное состояние `console`/`page`).
+
 ## Артефакты
 
 - `tests/web-test/error-*.png` — скриншоты упавших шагов (auto на `--screenshot=on-failure`)

@@ -17,15 +17,27 @@ export function createHandler({ session, token, onStop }) {
     req.resume(); // drain the body so a large /exec reads the 409 instead of ECONNRESET
     json(res, { ok: false, error: 'session-mismatch', session }, 409);
   };
+  // One script at a time: executeScript swaps global console/page/recorder state, so two
+  // concurrent runs would interleave. The client --timeout is only an HTTP bound.
+  let execBusy = false;
+  const busy = (res) => json(res, { ok: false, error: 'session-busy', session }, 409);
 
   return async function handleRequest(req, res) {
     try {
       if (req.method === 'POST' && req.url === '/exec') {
         if (!authorized(req)) return deny(req, res);
+        // Read the body before taking the busy flag: a stalled upload must not hold the session.
         const code = await readBody(req);
-        const noRecord = req.headers['x-no-record'] === '1';
-        const result = await executeScript(code, { noRecord });
-        json(res, result);
+        if (execBusy) return busy(res);
+        execBusy = true;
+        try {
+          const noRecord = req.headers['x-no-record'] === '1';
+          const result = await executeScript(code, { noRecord });
+          // The client may have timed out and destroyed the response mid-script.
+          if (!res.destroyed && !res.writableEnded) json(res, result);
+        } finally {
+          execBusy = false;
+        }
 
       } else if (req.method === 'GET' && req.url === '/shot') {
         if (!authorized(req)) return deny(req, res);

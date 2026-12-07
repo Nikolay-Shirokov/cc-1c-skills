@@ -122,12 +122,17 @@ Options for start and run:
   --password=PWD           Password of --user (omit for an empty one)
 
 Options for exec:
+  --timeout=<ms>           Exec HTTP timeout (default 30 min); client-side only — the
+                           server-side script keeps running after it
+  --timeout-min=<min>      Same, in minutes (env: WEB_TEST_EXEC_TIMEOUT_MS)
   --no-record              Skip video recording (record() becomes no-op)
 
 Sessions (start, exec, shot, stop, status):
   --session=NAME           Named browser session; default: default.
                            Use one name per parallel task; run \`sessions\` to list live ones.
                            run and test open their own browser and take no --session.
+                           One exec at a time per session: a second concurrent exec exits 1
+                           with session-busy; use another --session or retry.
 
 Global options (any command):
   --no-preserve-clipboard  Don't save/restore OS clipboard around action calls.

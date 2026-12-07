@@ -7,7 +7,7 @@ import { out, die, readStdin } from '../util.mjs';
 import { loadSession } from '../session.mjs';
 
 export async function cmdExec(fileOrDash, flags = {}) {
-  if (!fileOrDash) die('Usage: node src/run.mjs exec <file|-> [--session=<name>] [--no-record]');
+  if (!fileOrDash) die('Usage: node src/run.mjs exec <file|-> [--session=<name>] [--timeout=<ms>|--timeout-min=<min>] [--no-record]');
 
   const code = fileOrDash === '-'
     ? await readStdin()
@@ -34,6 +34,9 @@ export async function cmdExec(fileOrDash, flags = {}) {
   });
   if (result.error === 'session-mismatch') {
     result.hint = 'Run `sessions` to list live sessions; the session file may be stale.';
+  }
+  if (result.error === 'session-busy') {
+    result.hint = 'Another script is running in this session; use another --session or retry after it finishes.';
   }
   out(result);
   if (!result.ok) process.exit(1);

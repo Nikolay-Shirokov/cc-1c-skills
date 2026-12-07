@@ -44,7 +44,7 @@ export async function cmdStatus(session) {
     case 'initializing':
       return fail({ reason: 'starting', message: `Session "${ctx.name}" is starting.` });
     case 'browser-disconnected':
-      return fail({ reason: 'browser-disconnected', message: `Run: stop --session=${ctx.name}` });
+      return fail({ reason: 'browser-disconnected', message: probeMessage(probe, ctx) });
     case 'unresponsive-live':
       return fail({ reason: 'server-unresponsive', message: probeMessage(probe, ctx) });
     case 'session-mismatch':

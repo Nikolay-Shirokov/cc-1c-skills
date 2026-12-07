@@ -21,6 +21,7 @@ const SKILL = resolve(REPO, '.claude/skills/web-test');
 const RUN = resolve(SKILL, 'scripts/run.mjs');
 const load = (p) => import('file:///' + p.replace(/\\/g, '/'));
 const STORE = await load(resolve(SKILL, 'scripts/cli/session-store.mjs'));
+const SESSION = await load(resolve(SKILL, 'scripts/cli/session.mjs'));
 const EXEC_CTX = await load(resolve(SKILL, 'scripts/cli/exec-context.mjs'));
 
 const BASE = resolve(tmpdir(), 'web-test-sessions-check');
@@ -429,6 +430,25 @@ console.log('\n# error-shot names');
   check('setErrorShotDir re-enables', EXEC_CTX.nextErrorShotPath('x'), fallback);
 }
 
+console.log('\n# runtime messages never suggest stopping a session');
+{
+  const ctx = { name: 'x', stateDir: join(BASE, 'state') };
+  const messages = [
+    ['probe browser-disconnected', SESSION.probeMessage({ kind: 'browser-disconnected' }, ctx)],
+    ['probe session-mismatch', SESSION.probeMessage({ kind: 'session-mismatch' }, ctx)],
+    ['busy case-only', SESSION.busyMessage(
+      { kind: 'session-mismatch', caseOnly: true, body: { session: 'X' }, data: { session: 'X' } }, ctx)],
+    ['busy legacy-live', SESSION.busyMessage({ kind: 'legacy-live', data: { pid: 1 } }, ctx)],
+    ['busy running', SESSION.busyMessage(
+      { kind: 'running', data: { pid: 1, url: 'http://x', startedAt: 'y' } }, ctx)],
+    ['busy browser-disconnected', SESSION.busyMessage({ kind: 'browser-disconnected' }, ctx)],
+  ];
+  for (const [label, msg] of messages) {
+    check(`${label} has no stop hint`, /\bstop\b/i.test(msg), false);
+  }
+  check('case-only keeps the diagnosis', /differs only by case/.test(messages[2][1]), true);
+}
+
 console.log('\n# CLI smoke (no browser)');
 {
   const empty = mkdirp(join(BASE, 'cli-empty'));
@@ -514,6 +534,25 @@ console.log('\n# CLI smoke (no browser)');
   check('stop non-JSON message', /non-JSON/.test(r.stderr), true);
   check('stop non-JSON keeps file', existsSync(badFile), true);
   await badSrv.close();
+
+  const disSrv = await startServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true, connected: false, session: 'dis',
+      tokenOk: req.headers['x-web-test-token'] === 't',
+    }));
+  });
+  const disFile = join(empty, 'sessions', 'dis.json');
+  writeJson(disFile, {
+    state: 'ready', session: 'dis', pid: process.pid, port: disSrv.port,
+    token: 't', startedAt: new Date().toISOString(), bootUptime: uptime(),
+  });
+  r = await cliAsync(['status', '--session=dis']);
+  check('status disconnected exit 1', r.status, 1);
+  const disOut = JSON.parse(r.stdout);
+  check('status disconnected reason', disOut.reason, 'browser-disconnected');
+  check('status disconnected message has no stop hint', /\bstop\b/i.test(disOut.message || ''), false);
+  await disSrv.close();
 
   r = cli(['status']);
   check('status exit 1', r.status, 1);
