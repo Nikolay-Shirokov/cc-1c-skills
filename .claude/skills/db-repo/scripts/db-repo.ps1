@@ -1133,7 +1133,10 @@ function Initialize-SecretProcess {
                 CloseHandle(pi.hProcess);
             }
             reader.Join(1000);
-            lock (sink.Buf) stdout = sink.Buf.ToArray();
+            if (status == 0 && sink.Overflow) status = 3;
+            if (status == 0) {
+                lock (sink.Buf) stdout = sink.Buf.ToArray();
+            }
             return status;
         }
 
@@ -1191,10 +1194,11 @@ function Read-SecretProviderEntry {
         }
     }
     $commandProp = $Entry.PSObject.Properties['command']
-    $command = if ($commandProp) { [string]$commandProp.Value } else { '' }
-    if ([string]::IsNullOrWhiteSpace($command)) {
+    $commandValue = if ($commandProp) { $commandProp.Value } else { $null }
+    if (($commandValue -isnot [string]) -or [string]::IsNullOrWhiteSpace([string]$commandValue)) {
         throw "${ConfigPath}: provider `"$Name`": `"command`" must be a non-empty string"
     }
+    $command = ([string]$commandValue).Trim()
     $argsProp = $Entry.PSObject.Properties['args']
     if ($null -eq $argsProp -or $argsProp.Value -isnot [System.Array]) {
         throw "${ConfigPath}: provider `"$Name`": `"args`" must be an array of strings"
@@ -1220,7 +1224,7 @@ function Read-SecretProviderEntry {
         }
         $timeoutMs = [int]$t
     }
-    return @{ Command = $command.Trim(); Args = $argList; TimeoutMs = $timeoutMs }
+    return @{ Command = $command; Args = $argList; TimeoutMs = $timeoutMs }
 }
 
 function Read-SecretConfig {

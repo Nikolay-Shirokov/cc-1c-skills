@@ -654,11 +654,13 @@ def _validate_secret_provider(config_path, name, entry):
     if not any("{ref}" in a for a in args):
         raise SecretError('%s: provider "%s": "args" must contain "{ref}"'
                           % (config_path, name), "SECRET_CONFIG")
-    timeout_ms = entry.get("timeoutMs")
-    if timeout_ms is not None and (isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int)
-                                   or timeout_ms <= 0 or timeout_ms > SECRET_MAX_TIMEOUT_MS):
-        raise SecretError('%s: provider "%s": "timeoutMs" must be a positive integer <= %d'
-                          % (config_path, name, SECRET_MAX_TIMEOUT_MS), "SECRET_CONFIG")
+    timeout_ms = None
+    if "timeoutMs" in entry:
+        timeout_ms = entry["timeoutMs"]
+        if (isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int)
+                or timeout_ms <= 0 or timeout_ms > SECRET_MAX_TIMEOUT_MS):
+            raise SecretError('%s: provider "%s": "timeoutMs" must be a positive integer <= %d'
+                              % (config_path, name, SECRET_MAX_TIMEOUT_MS), "SECRET_CONFIG")
     return {"command": command.strip(), "args": list(args), "timeoutMs": timeout_ms}
 
 
@@ -667,12 +669,23 @@ def load_secret_providers(config_path):
     if not os.path.exists(config_path):
         return {"path": config_path, "exists": False, "providers": {}}
     try:
-        with open(config_path, "r", encoding="utf-8-sig") as f:
-            raw = f.read()
+        with open(config_path, "rb") as f:
+            raw_bytes = f.read()
     except FileNotFoundError:
         return {"path": config_path, "exists": False, "providers": {}}
     except OSError as e:
         raise SecretError("%s: cannot read the config (%s)" % (config_path, e), "SECRET_CONFIG")
+    try:
+        if raw_bytes.startswith(b"\xef\xbb\xbf"):
+            raw = raw_bytes[3:].decode("utf-8")
+        elif raw_bytes.startswith(b"\xff\xfe"):
+            raw = raw_bytes[2:].decode("utf-16-le")
+        elif raw_bytes.startswith(b"\xfe\xff"):
+            raw = raw_bytes[2:].decode("utf-16-be")
+        else:
+            raw = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SecretError("%s: not valid JSON" % config_path, "SECRET_CONFIG")
     try:
         value = json.loads(raw)
     except Exception:

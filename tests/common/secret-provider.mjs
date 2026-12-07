@@ -19,5 +19,6 @@ switch (mode) {
   case 'timeout': setTimeout(() => {}, 60000); break;
   case 'echo': process.stdout.write(args[0] + '\n'); break;
   case 'args': process.stdout.write(args.join('|') + '\n'); break;
+  case 'flood': process.stdout.write('x'.repeat(2 * 1024 * 1024)); break;
   default: process.exit(2);
 }
