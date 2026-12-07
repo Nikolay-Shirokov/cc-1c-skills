@@ -98,6 +98,7 @@ node .claude/skills/web-test/scripts/run.mjs test tests/web-test/ -- --rebuild-e
 |---|---|
 | `WEB_TEST_PRESERVE_CLIPBOARD=0` | Отключить save/restore буфера обмена вокруг `pasteText` |
 | `WEB_TEST_USER` / `WEB_TEST_PASSWORD` | Логин для `start`/`run`; флаг важнее, env очищается до запуска браузера |
+| `CC_1C_SKILLS_SECRETS_CONFIG` | Абсолютный путь к пользовательскому конфигу провайдеров `secret://` |
 | `WEBTEST_HOOKS_RUNTIME=python` | Использовать py-версии скиллов вместо ps1 (для не-Windows) |
 
 ## Фикстура зависания — `_hang/`
@@ -263,6 +264,18 @@ node tests/web-test/_credentials/check.mjs
 `check.mjs` закрепляет: приоритет по каждому полю (флаг → env), смешивание источников, пустой пароль как допустимое значение, ошибки пустого user и пароля без user с указанием источника, игнор env при `--web`, очистку env и отсутствие наследования дочерним процессом. CLI-кейсы падают на валидации до запуска браузера.
 
 **Когда гонять:** правки `cli/credentials.mjs`, разбора логина в `run.mjs`, доков про `--user`/`--password`.
+
+## Фикстура ссылок на секреты — `_secrets/`
+
+Не часть регресса: проверяет `secret://`-пароли и провайдеров без 1С и Chromium.
+
+```bash
+node tests/web-test/_secrets/check.mjs
+```
+
+`check.mjs` закрепляет: всё, что не является ссылкой на `env` или зарегистрированного провайдера, уходит литералом; `env` (значение, пусто, отсутствие, регистр Windows, own-property); exec-провайдера (значение, пробелы, `\n`/`\r\n`, пустой stdout, exit, таймаут, spawn failure, подстановка всех `{ref}`); конфиг (`version`, пути Windows/POSIX, `CC_1C_SKILLS_SECRETS_CONFIG`, валидацию, кэш); отказ для ссылки в `user`; резолв `connect`/`createContext` **до** запуска браузера.
+
+**Когда гонять:** правки `engine/core/secrets.mjs`, `engine/core/session.mjs` (`connect`/`createContext`), доков про `secret://`.
 
 ## Фикстура одного `exec` на сеанс — `_exec-busy/`
 

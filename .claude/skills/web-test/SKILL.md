@@ -58,6 +58,9 @@ the env pair.
 WEB_TEST_USER="Иванов И.И." WEB_TEST_PASSWORD=secret node $RUN start <url>
 ```
 
+A password may be a `secret://provider/ref` reference: pass it as is — the skill resolves it; any
+other string is the password.
+
 Take the password from the `.v8-project.json` entry with that `user`; no entry — ask the user.
 
 ## Execution modes

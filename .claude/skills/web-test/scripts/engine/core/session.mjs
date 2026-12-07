@@ -1,4 +1,4 @@
-// web-test core/session v1.30 — Browser session lifecycle: connect/disconnect/attach/detach, multi-context registry.
+// web-test core/session v1.31 — Browser session lifecycle: connect/disconnect/attach/detach, multi-context registry.
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import { chromium } from 'playwright';
@@ -18,6 +18,7 @@ import {
 import { closeModals } from './errors.mjs';
 import { stopRecording } from '../recording/capture.mjs';
 import { getPageState } from '../nav/navigation.mjs';
+import { resolveCreds } from './secrets.mjs';
 
 /**
  * Find the 1C browser extension in Chrome/Edge user profiles.
@@ -181,8 +182,8 @@ async function waitForClientOrStartupBlock(pg, url, timeout = INIT_TIMEOUT) {
 
 /**
  * Credentials of the single-session (connect) path, kept so that a repeated connect() on a live
- * browser logs in again instead of landing as the publication's user. In memory only and never
- * returned by the engine API — scripts cannot read them (same for slot.creds).
+ * browser logs in again instead of landing as the publication's user. Resolved plaintext, in
+ * memory only and never returned by the engine API — scripts cannot read it (same for slot.creds).
  */
 let connectCreds = null;
 
@@ -290,11 +291,12 @@ async function navigateTo(pg, url, creds) {
  * @param {object} [opts]
  * @param {string} [opts.extensionPath]  1C browser extension directory
  * @param {string} [opts.user]      log in as this infobase user instead of the publication's one
- * @param {string} [opts.password]  that user's password (omit for an empty one)
+ * @param {string} [opts.password]  that user's password (omit for an empty one; may be `secret://`)
  */
 export async function connect(url, { extensionPath, user, password } = {}) {
-  // Kept only once the login succeeded: a failure before it must not leak into the next connect().
-  const creds = user ? { user, password } : connectCreds;
+  // Resolve before ANY launch: a bad reference must fail without starting Chromium. Kept only
+  // once the login succeeded: a failure before it must not leak into the next connect().
+  const creds = user ? await resolveCreds({ user, password }) : connectCreds;
   if (!isConnected()) {
     const extPath = findExtension(extensionPath);
     if (extPath) {
@@ -570,10 +572,23 @@ async function openAndSettle(name, url) {
   return await getPageState();
 }
 
+function contextError(name, e) {
+  const wrapped = new Error(`context "${name}": ${e.message}`);
+  if (e && e.code) wrapped.code = e.code;
+  return wrapped;
+}
+
 export async function createContext(name, url, { extensionPath, isolation = 'tab', user, password } = {}) {
   if (contexts.has(name)) {
+    // Resolve before touching the slot: a bad reference leaves the existing context intact.
+    let creds;
+    try {
+      creds = user ? await resolveCreds({ user, password }) : null;
+    } catch (e) {
+      throw contextError(name, e);
+    }
     await setActiveContext(name);
-    if (user) contexts.get(name).creds = { user, password };
+    if (creds) contexts.get(name).creds = creds;
     return await openAndSettle(name, url);
   }
 
@@ -582,6 +597,14 @@ export async function createContext(name, url, { extensionPath, isolation = 'tab
   }
   if (activeMode && activeMode !== isolation) {
     throw new Error(`createContext: cannot mix isolation modes — first context used "${activeMode}", "${name}" requested "${isolation}". Use the same mode for all contexts in one run.`);
+  }
+
+  // Resolve before launch: a bad reference must not leave a Chromium process behind.
+  let creds;
+  try {
+    creds = user ? await resolveCreds({ user, password }) : null;
+  } catch (e) {
+    throw contextError(name, e);
   }
 
   // First context: launch browser. Subsequent: reuse existing.
@@ -637,8 +660,8 @@ export async function createContext(name, url, { extensionPath, isolation = 'tab
     sessionPrefix: null,
     seanceId: null,
     highlightMode: false,
-    // Login of this slot (null — the publication's user); in memory only, reused on re-open.
-    creds: user ? { user, password } : null,
+    // Resolved login (null — the publication's user); in memory only, reused on re-open.
+    creds,
   };
   contexts.set(name, slot);
 
