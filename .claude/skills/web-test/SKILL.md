@@ -58,9 +58,6 @@ the env pair.
 WEB_TEST_USER="Иванов И.И." WEB_TEST_PASSWORD=secret node $RUN start <url>
 ```
 
-`WEB_TEST_PASSWORD` keeps the password out of the long-lived `start` process, but the command that
-sets it is still visible while it runs and in the shell history/agent transcript.
-
 Take the password from the `.v8-project.json` entry with that `user`; no entry — ask the user.
 
 ## Execution modes
