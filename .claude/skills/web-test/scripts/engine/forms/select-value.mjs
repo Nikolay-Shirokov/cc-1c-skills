@@ -20,7 +20,7 @@ import {
   detectNewForm as helperDetectNewForm,
   clickEddItemViaDispatch, clickShowAllInEdd, returnFormState,
 } from '../core/helpers.mjs';
-import { pasteText } from '../core/clipboard.mjs';
+import { pasteText, isClipboardLockTimeout } from '../core/clipboard.mjs';
 import { getFormState } from './state.mjs';
 import { filterList, unfilterList } from '../table/filter.mjs';
 import { clickElement } from '../core/click.mjs';
@@ -123,7 +123,10 @@ async function advancedSearchInline(formNum, text) {
       await page.waitForTimeout(500);
     }
     await waitForStable(formNum);
-  } catch { /* silently fail — caller will re-scan and handle not_found */ }
+  } catch (e) {
+    if (isClipboardLockTimeout(e)) throw e;
+    /* silently fail — caller will re-scan and handle not_found */
+  }
 }
 
 /**
@@ -188,6 +191,7 @@ export async function pickFromSelectionForm(selFormNum, fieldName, search, origF
       try {
         await filterList(String(val), { field: fld });
       } catch (e) {
+        if (isClipboardLockTimeout(e)) throw e;
         // Re-throw programming errors (e.g. a missing import surfacing as
         // ReferenceError) — only field-filter failures (not found / unsupported
         // column) should be swallowed so we fall through to the re-scan.
@@ -216,7 +220,10 @@ export async function pickFromSelectionForm(selFormNum, fieldName, search, origF
         await page.waitForTimeout(300);
         await page.keyboard.press('Enter');
         await waitForStable(selFormNum);
-      } catch { /* proceed */ }
+      } catch (e) {
+        if (isClipboardLockTimeout(e)) throw e;
+        /* proceed */
+      }
       const r = await scanAndTry(search);
       if (r) return r;
     }
@@ -760,14 +767,20 @@ async function dispatchMultiSurface(fieldName, values, { formNum, isCloudDD, bas
     try {
       const r = await fillTableRow({ '(checkbox)': want ? 'true' : 'false' }, { row: { 'Колонка1': text } });
       done = !!r.filled?.[0]?.ok;
-    } catch { done = false; }
+    } catch (e) {
+      if (isClipboardLockTimeout(e)) throw e;
+      done = false;
+    }
     if (!done) {
       // off-window — narrow via search then retry
-      try { await filterList(text); } catch {}
+      try { await filterList(text); } catch (e) { if (isClipboardLockTimeout(e)) throw e; }
       try {
         const r = await fillTableRow({ '(checkbox)': want ? 'true' : 'false' }, { row: { 'Колонка1': text } });
         done = !!r.filled?.[0]?.ok;
-      } catch { done = false; }
+      } catch (e) {
+        if (isClipboardLockTimeout(e)) throw e;
+        done = false;
+      }
       try { await unfilterList(); } catch {}
     }
     return done;
@@ -820,7 +833,7 @@ async function dispatchMultiSurface(fieldName, values, { formNum, isCloudDD, bas
       await waitForStable(formNum);
       if (await helperDetectNewForm(formNum) !== null) {
         for (const tg of needPodbor) {
-          try { await filterList(tg.str); } catch {}
+          try { await filterList(tg.str); } catch (e) { if (isClipboardLockTimeout(e)) throw e; }
           try { await clickElement(tg.str, { dblclick: true }); } catch {}
         }
         await closeForm({ save: false });
@@ -907,6 +920,7 @@ async function dispatchMultiSurface(fieldName, values, { formNum, isCloudDD, bas
     else if (surface === MULTI_SURFACE.cloudDropdown) await selectInCloudDropdown();
     else if (surface === MULTI_SURFACE.catalogMultiRow) await selectInCatalogMultiRow();
   } catch (e) {
+    if (isClipboardLockTimeout(e)) throw e;
     // Hard failure mid-flow — surface what we have; real 1C errors propagate via wrapper.
     const st = await getFormState();
     st.selected = { field: fieldName, values: selected, error: e.message,

@@ -107,7 +107,8 @@ node $RUN shot result.png
 node $RUN stop
 ```
 
-`start` runs an HTTP server in background. Use `exec`/`shot`/`stop` from other shells.
+`start` is a **background tool call** (it stays running as the server), not a line in a shell
+script. Use `exec`/`shot`/`stop` from other shells.
 
 ### Parallel sessions
 
@@ -115,12 +116,29 @@ A single task can keep using the name-less session: `start`/`exec`/`stop` work a
 `default`). For parallel tasks, give each a name and pass the same `--session=<name>` to every
 command. Names are short ASCII tokens: letters, digits, `.`, `_`, `-` (max 64).
 
+`start` is a **background tool call**, not a line in a shell script: it stays running as the server.
+Run it with `run_in_background=true` and do not wait for its stdout:
+
 ```bash
 node $RUN start <url> --session=orders      # run_in_background=true
+```
+
+Then, in separate shell calls, wait for readiness, execute the script, take a shot and stop:
+
+```bash
 for i in {1..60}; do node $RUN status --session=orders >/dev/null 2>&1 && break; sleep 2; done
-node $RUN exec script.js --session=orders
+cat <<'SCRIPT' | node $RUN exec - --session=orders
+console.log(await getFormState());
+SCRIPT
 node $RUN shot result.png --session=orders
 node $RUN stop --session=orders
+```
+
+Run these calls in the skill shell where `$RUN` is set; do not save the block as a standalone
+script. A file form (`exec script.js --session=orders`) takes the script path, not the session;
+`exec -` reads the script from stdin. `sessions` lists live ones:
+
+```bash
 node $RUN sessions                          # live sessions: session, url, cwd
 ```
 
@@ -129,8 +147,7 @@ which may be another task's session. `start` fails if the name is already live �
 `run` and `test` take no `--session`.
 
 Use a name unique to this task. If `start` exits, read its output instead of polling.
-Parallel sessions share one OS clipboard: don't fill fields in two sessions at the same moment;
-serialize field edits.
+Clipboard writes are serialized across sessions on this machine; parallel field fills are safe.
 
 ### Writing exec scripts
 
@@ -687,7 +704,7 @@ On `run` timeout:
 - **Headed mode** — 1C requires visible browser, no headless
 - **Startup time** — 1C loads 30-60s on initial connect (built into `start`)
 - **Fuzzy matching** — all name lookups: exact > startsWith > includes
-- **Clipboard paste** — all text fields filled via Ctrl+V (triggers 1C events properly). The OS clipboard is automatically saved before each action and restored after, so a local user's clipboard survives a test run. Opt out with `--no-preserve-clipboard` (any command), `WEB_TEST_PRESERVE_CLIPBOARD=0` env, or `preserveClipboard: false` in `webtest.config.mjs`
+- **Clipboard paste** — all text fields filled via Ctrl+V (triggers 1C events properly). The OS clipboard is automatically saved before each action and restored after, so a local user's clipboard survives a test run. Opt out with `--no-preserve-clipboard` (any command), `WEB_TEST_PRESERVE_CLIPBOARD=0` env, or `preserveClipboard: false` in `webtest.config.mjs`. Pastes are serialized across parallel sessions.
 - **Cyrillic in bash** — use `cat <<'SCRIPT' | node $RUN exec -` to avoid escaping issues
 - **Non-breaking spaces** — 1C uses `\u00a0` instead of regular spaces. All matching is normalized internally
 - **Section panel display** — `navigateSection()` works with any panel position (side, top) but requires "Picture and text" or "Text" display mode. Icon-only mode is not supported — API cannot read section names from icons alone
