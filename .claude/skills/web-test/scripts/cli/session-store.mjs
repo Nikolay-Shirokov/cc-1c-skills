@@ -253,13 +253,42 @@ export function readSessionFile(file) {
   }
 }
 
+const OWNERSHIP_READ_RETRIES = 5;
+
 /**
- * True when the handle still carries this process's token. A start blocked in connect can
- * outlive its claim: the file may have been removed or taken over by another start.
+ * Who owns the handle: 'mine' when it carries our token, 'foreign' when it is gone, corrupt,
+ * or carries another identity, 'unknown' when it exists but stays unreadable (a transient
+ * AV/SMB lock). A start blocked in connect uses this before replacing its record.
  */
-export function ownsSession(file, token) {
-  const current = readSessionFile(file);
-  return current.exists && current.data?.token === token;
+export function sessionOwnership(file, token) {
+  if (typeof token !== 'string' || token === '') return 'foreign';
+  for (let attempt = 0; ; attempt++) {
+    const current = readSessionFile(file);
+    if (current.exists && current.data) {
+      return current.data.token === token ? 'mine' : 'foreign';
+    }
+    if (current.exists && current.error && !(current.error instanceof SyntaxError)) {
+      // Read error (EBUSY/EPERM/EACCES): a transient lock, not a verdict — read again.
+    } else if (current.exists) {
+      return 'foreign'; // partially written or corrupt record
+    } else if (!existsSync(file)) {
+      return 'foreign'; // gone
+    }
+    // stat failed while the path still exists: retry like a read error.
+    if (attempt >= OWNERSHIP_READ_RETRIES - 1) return 'unknown';
+    sleepSync(20);
+  }
+}
+
+/**
+ * Replace the handle with the ready record only while it still carries our token.
+ * Returns 'mine' when written, otherwise the ownership verdict ('foreign' | 'unknown').
+ */
+export function writeSessionIfOwned(file, token, record) {
+  const ownership = sessionOwnership(file, token);
+  if (ownership !== 'mine') return ownership;
+  writeSessionAtomic(file, record);
+  return 'mine';
 }
 
 /** Atomic no-clobber claim. True when this process created the file. */

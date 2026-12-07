@@ -5,7 +5,7 @@ import { randomBytes } from 'crypto';
 import * as browser from '../../browser.mjs';
 import { out, die, softDeadline } from '../util.mjs';
 import {
-  resolveSessionContext, takeSessionSlot, writeSessionAtomic, releaseSession, ownsSession, SessionBusy,
+  resolveSessionContext, takeSessionSlot, releaseSession, writeSessionIfOwned, SessionBusy,
 } from '../session-store.mjs';
 import { busyMessage } from '../session.mjs';
 import { createHandler } from '../server.mjs';
@@ -76,22 +76,27 @@ export async function cmdStart(url, { user, password, session } = {}, web = null
     const record = { ...slot, state: 'ready', port, url, ...(user ? { user } : {}) };
     // The claim must still be ours. A slow connect can outlive a starting record that was
     // removed or taken over; replacing the successor's handle would point the name at this
-    // browser and orphan that one. Leave instead.
-    if (!ownsSession(ctx.file, token)) {
-      void (async () => {
-        await softDeadline(browser.disconnect(), 20000, 'disconnect');
-        releaseSession(ctx, { token }); // no-op when the file belongs to someone else
-        die(`Session "${ctx.name}" is no longer claimed by this start; not overwriting its handle.`);
-      })();
-      return;
-    }
+    // browser and orphan that one. The check and the rename are not one atomic step: a start
+    // that claims in between loses its handle and exits at its own check, so the final file
+    // stays consistent at the cost of one wasted start.
+    let written;
     try {
-      writeSessionAtomic(ctx.file, record);
+      written = writeSessionIfOwned(ctx.file, token, record);
     } catch (e) {
       void (async () => {
         await softDeadline(browser.disconnect(), 20000, 'disconnect');
         releaseSession(ctx, { token });
         die(e.message);
+      })();
+      return;
+    }
+    if (written !== 'mine') {
+      void (async () => {
+        await softDeadline(browser.disconnect(), 20000, 'disconnect');
+        releaseSession(ctx, { token }); // no-op when the file belongs to someone else
+        die(written === 'unknown'
+          ? `Session "${ctx.name}": the handle is unreadable; not overwriting it.`
+          : `Session "${ctx.name}" is no longer claimed by this start; not overwriting its handle.`);
       })();
       return;
     }

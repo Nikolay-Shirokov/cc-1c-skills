@@ -4,10 +4,10 @@
 // The OS clipboard is shared by every web-test session on the machine. pasteText() wraps
 // save → writeText → Ctrl+V → restore in this lock so two independent agent processes cannot
 // interleave and paste each other's text. Pure fs/os/path/crypto — no Playwright or state.
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { createHash, randomBytes } from 'crypto';
 import { tmpdir as osTmpdir, userInfo } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 
 export const CLIPBOARD_LOCK_TIMEOUT_CODE = 'EWTCLIPBOARDLOCK';
 
@@ -95,6 +95,22 @@ function removeIfSame(path, raw) {
 }
 
 /**
+ * EPERM on create can mean a peer holds the lock file (AV/SMB) or that the directory itself
+ * denies creation. Probe the directory to tell a contention timeout from an unusable temp path.
+ */
+function canCreateIn(dir) {
+  const probe = join(dir, `.web-test-lock-probe-${process.pid}-${randomBytes(4).toString('hex')}`);
+  try {
+    closeSync(openSync(probe, 'wx', 0o600));
+    try { unlinkSync(probe); } catch { /* best effort */ }
+    return true;
+  } catch {
+    try { unlinkSync(probe); } catch { /* best effort */ }
+    return false;
+  }
+}
+
+/**
  * Acquire the per-user clipboard lock, or wait for its holder. Returns a release function.
  * Throws ClipboardLockTimeout when another session holds it beyond timeoutMs; other fs errors
  * (unwritable temp, a directory at the path) are for the caller to warn about and proceed.
@@ -143,9 +159,11 @@ export async function acquireClipboardLock({
         continue;
       }
       if (['EPERM', 'EBUSY'].includes(e.code)) {
-        // Contention on create (AV/SMB) is a wait, not an unusable path: after the deadline the
-        // caller must see a lock timeout instead of silently pasting without serialization.
+        // Contention on create (AV/SMB) is a wait; an unusable directory is not. At the deadline
+        // only a lock that no one can create means "paste without serialization" is the lesser
+        // evil — otherwise the caller must see a timeout.
         if (now() >= deadline) {
+          if (!existsSync(path) && !canCreateIn(dirname(path))) throw e;
           throw new ClipboardLockTimeout({ path, waitedMs: now() - startedAt });
         }
         await sleep(20);

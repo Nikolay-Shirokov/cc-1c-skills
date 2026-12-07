@@ -243,14 +243,35 @@ console.log('\n# claim / atomic / release');
   check('removeIfUnchanged ignores changed', STORE.removeIfUnchanged(file, old), false);
   check('removeIfUnchanged removes same', STORE.removeIfUnchanged(file, readFileSync(file, 'utf8')), true);
 
-  STORE.writeSessionAtomic(file, { state: 'starting', session: 'a', pid: process.pid, token: 't' });
-  check('ownsSession true for our token', STORE.ownsSession(file, 't'), true);
-  check('ownsSession false for another token', STORE.ownsSession(file, 'other'), false);
+  const claim = { state: 'starting', session: 'a', pid: process.pid, token: 't' };
+  STORE.writeSessionAtomic(file, claim);
+  check('ownership mine', STORE.sessionOwnership(file, 't'), 'mine');
+  check('ownership foreign token', STORE.sessionOwnership(file, 'other'), 'foreign');
+  check('ownership rejects an empty token', STORE.sessionOwnership(file, ''), 'foreign');
+  check('ownership rejects a missing token', STORE.sessionOwnership(file, undefined), 'foreign');
+
+  check('ready write keeps a foreign handle',
+    STORE.writeSessionIfOwned(file, 'other', { ...claim, state: 'ready', token: 'other' }), 'foreign');
+  check('foreign handle token kept', readJson(file).token, 't');
+  check('foreign handle state kept', readJson(file).state, 'starting');
+
+  check('ready write replaces our claim',
+    STORE.writeSessionIfOwned(file, 't', { ...claim, state: 'ready' }), 'mine');
+  check('our handle is ready', readJson(file).state, 'ready');
+
   removePathSync(file);
-  check('ownsSession false when the handle is gone', STORE.ownsSession(file, 't'), false);
+  check('ownership foreign when the handle is gone', STORE.sessionOwnership(file, 't'), 'foreign');
+  check('ready write refuses a missing handle',
+    STORE.writeSessionIfOwned(file, 't', claim), 'foreign');
+  check('missing handle is not recreated', existsSync(file), false);
+
   writeFileSync(file, '{');
-  check('ownsSession false for a corrupt handle', STORE.ownsSession(file, 't'), false);
+  check('ownership foreign for a corrupt handle', STORE.sessionOwnership(file, 't'), 'foreign');
   removePathSync(file);
+
+  const asDir = join(BASE, 'store-as-dir');
+  mkdirp(asDir);
+  check('ownership unknown for an unreadable handle', STORE.sessionOwnership(asDir, 't'), 'unknown');
 }
 
 console.log('\n# listSessionFiles');
