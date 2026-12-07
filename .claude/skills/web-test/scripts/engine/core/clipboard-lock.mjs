@@ -143,7 +143,11 @@ export async function acquireClipboardLock({
         continue;
       }
       if (['EPERM', 'EBUSY'].includes(e.code)) {
-        if (now() >= deadline) throw e;
+        // Contention on create (AV/SMB) is a wait, not an unusable path: after the deadline the
+        // caller must see a lock timeout instead of silently pasting without serialization.
+        if (now() >= deadline) {
+          throw new ClipboardLockTimeout({ path, waitedMs: now() - startedAt });
+        }
         await sleep(20);
         continue;
       }

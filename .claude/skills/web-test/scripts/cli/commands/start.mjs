@@ -4,7 +4,9 @@ import http from 'http';
 import { randomBytes } from 'crypto';
 import * as browser from '../../browser.mjs';
 import { out, die, softDeadline } from '../util.mjs';
-import { resolveSessionContext, takeSessionSlot, writeSessionAtomic, releaseSession, SessionBusy } from '../session-store.mjs';
+import {
+  resolveSessionContext, takeSessionSlot, writeSessionAtomic, releaseSession, ownsSession, SessionBusy,
+} from '../session-store.mjs';
 import { busyMessage } from '../session.mjs';
 import { createHandler } from '../server.mjs';
 import { connectWeb } from '../../engine/web/pages.mjs';
@@ -72,6 +74,17 @@ export async function cmdStart(url, { user, password, session } = {}, web = null
   httpServer.listen(0, '127.0.0.1', () => {
     const port = httpServer.address().port;
     const record = { ...slot, state: 'ready', port, url, ...(user ? { user } : {}) };
+    // The claim must still be ours. A slow connect can outlive a starting record that was
+    // removed or taken over; replacing the successor's handle would point the name at this
+    // browser and orphan that one. Leave instead.
+    if (!ownsSession(ctx.file, token)) {
+      void (async () => {
+        await softDeadline(browser.disconnect(), 20000, 'disconnect');
+        releaseSession(ctx, { token }); // no-op when the file belongs to someone else
+        die(`Session "${ctx.name}" is no longer claimed by this start; not overwriting its handle.`);
+      })();
+      return;
+    }
     try {
       writeSessionAtomic(ctx.file, record);
     } catch (e) {

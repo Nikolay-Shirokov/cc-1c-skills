@@ -123,7 +123,7 @@ export function resolveStateDir({
   } else {
     const info = readProjectConfigInfo(projectRoot);
     if (info.error) {
-      // Recovery commands (stop/status/sessions) must survive a config typo; start/exec/shot
+      // Recovery commands (status/sessions) must survive a config typo; start/exec/shot/stop
       // keep failing loudly so a typo cannot silently move the handle.
       configFailure(`${projectConfigPath(projectRoot)}: ${info.error.message}`);
     }
@@ -251,6 +251,15 @@ export function readSessionFile(file) {
   } catch (error) {
     return { exists: true, file, raw, data: null, error, mtimeMs: st.mtimeMs };
   }
+}
+
+/**
+ * True when the handle still carries this process's token. A start blocked in connect can
+ * outlive its claim: the file may have been removed or taken over by another start.
+ */
+export function ownsSession(file, token) {
+  const current = readSessionFile(file);
+  return current.exists && current.data?.token === token;
 }
 
 /** Atomic no-clobber claim. True when this process created the file. */
