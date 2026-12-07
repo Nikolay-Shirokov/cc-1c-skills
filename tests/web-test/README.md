@@ -97,6 +97,7 @@ node .claude/skills/web-test/scripts/run.mjs test tests/web-test/ -- --rebuild-e
 | Переменная | Значение |
 |---|---|
 | `WEB_TEST_PRESERVE_CLIPBOARD=0` | Отключить save/restore буфера обмена вокруг `pasteText` |
+| `WEB_TEST_USER` / `WEB_TEST_PASSWORD` | Логин для `start`/`run`; флаг важнее, env очищается до запуска браузера |
 | `WEBTEST_HOOKS_RUNTIME=python` | Использовать py-версии скиллов вместо ps1 (для не-Windows) |
 
 ## Фикстура зависания — `_hang/`
@@ -250,6 +251,18 @@ node tests/web-test/_clipboard/check.mjs
 `check.mjs` закрепляет: путь lock-файла (хэш пользователя в tmpdir), claim/release, режим `0600`, свежий частично записанный файл не отбирается, старый битый/мёртвый pid — stale, живой держатель не отбирается по возрасту, release по токену, межпроцессный contention через `holder.mjs`, crash recovery и кириллический путь. `WEB_TEST_PRESERVE_CLIPBOARD=0` отключает save/restore, но не сериализацию.
 
 **Когда гонять:** правки `engine/core/clipboard-lock.mjs`, `engine/core/clipboard.mjs` или мест вызова `pasteText`.
+
+## Фикстура источников логина — `_credentials/`
+
+Не часть регресса: проверяет `WEB_TEST_USER` / `WEB_TEST_PASSWORD` для `start`/`run` без 1С и Chromium.
+
+```bash
+node tests/web-test/_credentials/check.mjs
+```
+
+`check.mjs` закрепляет: приоритет по каждому полю (флаг → env), смешивание источников, пустой пароль как допустимое значение, ошибки пустого user и пароля без user с указанием источника, игнор env при `--web`, очистку env и отсутствие наследования дочерним процессом. CLI-кейсы падают на валидации до запуска браузера.
+
+**Когда гонять:** правки `cli/credentials.mjs`, разбора логина в `run.mjs`, доков про `--user`/`--password`.
 
 ## Фикстура одного `exec` на сеанс — `_exec-busy/`
 

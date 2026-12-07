@@ -49,12 +49,17 @@ Use `/web-publish` first if the database is not published.
 ## Who logs in
 
 By default the session runs as the publication's user — pass nothing. To work as another infobase
-user, or when the publication has no user and 1C asks to log in, add `--user=` (and `--password=` unless
-it is empty) to `start` or `run`. The given user wins over the one in the publication.
+user, or when the publication has no user and 1C asks to log in, set `WEB_TEST_USER` (and
+`WEB_TEST_PASSWORD` unless it is empty) for `start` or `run`. The given user wins over the one in
+the publication. Explicit `--user=` / `--password=` still work and win per field; `--web` ignores
+the env pair.
 
 ```bash
-node $RUN start <url> "--user=Иванов И.И." --password=secret
+WEB_TEST_USER="Иванов И.И." WEB_TEST_PASSWORD=secret node $RUN start <url>
 ```
+
+`WEB_TEST_PASSWORD` keeps the password out of the long-lived `start` process, but the command that
+sets it is still visible while it runs and in the shell history/agent transcript.
 
 Take the password from the `.v8-project.json` entry with that `user`; no entry — ask the user.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// web-test run v1.25 — CLI entry-point
+// web-test run v1.26 — CLI entry-point
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 /**
  * CLI runner for 1C web client automation.
@@ -35,6 +35,9 @@ import { cmdStop } from './cli/commands/stop.mjs';
 import { cmdStatus } from './cli/commands/status.mjs';
 import { cmdSessions } from './cli/commands/sessions.mjs';
 import { cmdTest } from './cli/commands/test.mjs';
+import {
+  resolveCredentials, clearCredentialEnv, USER_ENV, PASSWORD_ENV,
+} from './cli/credentials.mjs';
 import { cmdPlay, cmdPreview } from './cli/commands/slides.mjs';
 
 const [,, cmd, ...rawArgs] = process.argv;
@@ -96,16 +99,33 @@ if (MAX_POSITIONAL[cmd] !== undefined && args.length > MAX_POSITIONAL[cmd]) {
   die(POSITIONAL_HINT[cmd]);
 }
 
-// Login for start/run. An empty --user= usually means an unset shell variable — refuse rather
-// than fall back to the publication's user unnoticed.
-const login = { user: flagValue('user'), password: flagValue('password') };
-if (cmd === 'start' || cmd === 'run') {
-  if (login.user === '') die('--user= is empty');
-  if (login.password !== undefined && login.user === undefined) die('--password= requires --user=');
-}
 // --web: the session opens a web page instead of 1C (an adjacent system, a video without 1C)
 const webOpts = (cmd === 'start' || cmd === 'run') && mainArgs.includes('--web')
   ? { login: flagValue('login'), ready: flagValue('ready') } : null;
+
+// Login for start/run: the flag wins over the environment per field. `--web` ignores env
+// credentials, so a globally exported WEB_TEST_USER cannot break a web-page run. The pair is
+// cleared before dispatch: no child (Chromium, ffmpeg) may inherit it.
+const login = resolveCredentials({
+  user: flagValue('user'),
+  password: flagValue('password'),
+  env: (cmd === 'start' || cmd === 'run') && !webOpts ? process.env : {},
+});
+clearCredentialEnv(process.env);
+
+if (cmd === 'start' || cmd === 'run') {
+  // An empty user usually means an unset shell variable — refuse rather than fall back to
+  // the publication's user unnoticed. An empty password is legitimate.
+  if (login.user === '') die(`${login.userSource} is empty`);
+  if (login.password !== undefined && login.user === undefined) {
+    if (login.passwordSource === PASSWORD_ENV) {
+      die(`${PASSWORD_ENV} requires --user= or ${USER_ENV}`);
+    }
+    die(webOpts
+      ? '--password= requires --user='
+      : `--password= requires --user= or ${USER_ENV}`);
+  }
+}
 if (webOpts && login.user !== undefined) die('--user= is for 1C; on a web page log in by hand in the window, or --login=<file> saved by web.saveLogin');
 if (!webOpts && (flagValue('login') !== undefined || flagValue('ready') !== undefined)) die('--login= / --ready= go with --web');
 

@@ -1,4 +1,4 @@
-// web-test cli/util v1.8 — generic helpers for CLI commands
+// web-test cli/util v1.9 — generic helpers for CLI commands
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 // Wall-clock bounds live in the engine (session.mjs needs them too, and the engine must not
@@ -119,7 +119,8 @@ Commands:
 
 Options for start and run:
   --user=NAME              Log in as this infobase user instead of the publication's one
-  --password=PWD           Password of --user (omit for an empty one)
+                           (env: WEB_TEST_USER; the flag wins)
+  --password=PWD           Password of --user (omit for an empty one; env: WEB_TEST_PASSWORD)
 
 Options for exec:
   --timeout=<ms>           Exec timeout (default 30 min); on timeout the script keeps running
