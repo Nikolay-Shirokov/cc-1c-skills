@@ -436,8 +436,10 @@ ibcmd-проход автоматически `○ skipped`, если рядом
 
 ### Секреты `secret://` в кейсах
 
-`cases/db-repo/secret-*.json` и `secret-repo-env.json` у потребителей (`db-dump-xml`,
-`db-load-xml`, `db-update`) проверяют ссылки в паролях базы и хранилища. `env` задаёт
+`cases/db-repo/secret-*.json` и `secret-repo-env.json`/`secret-infobase-env.json` у потребителей
+(`db-dump-xml`, `db-load-xml`, `db-update`) проверяют ссылки в паролях базы и хранилища. У `db-load-git`
+и `db-cfe-admin` отдельных secret-кейсов нет — они покрыты существующими credential-кейсами и
+drift-гардом. `env` задаёт
 `REPO_PWD`/`IB_PWD`/`CC_1C_SKILLS_SECRETS_CONFIG`; `preRun.writeFile` (объектная форма) пишет
 `.v8-project.json` и `secrets.json`; фейковая платформа с `echoArgs` раскрывает `/@` и показывает
 реальный argv, а stdout навыка остаётся маскированным. Провайдер — `tests/common/secret-provider.mjs`,

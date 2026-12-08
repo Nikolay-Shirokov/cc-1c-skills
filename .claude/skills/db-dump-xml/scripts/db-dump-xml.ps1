@@ -1,4 +1,4 @@
-﻿# db-dump-xml v1.34 — Dump 1C configuration to XML files
+﻿# db-dump-xml v1.35 — Dump 1C configuration to XML files
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -614,7 +614,13 @@ function Invoke-SecretProviderProcess {
         [void]$p.WaitForExit(5000)
         return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
     }
-    [void][Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 1000)
+    $tasks = [Threading.Tasks.Task[]]@($outTask, $errTask)
+    if (-not [Threading.Tasks.Task]::WaitAll($tasks, 1000)) {
+        # A grandchild may hold the pipe; partial stdout must not become the password.
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        [void]$p.WaitForExit(5000)
+        return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
+    }
     if ($outMs.Length -gt $script:SecretMaxStdoutBytes) {
         return @{ Status = 3; Stdout = $null; ExitCode = -1; Error = $null }
     }

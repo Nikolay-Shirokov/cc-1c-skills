@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# web-publish v1.18 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
+# web-publish v1.19 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 """
@@ -28,6 +28,214 @@ import psutil
 
 # Регистронезависимый ввод — паритет с PS1: в PowerShell имена параметров и [ValidateSet]
 # регистр не различают, в argparse совпадение точное.
+def ci_parse_args(parser, argv=None):
+    """parse_args по правилам PS: имена параметров и значения choices регистронезависимы."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    names = {s.lower(): s for a in parser._actions for s in a.option_strings}
+    for i, tok in enumerate(argv):
+        if tok.startswith('-') and tok.lower() in names:
+            argv[i] = names[tok.lower()]
+    # choices — зеркало [ValidateSet]; канонизируем ДО разбора, иначе argparse отвергнет регистр
+    choice_map = {}
+    for a in parser._actions:
+        if a.choices:
+            for s in a.option_strings:
+                choice_map[s] = {str(c).lower(): c for c in a.choices}
+    for i in range(len(argv) - 1):
+        m = choice_map.get(argv[i])
+        if m and argv[i + 1].lower() in m:
+            argv[i + 1] = m[argv[i + 1].lower()]
+    return parser.parse_args(argv)
+
+
+
+# --- Запись базы в .v8-project.json ---
+# Модель не передаёт ни путь к платформе конкретной базы, ни реквизиты хранилища: скрипт
+# сопоставляет параметры соединения с записью в databases[] и берёт их оттуда. Тот же приём,
+# что в cf-edit.py (сопоставление по configSrc).
+def _sg_find_v8project(start_dir):
+    d = start_dir
+    for _ in range(20):
+        if not d:
+            break
+        pj = os.path.join(d, ".v8-project.json")
+        if os.path.isfile(pj):
+            return pj
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return None
+
+def same_path(a, b):
+    if not a or not b:
+        return False
+    try:
+        return os.path.abspath(a).rstrip("\\/").lower() == os.path.abspath(b).rstrip("\\/").lower()
+    except Exception:
+        return False
+
+
+def clean_path(value, param=""):
+    """Forgive what is unambiguous in a path the caller passed: surrounding whitespace,
+    surrounding quotes that survived shell parsing, a trailing separator. A quote left
+    inside afterwards cannot be part of a real path — reject it by name instead of letting
+    1C answer with its opaque "Неверные или отсутствующие параметры соединения"."""
+    if not value:
+        return value
+    v = value.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1].strip()
+    # «C:x» — от текущего каталога диска C, своего у каждого процесса: смысл не угадать, почти
+    # всегда это опечатка в «C:\x». Отказ с подсказкой, а не путь «где-то» у платформы.
+    if os.name == "nt" and re.match(r"^[A-Za-z]:(?![\\/])", v):
+        drive = v[:2]
+        print(f"Error: {param or 'path'} is relative to the current directory of drive {drive} ({value})"
+              f" - use {drive}\\{v[2:]} or a path without a drive")
+        sys.exit(1)
+    if len(v) > 3 and v[-1] in "\\/":
+        v = v[:-1]
+    if '"' in v:
+        print(f"Error: {param or 'path'} contains a quote character: {value}")
+        sys.exit(1)
+    return v
+
+
+def resolve_infobase_path(path):
+    """Относительный путь к базе — от корня проекта (каталог .v8-project.json, вверх от рабочего
+    каталога), как configSrc; без файла проекта — от рабочего каталога. Платформе уходит только
+    абсолютный: ibcmd считает относительный --db-path от каталога --data, а он у навыков временный."""
+    if not path:
+        return path
+    # Абсолютный на Windows — только с диском и разделителем или UNC, как в PS-порте; «\\x» берёт
+    # диск базового каталога (os.path.join); «C:x» отклоняет ещё clean_path. На POSIX — os.path.isabs.
+    absolute = re.match(r"^([A-Za-z]:[\\/]|[\\/]{2})", path) if os.name == "nt" else os.path.isabs(path)
+    if not absolute:
+        cwd = os.getcwd()
+        base = cwd
+        d = cwd
+        for _ in range(20):
+            if not d:
+                break
+            if os.path.isfile(os.path.join(d, ".v8-project.json")):
+                base = d
+                break
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+        path = os.path.abspath(os.path.join(base, path))
+    # Хвостовые разделители срезаются, но корень («C:\\», на POSIX «/») остаётся корнем
+    seps, keep = ("\\/", 3) if os.name == "nt" else ("/", 1)
+    while len(path) > keep and path[-1] in seps:
+        path = path[:-1]
+    return path
+
+
+def vrd_value(value):
+    """The ib attribute is XML, and its value is also a 1C connection string."""
+    if value is None:
+        return ""
+    v = str(value).replace('"', '""')
+    return v.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
+
+
+def find_project_database(args):
+    """Запись базы в реестре, соответствующая переданному соединению. None, если не найдена."""
+    pf = _sg_find_v8project(os.getcwd())
+    if not pf:
+        return None
+    try:
+        with open(pf, encoding="utf-8-sig") as f:
+            proj = json.load(f)
+    except Exception:
+        return None
+    for db in proj.get("databases") or []:
+        if args.InfoBasePath and db.get("path") and same_path(os.path.join(os.path.dirname(pf), db["path"]), args.InfoBasePath):
+            return db
+        if args.InfoBaseServer and args.InfoBaseRef and db.get("server") and db.get("ref"):
+            if (db["server"].lower() == args.InfoBaseServer.lower()
+                    and db["ref"].lower() == args.InfoBaseRef.lower()):
+                return db
+    return None
+
+
+def _find_project_v8path(args):
+    """Walk up from CWD to find .v8-project.json and read its v8path.
+
+    v8path записи базы сильнее корневого: в одном проекте базы живут на разных версиях
+    платформы, а версию формата выгрузки задаёт та платформа, которая выгружает.
+    """
+    db = find_project_database(args)
+    if db and db.get("v8path"):
+        return db["v8path"]
+    d = os.getcwd()
+    while True:
+        pf = os.path.join(d, ".v8-project.json")
+        if os.path.isfile(pf):
+            try:
+                with open(pf, encoding="utf-8-sig") as f:
+                    data = json.load(f)
+                v = data.get("v8path")
+                if v:
+                    return v
+            except Exception:
+                pass
+            return None
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def _version_dir(p):
+    """Version dir for both Windows (.../1cv8/<ver>/bin/1cv8.exe) and *nix (.../1cv8/<ver>/1cv8)."""
+    parent = os.path.dirname(p)
+    if os.path.basename(parent).lower() == "bin":
+        parent = os.path.dirname(parent)
+    return os.path.basename(parent)
+
+
+def _version_key(p):
+    """Numeric sort key from version dir name."""
+    return [int(x) for x in re.findall(r"\d+", _version_dir(p))]
+
+
+def get_our_httpd(httpd_exe_norm):
+    """Filter httpd processes by our ApachePath."""
+    result = []
+    if not httpd_exe_norm:
+        return result
+    for p in psutil.process_iter(['pid', 'name', 'exe']):
+        try:
+            if p.info['name'] and 'httpd' in p.info['name'].lower():
+                if p.info['exe'] and os.path.normcase(os.path.normpath(p.info['exe'])) == httpd_exe_norm:
+                    result.append(p)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    return result
+
+
+def get_all_httpd():
+    """Get all httpd processes."""
+    result = []
+    for p in psutil.process_iter(['pid', 'name', 'exe']):
+        try:
+            if p.info['name'] and 'httpd' in p.info['name'].lower():
+                result.append(p)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    return result
+
+
+def check_port_in_use(port):
+    """Check if a port is in use and return the owning PID, or None."""
+    for conn in psutil.net_connections(kind='tcp'):
+        if conn.laddr and conn.laddr.port == port and conn.status == 'LISTEN':
+            return conn.pid
+    return None
+
+
 # --- secret:// password references -----------------------------------------
 # A password may be a reference resolved by the skill itself; only `env` and providers from the
 # user's trusted config are resolved. Every other string is a literal password. The value never
@@ -258,6 +466,7 @@ def run_provider(provider, spec, ref, timeout_ms=None):
         except subprocess.TimeoutExpired:
             pass
     thread.join(timeout=1.0)
+    reader_stuck = thread.is_alive()
     with lock:
         overflow = state["overflow"]
         data = b"".join(state["chunks"])
@@ -267,6 +476,10 @@ def run_provider(provider, spec, ref, timeout_ms=None):
     if timed_out:
         raise SecretError('%s: provider "%s" timed out after %d ms' % (label, provider, ms),
                           "SECRET_TIMEOUT")
+    if reader_stuck:
+        _kill_provider_tree(proc)
+        raise SecretError('%s: provider "%s" did not finish writing stdout'
+                          % (label, provider), "SECRET_EXIT")
     if proc.returncode is None:
         _kill_provider_tree(proc)
         raise SecretError('%s: provider "%s" did not exit' % (label, provider), "SECRET_EXIT")
@@ -316,205 +529,6 @@ def reject_secret_user(label, value):
     if is_secret_ref(value):
         raise SecretError("%s: secret:// references are supported for the password only" % label,
                           "SECRET_UNSUPPORTED")
-def ci_parse_args(parser, argv=None):
-    """parse_args по правилам PS: имена параметров и значения choices регистронезависимы."""
-    argv = list(sys.argv[1:] if argv is None else argv)
-    names = {s.lower(): s for a in parser._actions for s in a.option_strings}
-    for i, tok in enumerate(argv):
-        if tok.startswith('-') and tok.lower() in names:
-            argv[i] = names[tok.lower()]
-    # choices — зеркало [ValidateSet]; канонизируем ДО разбора, иначе argparse отвергнет регистр
-    choice_map = {}
-    for a in parser._actions:
-        if a.choices:
-            for s in a.option_strings:
-                choice_map[s] = {str(c).lower(): c for c in a.choices}
-    for i in range(len(argv) - 1):
-        m = choice_map.get(argv[i])
-        if m and argv[i + 1].lower() in m:
-            argv[i + 1] = m[argv[i + 1].lower()]
-    return parser.parse_args(argv)
-
-
-
-# --- Запись базы в .v8-project.json ---
-# Модель не передаёт ни путь к платформе конкретной базы, ни реквизиты хранилища: скрипт
-# сопоставляет параметры соединения с записью в databases[] и берёт их оттуда. Тот же приём,
-# что в cf-edit.py (сопоставление по configSrc).
-def _sg_find_v8project(start_dir):
-    d = start_dir
-    for _ in range(20):
-        if not d:
-            break
-        pj = os.path.join(d, ".v8-project.json")
-        if os.path.isfile(pj):
-            return pj
-        parent = os.path.dirname(d)
-        if parent == d:
-            break
-        d = parent
-    return None
-
-def same_path(a, b):
-    if not a or not b:
-        return False
-    try:
-        return os.path.abspath(a).rstrip("\\/").lower() == os.path.abspath(b).rstrip("\\/").lower()
-    except Exception:
-        return False
-
-
-def clean_path(value, param=""):
-    """Forgive what is unambiguous in a path the caller passed: surrounding whitespace,
-    surrounding quotes that survived shell parsing, a trailing separator. A quote left
-    inside afterwards cannot be part of a real path — reject it by name instead of letting
-    1C answer with its opaque "Неверные или отсутствующие параметры соединения"."""
-    if not value:
-        return value
-    v = value.strip()
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-        v = v[1:-1].strip()
-    # «C:x» — от текущего каталога диска C, своего у каждого процесса: смысл не угадать, почти
-    # всегда это опечатка в «C:\x». Отказ с подсказкой, а не путь «где-то» у платформы.
-    if os.name == "nt" and re.match(r"^[A-Za-z]:(?![\\/])", v):
-        drive = v[:2]
-        print(f"Error: {param or 'path'} is relative to the current directory of drive {drive} ({value})"
-              f" - use {drive}\\{v[2:]} or a path without a drive")
-        sys.exit(1)
-    if len(v) > 3 and v[-1] in "\\/":
-        v = v[:-1]
-    if '"' in v:
-        print(f"Error: {param or 'path'} contains a quote character: {value}")
-        sys.exit(1)
-    return v
-
-
-def resolve_infobase_path(path):
-    """Относительный путь к базе — от корня проекта (каталог .v8-project.json, вверх от рабочего
-    каталога), как configSrc; без файла проекта — от рабочего каталога. Платформе уходит только
-    абсолютный: ibcmd считает относительный --db-path от каталога --data, а он у навыков временный."""
-    if not path:
-        return path
-    # Абсолютный на Windows — только с диском и разделителем или UNC, как в PS-порте; «\\x» берёт
-    # диск базового каталога (os.path.join); «C:x» отклоняет ещё clean_path. На POSIX — os.path.isabs.
-    absolute = re.match(r"^([A-Za-z]:[\\/]|[\\/]{2})", path) if os.name == "nt" else os.path.isabs(path)
-    if not absolute:
-        cwd = os.getcwd()
-        base = cwd
-        d = cwd
-        for _ in range(20):
-            if not d:
-                break
-            if os.path.isfile(os.path.join(d, ".v8-project.json")):
-                base = d
-                break
-            parent = os.path.dirname(d)
-            if parent == d:
-                break
-            d = parent
-        path = os.path.abspath(os.path.join(base, path))
-    # Хвостовые разделители срезаются, но корень («C:\\», на POSIX «/») остаётся корнем
-    seps, keep = ("\\/", 3) if os.name == "nt" else ("/", 1)
-    while len(path) > keep and path[-1] in seps:
-        path = path[:-1]
-    return path
-
-
-def find_project_database(args):
-    """Запись базы в реестре, соответствующая переданному соединению. None, если не найдена."""
-    pf = _sg_find_v8project(os.getcwd())
-    if not pf:
-        return None
-    try:
-        with open(pf, encoding="utf-8-sig") as f:
-            proj = json.load(f)
-    except Exception:
-        return None
-    for db in proj.get("databases") or []:
-        if args.InfoBasePath and db.get("path") and same_path(os.path.join(os.path.dirname(pf), db["path"]), args.InfoBasePath):
-            return db
-        if args.InfoBaseServer and args.InfoBaseRef and db.get("server") and db.get("ref"):
-            if (db["server"].lower() == args.InfoBaseServer.lower()
-                    and db["ref"].lower() == args.InfoBaseRef.lower()):
-                return db
-    return None
-
-
-def _find_project_v8path(args):
-    """Walk up from CWD to find .v8-project.json and read its v8path.
-
-    v8path записи базы сильнее корневого: в одном проекте базы живут на разных версиях
-    платформы, а версию формата выгрузки задаёт та платформа, которая выгружает.
-    """
-    db = find_project_database(args)
-    if db and db.get("v8path"):
-        return db["v8path"]
-    d = os.getcwd()
-    while True:
-        pf = os.path.join(d, ".v8-project.json")
-        if os.path.isfile(pf):
-            try:
-                with open(pf, encoding="utf-8-sig") as f:
-                    data = json.load(f)
-                v = data.get("v8path")
-                if v:
-                    return v
-            except Exception:
-                pass
-            return None
-        parent = os.path.dirname(d)
-        if parent == d:
-            return None
-        d = parent
-
-
-def _version_dir(p):
-    """Version dir for both Windows (.../1cv8/<ver>/bin/1cv8.exe) and *nix (.../1cv8/<ver>/1cv8)."""
-    parent = os.path.dirname(p)
-    if os.path.basename(parent).lower() == "bin":
-        parent = os.path.dirname(parent)
-    return os.path.basename(parent)
-
-
-def _version_key(p):
-    """Numeric sort key from version dir name."""
-    return [int(x) for x in re.findall(r"\d+", _version_dir(p))]
-
-
-def get_our_httpd(httpd_exe_norm):
-    """Filter httpd processes by our ApachePath."""
-    result = []
-    if not httpd_exe_norm:
-        return result
-    for p in psutil.process_iter(['pid', 'name', 'exe']):
-        try:
-            if p.info['name'] and 'httpd' in p.info['name'].lower():
-                if p.info['exe'] and os.path.normcase(os.path.normpath(p.info['exe'])) == httpd_exe_norm:
-                    result.append(p)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-    return result
-
-
-def get_all_httpd():
-    """Get all httpd processes."""
-    result = []
-    for p in psutil.process_iter(['pid', 'name', 'exe']):
-        try:
-            if p.info['name'] and 'httpd' in p.info['name'].lower():
-                result.append(p)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-    return result
-
-
-def check_port_in_use(port):
-    """Check if a port is in use and return the owning PID, or None."""
-    for conn in psutil.net_connections(kind='tcp'):
-        if conn.laddr and conn.laddr.port == port and conn.status == 'LISTEN':
-            return conn.pid
-    return None
-
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
@@ -713,10 +727,10 @@ def main():
 
     ib_parts = []
     if args.InfoBaseServer and args.InfoBaseRef:
-        ib_parts.append(f'Srvr=&quot;{args.InfoBaseServer}&quot;')
-        ib_parts.append(f'Ref=&quot;{args.InfoBaseRef}&quot;')
+        ib_parts.append(f'Srvr=&quot;{vrd_value(args.InfoBaseServer)}&quot;')
+        ib_parts.append(f'Ref=&quot;{vrd_value(args.InfoBaseRef)}&quot;')
     else:
-        ib_parts.append(f'File=&quot;{args.InfoBasePath}&quot;')
+        ib_parts.append(f'File=&quot;{vrd_value(args.InfoBasePath)}&quot;')
     try:
         reject_secret_user("-UserName", args.UserName)
         args.Password = resolve_secret(args.Password)
@@ -724,9 +738,9 @@ def main():
         print("Error: %s" % e)
         sys.exit(1)
     if args.UserName:
-        ib_parts.append(f'Usr=&quot;{args.UserName}&quot;')
+        ib_parts.append(f'Usr=&quot;{vrd_value(args.UserName)}&quot;')
     if args.Password:
-        ib_parts.append(f'Pwd=&quot;{args.Password}&quot;')
+        ib_parts.append(f'Pwd=&quot;{vrd_value(args.Password)}&quot;')
     ib_string = ';'.join(ib_parts) + ';'
 
     vrd_content = f'''<?xml version="1.0" encoding="UTF-8"?>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-cfe-admin v1.13 — Configuration extensions in a 1C infobase: list, check, properties, delete
+# db-cfe-admin v1.14 — Configuration extensions in a 1C infobase: list, check, properties, delete
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -406,6 +406,7 @@ def run_provider(provider, spec, ref, timeout_ms=None):
         except subprocess.TimeoutExpired:
             pass
     thread.join(timeout=1.0)
+    reader_stuck = thread.is_alive()
     with lock:
         overflow = state["overflow"]
         data = b"".join(state["chunks"])
@@ -415,6 +416,10 @@ def run_provider(provider, spec, ref, timeout_ms=None):
     if timed_out:
         raise SecretError('%s: provider "%s" timed out after %d ms' % (label, provider, ms),
                           "SECRET_TIMEOUT")
+    if reader_stuck:
+        _kill_provider_tree(proc)
+        raise SecretError('%s: provider "%s" did not finish writing stdout'
+                          % (label, provider), "SECRET_EXIT")
     if proc.returncode is None:
         _kill_provider_tree(proc)
         raise SecretError('%s: provider "%s" did not exit' % (label, provider), "SECRET_EXIT")
@@ -1230,8 +1235,6 @@ def main():
     repo = resolve_repository_settings(args)
     try:
         reject_secret_user("-UserName", args.UserName)
-        reject_secret_user("-RepositoryUser", repo.get("user"))
-        repo["password"] = resolve_secret(repo.get("password"))
         args.Password = resolve_secret(args.Password)
     except SecretError as e:
         print("Error: %s" % e)
@@ -1255,6 +1258,12 @@ def main():
             if args.Password:
                 arguments.append('/P' + quote_text(args.Password))
             # База под хранилищем не примет НИ ОДНОЙ операции конфигуратора без этих реквизитов.
+            try:
+                reject_secret_user("-RepositoryUser", repo.get("user"))
+                repo["password"] = resolve_secret(repo.get("password"))
+            except SecretError as e:
+                print("Error: %s" % e)
+                sys.exit(1)
             arguments += repository_args(repo)
             arguments += op_args
             out_file = os.path.join(temp_dir, "out.txt")

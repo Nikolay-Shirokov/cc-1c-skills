@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-run v1.20 — Launch 1C:Enterprise
+# db-run v1.21 — Launch 1C:Enterprise
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -17,294 +17,6 @@ import time
 
 # Регистронезависимый ввод — паритет с PS1: в PowerShell имена параметров и [ValidateSet]
 # регистр не различают, в argparse совпадение точное.
-# --- secret:// password references -----------------------------------------
-# A password may be a reference resolved by the skill itself; only `env` and providers from the
-# user's trusted config are resolved. Every other string is a literal password. The value never
-# reaches stdout/stderr or an error message.
-SECRET_PREFIX = "secret://"
-SECRET_CONFIG_ENV = "CC_1C_SKILLS_SECRETS_CONFIG"
-SECRET_CONFIG_VERSION = 1
-SECRET_DEFAULT_TIMEOUT_MS = 10000
-SECRET_MAX_STDOUT_BYTES = 1024 * 1024
-SECRET_MAX_TIMEOUT_MS = 300000
-SECRET_PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-
-
-class SecretError(Exception):
-    def __init__(self, message, code):
-        super().__init__(message)
-        self.code = code
-
-
-def is_secret_ref(value):
-    return isinstance(value, str) and value.startswith(SECRET_PREFIX)
-
-
-def parse_secret_ref(value):
-    """{provider, ref} for a syntactically valid reference, None otherwise."""
-    if not is_secret_ref(value):
-        return None
-    rest = value[len(SECRET_PREFIX):]
-    i = rest.find("/")
-    if i <= 0:
-        return None
-    provider, ref = rest[:i], rest[i + 1:]
-    if not SECRET_PROVIDER_RE.match(provider) or ref == "":
-        return None
-    return {"provider": provider, "ref": ref}
-
-
-def _show_ref(value):
-    s = re.sub(r"\s+", " ", str(value)).strip()
-    return s[:197] + "..." if len(s) > 200 else s
-
-
-def _normalize_timeout(value):
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        return SECRET_DEFAULT_TIMEOUT_MS
-    return min(value, SECRET_MAX_TIMEOUT_MS)
-
-
-def _secret_absolute_path(path):
-    return isinstance(path, str) and path != "" and os.path.isabs(path)
-
-
-def secret_config_path():
-    """Path to the user-level provider config; the override must be absolute."""
-    if SECRET_CONFIG_ENV in os.environ:
-        value = os.environ.get(SECRET_CONFIG_ENV) or ""
-        if not _secret_absolute_path(value):
-            raise SecretError("%s must be an absolute path" % SECRET_CONFIG_ENV, "SECRET_CONFIG")
-        return value
-    if os.name == "nt":
-        base = os.environ.get("APPDATA") or ""
-        if not _secret_absolute_path(base):
-            home = os.path.expanduser("~")
-            if not home or home == "~":
-                raise SecretError("cannot determine the user config directory; set %s"
-                                  % SECRET_CONFIG_ENV, "SECRET_CONFIG")
-            base = os.path.join(home, "AppData", "Roaming")
-    else:
-        base = os.environ.get("XDG_CONFIG_HOME") or ""
-        if not _secret_absolute_path(base):
-            home = os.path.expanduser("~")
-            if not home or home == "~":
-                raise SecretError("cannot determine the user config directory; set %s"
-                                  % SECRET_CONFIG_ENV, "SECRET_CONFIG")
-            base = os.path.join(home, ".config")
-    return os.path.join(base, "cc-1c-skills", "secrets.json")
-
-
-def _validate_secret_provider(config_path, name, entry):
-    if not SECRET_PROVIDER_RE.match(name):
-        raise SecretError('%s: invalid provider name "%s"' % (config_path, name), "SECRET_CONFIG")
-    if name == "env":
-        raise SecretError('%s: provider name "env" is reserved' % config_path, "SECRET_CONFIG")
-    if not isinstance(entry, dict):
-        raise SecretError('%s: provider "%s" must be an object' % (config_path, name), "SECRET_CONFIG")
-    for key in entry:
-        if key not in ("command", "args", "timeoutMs"):
-            raise SecretError('%s: provider "%s": unknown key "%s"' % (config_path, name, key),
-                              "SECRET_CONFIG")
-    command = entry.get("command")
-    if not isinstance(command, str) or command.strip() == "":
-        raise SecretError('%s: provider "%s": "command" must be a non-empty string'
-                          % (config_path, name), "SECRET_CONFIG")
-    args = entry.get("args")
-    if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
-        raise SecretError('%s: provider "%s": "args" must be an array of strings'
-                          % (config_path, name), "SECRET_CONFIG")
-    if not any("{ref}" in a for a in args):
-        raise SecretError('%s: provider "%s": "args" must contain "{ref}"'
-                          % (config_path, name), "SECRET_CONFIG")
-    timeout_ms = None
-    if "timeoutMs" in entry:
-        timeout_ms = entry["timeoutMs"]
-        if (isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int)
-                or timeout_ms <= 0 or timeout_ms > SECRET_MAX_TIMEOUT_MS):
-            raise SecretError('%s: provider "%s": "timeoutMs" must be a positive integer <= %d'
-                              % (config_path, name, SECRET_MAX_TIMEOUT_MS), "SECRET_CONFIG")
-    return {"command": command.strip(), "args": list(args), "timeoutMs": timeout_ms}
-
-
-def load_secret_providers(config_path):
-    """{path, exists, providers}. A missing default file is normal; a missing override is not."""
-    if not os.path.exists(config_path):
-        return {"path": config_path, "exists": False, "providers": {}}
-    try:
-        with open(config_path, "rb") as f:
-            raw_bytes = f.read()
-    except FileNotFoundError:
-        return {"path": config_path, "exists": False, "providers": {}}
-    except OSError as e:
-        raise SecretError("%s: cannot read the config (%s)" % (config_path, e), "SECRET_CONFIG")
-    try:
-        if raw_bytes.startswith(b"\xef\xbb\xbf"):
-            raw = raw_bytes[3:].decode("utf-8")
-        elif raw_bytes.startswith(b"\xff\xfe"):
-            raw = raw_bytes[2:].decode("utf-16-le")
-        elif raw_bytes.startswith(b"\xfe\xff"):
-            raw = raw_bytes[2:].decode("utf-16-be")
-        else:
-            raw = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        raise SecretError("%s: not valid JSON" % config_path, "SECRET_CONFIG")
-    try:
-        value = json.loads(raw)
-    except Exception:
-        # Never echo the parser text: it can quote a snippet of the file.
-        raise SecretError("%s: not valid JSON" % config_path, "SECRET_CONFIG")
-    if not isinstance(value, dict):
-        raise SecretError("%s: the top level must be an object" % config_path, "SECRET_CONFIG")
-    version = value.get("version")
-    if isinstance(version, bool) or not isinstance(version, int) or version != SECRET_CONFIG_VERSION:
-        if "version" not in value:
-            raise SecretError('%s: "version": %d is required (this is not a cc-1c-skills secrets config)'
-                              % (config_path, SECRET_CONFIG_VERSION), "SECRET_CONFIG")
-        raise SecretError('%s: unsupported "version": %s (expected %d)'
-                          % (config_path, json.dumps(version), SECRET_CONFIG_VERSION), "SECRET_CONFIG")
-    providers = {}
-    for name, entry in value.items():
-        if name == "version":
-            continue
-        providers[name] = _validate_secret_provider(config_path, name, entry)
-    return {"path": config_path, "exists": True, "providers": providers}
-
-
-def _kill_provider_tree(proc):
-    if proc is None or proc.pid is None:
-        return
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-        except Exception:
-            pass
-    else:
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except Exception:
-            pass
-    try:
-        proc.kill()
-    except Exception:
-        pass
-
-
-def run_provider(provider, spec, ref, timeout_ms=None):
-    """Run a provider; stdout is the value, stderr is discarded, the value never leaks."""
-    ms = _normalize_timeout(timeout_ms if timeout_ms is not None else spec.get("timeoutMs"))
-    args = [a.replace("{ref}", ref) for a in spec["args"]]
-    label = "secret://%s/%s" % (provider, _show_ref(ref))
-    kwargs = {
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.DEVNULL,
-        "shell": False,
-    }
-    if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    else:
-        kwargs["start_new_session"] = True
-    try:
-        proc = subprocess.Popen([spec["command"]] + args, **kwargs)
-    except OSError as e:
-        hint = ""
-        if spec["command"].lower().endswith((".cmd", ".bat")):
-            hint = " (a Windows .cmd/.bat shim needs an .exe or a Node adapter; shell is disabled)"
-        raise SecretError('%s: cannot start provider "%s": %s%s' % (label, provider, e, hint),
-                          "SECRET_SPAWN")
-
-    state = {"size": 0, "overflow": False, "chunks": []}
-    lock = threading.Lock()
-
-    def reader():
-        try:
-            while True:
-                chunk = os.read(proc.stdout.fileno(), 65536)
-                if not chunk:
-                    break
-                with lock:
-                    state["size"] += len(chunk)
-                    if state["size"] > SECRET_MAX_STDOUT_BYTES:
-                        state["overflow"] = True
-                        _kill_provider_tree(proc)
-                        break
-                    state["chunks"].append(chunk)
-        except OSError:
-            pass
-
-    thread = threading.Thread(target=reader, daemon=True)
-    thread.start()
-    timed_out = False
-    try:
-        proc.wait(timeout=ms / 1000.0)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_provider_tree(proc)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
-    thread.join(timeout=1.0)
-    with lock:
-        overflow = state["overflow"]
-        data = b"".join(state["chunks"])
-    if overflow:
-        raise SecretError('%s: provider "%s" output exceeded %d bytes'
-                          % (label, provider, SECRET_MAX_STDOUT_BYTES), "SECRET_TOO_LARGE")
-    if timed_out:
-        raise SecretError('%s: provider "%s" timed out after %d ms' % (label, provider, ms),
-                          "SECRET_TIMEOUT")
-    if proc.returncode is None:
-        _kill_provider_tree(proc)
-        raise SecretError('%s: provider "%s" did not exit' % (label, provider), "SECRET_EXIT")
-    if proc.returncode != 0:
-        if proc.returncode < 0:
-            raise SecretError('%s: provider "%s" failed (signal %d)'
-                              % (label, provider, -proc.returncode), "SECRET_EXIT")
-        raise SecretError('%s: provider "%s" failed (exit %d)'
-                          % (label, provider, proc.returncode), "SECRET_EXIT")
-    value = data.decode("utf-8", errors="replace")
-    if value.endswith("\r\n"):
-        value = value[:-2]
-    elif value.endswith("\n"):
-        value = value[:-1]
-    if value == "":
-        raise SecretError('%s: provider "%s" returned an empty value' % (label, provider),
-                          "SECRET_EMPTY")
-    return value
-
-
-def resolve_secret(value, timeout_ms=None):
-    """Resolve a password. Anything that is not a registered reference is a literal."""
-    if not is_secret_ref(value):
-        return value
-    parsed = parse_secret_ref(value)
-    if not parsed:
-        return value
-    provider, ref = parsed["provider"], parsed["ref"]
-    if provider == "env":
-        if ref in os.environ:
-            return os.environ[ref]
-        raise SecretError("secret://env/%s: environment variable %s is not set"
-                          % (_show_ref(ref), _show_ref(ref)), "SECRET_ENV_MISSING")
-    explicit = SECRET_CONFIG_ENV in os.environ
-    config_path = secret_config_path()
-    config = load_secret_providers(config_path)
-    if explicit and not config["exists"]:
-        raise SecretError("%s: secrets config not found (%s)" % (config_path, SECRET_CONFIG_ENV),
-                          "SECRET_CONFIG")
-    spec = config["providers"].get(provider)
-    if spec is None:
-        return value
-    return run_provider(provider, spec, ref, timeout_ms)
-
-
-def reject_secret_user(label, value):
-    if is_secret_ref(value):
-        raise SecretError("%s: secret:// references are supported for the password only" % label,
-                          "SECRET_UNSUPPORTED")
 def ci_parse_args(parser, argv=None):
     """parse_args по правилам PS: имена параметров и значения choices регистронезависимы."""
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -822,6 +534,300 @@ def remove_stale_secure_dirs():
         except OSError:
             pass
 
+
+# --- secret:// password references -----------------------------------------
+# A password may be a reference resolved by the skill itself; only `env` and providers from the
+# user's trusted config are resolved. Every other string is a literal password. The value never
+# reaches stdout/stderr or an error message.
+SECRET_PREFIX = "secret://"
+SECRET_CONFIG_ENV = "CC_1C_SKILLS_SECRETS_CONFIG"
+SECRET_CONFIG_VERSION = 1
+SECRET_DEFAULT_TIMEOUT_MS = 10000
+SECRET_MAX_STDOUT_BYTES = 1024 * 1024
+SECRET_MAX_TIMEOUT_MS = 300000
+SECRET_PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class SecretError(Exception):
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+def is_secret_ref(value):
+    return isinstance(value, str) and value.startswith(SECRET_PREFIX)
+
+
+def parse_secret_ref(value):
+    """{provider, ref} for a syntactically valid reference, None otherwise."""
+    if not is_secret_ref(value):
+        return None
+    rest = value[len(SECRET_PREFIX):]
+    i = rest.find("/")
+    if i <= 0:
+        return None
+    provider, ref = rest[:i], rest[i + 1:]
+    if not SECRET_PROVIDER_RE.match(provider) or ref == "":
+        return None
+    return {"provider": provider, "ref": ref}
+
+
+def _show_ref(value):
+    s = re.sub(r"\s+", " ", str(value)).strip()
+    return s[:197] + "..." if len(s) > 200 else s
+
+
+def _normalize_timeout(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return SECRET_DEFAULT_TIMEOUT_MS
+    return min(value, SECRET_MAX_TIMEOUT_MS)
+
+
+def _secret_absolute_path(path):
+    return isinstance(path, str) and path != "" and os.path.isabs(path)
+
+
+def secret_config_path():
+    """Path to the user-level provider config; the override must be absolute."""
+    if SECRET_CONFIG_ENV in os.environ:
+        value = os.environ.get(SECRET_CONFIG_ENV) or ""
+        if not _secret_absolute_path(value):
+            raise SecretError("%s must be an absolute path" % SECRET_CONFIG_ENV, "SECRET_CONFIG")
+        return value
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or ""
+        if not _secret_absolute_path(base):
+            home = os.path.expanduser("~")
+            if not home or home == "~":
+                raise SecretError("cannot determine the user config directory; set %s"
+                                  % SECRET_CONFIG_ENV, "SECRET_CONFIG")
+            base = os.path.join(home, "AppData", "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or ""
+        if not _secret_absolute_path(base):
+            home = os.path.expanduser("~")
+            if not home or home == "~":
+                raise SecretError("cannot determine the user config directory; set %s"
+                                  % SECRET_CONFIG_ENV, "SECRET_CONFIG")
+            base = os.path.join(home, ".config")
+    return os.path.join(base, "cc-1c-skills", "secrets.json")
+
+
+def _validate_secret_provider(config_path, name, entry):
+    if not SECRET_PROVIDER_RE.match(name):
+        raise SecretError('%s: invalid provider name "%s"' % (config_path, name), "SECRET_CONFIG")
+    if name == "env":
+        raise SecretError('%s: provider name "env" is reserved' % config_path, "SECRET_CONFIG")
+    if not isinstance(entry, dict):
+        raise SecretError('%s: provider "%s" must be an object' % (config_path, name), "SECRET_CONFIG")
+    for key in entry:
+        if key not in ("command", "args", "timeoutMs"):
+            raise SecretError('%s: provider "%s": unknown key "%s"' % (config_path, name, key),
+                              "SECRET_CONFIG")
+    command = entry.get("command")
+    if not isinstance(command, str) or command.strip() == "":
+        raise SecretError('%s: provider "%s": "command" must be a non-empty string'
+                          % (config_path, name), "SECRET_CONFIG")
+    args = entry.get("args")
+    if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
+        raise SecretError('%s: provider "%s": "args" must be an array of strings'
+                          % (config_path, name), "SECRET_CONFIG")
+    if not any("{ref}" in a for a in args):
+        raise SecretError('%s: provider "%s": "args" must contain "{ref}"'
+                          % (config_path, name), "SECRET_CONFIG")
+    timeout_ms = None
+    if "timeoutMs" in entry:
+        timeout_ms = entry["timeoutMs"]
+        if (isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int)
+                or timeout_ms <= 0 or timeout_ms > SECRET_MAX_TIMEOUT_MS):
+            raise SecretError('%s: provider "%s": "timeoutMs" must be a positive integer <= %d'
+                              % (config_path, name, SECRET_MAX_TIMEOUT_MS), "SECRET_CONFIG")
+    return {"command": command.strip(), "args": list(args), "timeoutMs": timeout_ms}
+
+
+def load_secret_providers(config_path):
+    """{path, exists, providers}. A missing default file is normal; a missing override is not."""
+    if not os.path.exists(config_path):
+        return {"path": config_path, "exists": False, "providers": {}}
+    try:
+        with open(config_path, "rb") as f:
+            raw_bytes = f.read()
+    except FileNotFoundError:
+        return {"path": config_path, "exists": False, "providers": {}}
+    except OSError as e:
+        raise SecretError("%s: cannot read the config (%s)" % (config_path, e), "SECRET_CONFIG")
+    try:
+        if raw_bytes.startswith(b"\xef\xbb\xbf"):
+            raw = raw_bytes[3:].decode("utf-8")
+        elif raw_bytes.startswith(b"\xff\xfe"):
+            raw = raw_bytes[2:].decode("utf-16-le")
+        elif raw_bytes.startswith(b"\xfe\xff"):
+            raw = raw_bytes[2:].decode("utf-16-be")
+        else:
+            raw = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SecretError("%s: not valid JSON" % config_path, "SECRET_CONFIG")
+    try:
+        value = json.loads(raw)
+    except Exception:
+        # Never echo the parser text: it can quote a snippet of the file.
+        raise SecretError("%s: not valid JSON" % config_path, "SECRET_CONFIG")
+    if not isinstance(value, dict):
+        raise SecretError("%s: the top level must be an object" % config_path, "SECRET_CONFIG")
+    version = value.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != SECRET_CONFIG_VERSION:
+        if "version" not in value:
+            raise SecretError('%s: "version": %d is required (this is not a cc-1c-skills secrets config)'
+                              % (config_path, SECRET_CONFIG_VERSION), "SECRET_CONFIG")
+        raise SecretError('%s: unsupported "version": %s (expected %d)'
+                          % (config_path, json.dumps(version), SECRET_CONFIG_VERSION), "SECRET_CONFIG")
+    providers = {}
+    for name, entry in value.items():
+        if name == "version":
+            continue
+        providers[name] = _validate_secret_provider(config_path, name, entry)
+    return {"path": config_path, "exists": True, "providers": providers}
+
+
+def _kill_provider_tree(proc):
+    if proc is None or proc.pid is None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            pass
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def run_provider(provider, spec, ref, timeout_ms=None):
+    """Run a provider; stdout is the value, stderr is discarded, the value never leaks."""
+    ms = _normalize_timeout(timeout_ms if timeout_ms is not None else spec.get("timeoutMs"))
+    args = [a.replace("{ref}", ref) for a in spec["args"]]
+    label = "secret://%s/%s" % (provider, _show_ref(ref))
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.DEVNULL,
+        "shell": False,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        proc = subprocess.Popen([spec["command"]] + args, **kwargs)
+    except OSError as e:
+        hint = ""
+        if spec["command"].lower().endswith((".cmd", ".bat")):
+            hint = " (a Windows .cmd/.bat shim needs an .exe or a Node adapter; shell is disabled)"
+        raise SecretError('%s: cannot start provider "%s": %s%s' % (label, provider, e, hint),
+                          "SECRET_SPAWN")
+
+    state = {"size": 0, "overflow": False, "chunks": []}
+    lock = threading.Lock()
+
+    def reader():
+        try:
+            while True:
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                with lock:
+                    state["size"] += len(chunk)
+                    if state["size"] > SECRET_MAX_STDOUT_BYTES:
+                        state["overflow"] = True
+                        _kill_provider_tree(proc)
+                        break
+                    state["chunks"].append(chunk)
+        except OSError:
+            pass
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=ms / 1000.0)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_provider_tree(proc)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    thread.join(timeout=1.0)
+    reader_stuck = thread.is_alive()
+    with lock:
+        overflow = state["overflow"]
+        data = b"".join(state["chunks"])
+    if overflow:
+        raise SecretError('%s: provider "%s" output exceeded %d bytes'
+                          % (label, provider, SECRET_MAX_STDOUT_BYTES), "SECRET_TOO_LARGE")
+    if timed_out:
+        raise SecretError('%s: provider "%s" timed out after %d ms' % (label, provider, ms),
+                          "SECRET_TIMEOUT")
+    if reader_stuck:
+        _kill_provider_tree(proc)
+        raise SecretError('%s: provider "%s" did not finish writing stdout'
+                          % (label, provider), "SECRET_EXIT")
+    if proc.returncode is None:
+        _kill_provider_tree(proc)
+        raise SecretError('%s: provider "%s" did not exit' % (label, provider), "SECRET_EXIT")
+    if proc.returncode != 0:
+        if proc.returncode < 0:
+            raise SecretError('%s: provider "%s" failed (signal %d)'
+                              % (label, provider, -proc.returncode), "SECRET_EXIT")
+        raise SecretError('%s: provider "%s" failed (exit %d)'
+                          % (label, provider, proc.returncode), "SECRET_EXIT")
+    value = data.decode("utf-8", errors="replace")
+    if value.endswith("\r\n"):
+        value = value[:-2]
+    elif value.endswith("\n"):
+        value = value[:-1]
+    if value == "":
+        raise SecretError('%s: provider "%s" returned an empty value' % (label, provider),
+                          "SECRET_EMPTY")
+    return value
+
+
+def resolve_secret(value, timeout_ms=None):
+    """Resolve a password. Anything that is not a registered reference is a literal."""
+    if not is_secret_ref(value):
+        return value
+    parsed = parse_secret_ref(value)
+    if not parsed:
+        return value
+    provider, ref = parsed["provider"], parsed["ref"]
+    if provider == "env":
+        if ref in os.environ:
+            return os.environ[ref]
+        raise SecretError("secret://env/%s: environment variable %s is not set"
+                          % (_show_ref(ref), _show_ref(ref)), "SECRET_ENV_MISSING")
+    explicit = SECRET_CONFIG_ENV in os.environ
+    config_path = secret_config_path()
+    config = load_secret_providers(config_path)
+    if explicit and not config["exists"]:
+        raise SecretError("%s: secrets config not found (%s)" % (config_path, SECRET_CONFIG_ENV),
+                          "SECRET_CONFIG")
+    spec = config["providers"].get(provider)
+    if spec is None:
+        return value
+    return run_provider(provider, spec, ref, timeout_ms)
+
+
+def reject_secret_user(label, value):
+    if is_secret_ref(value):
+        raise SecretError("%s: secret:// references are supported for the password only" % label,
+                          "SECRET_UNSUPPORTED")
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")

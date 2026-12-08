@@ -1,4 +1,4 @@
-﻿# db-cfe-admin v1.13 — Configuration extensions in a 1C infobase: list, check, properties, delete
+﻿# db-cfe-admin v1.14 — Configuration extensions in a 1C infobase: list, check, properties, delete
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -599,7 +599,13 @@ function Invoke-SecretProviderProcess {
         [void]$p.WaitForExit(5000)
         return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
     }
-    [void][Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 1000)
+    $tasks = [Threading.Tasks.Task[]]@($outTask, $errTask)
+    if (-not [Threading.Tasks.Task]::WaitAll($tasks, 1000)) {
+        # A grandchild may hold the pipe; partial stdout must not become the password.
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        [void]$p.WaitForExit(5000)
+        return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
+    }
     if ($outMs.Length -gt $script:SecretMaxStdoutBytes) {
         return @{ Status = 3; Stdout = $null; ExitCode = -1; Error = $null }
     }
@@ -1484,8 +1490,6 @@ if ($AdditionalIbcmdArguments.Count -gt 0 -and @('check', 'delete') -contains $c
 $script:repoSettings = Resolve-RepositorySettings
 try {
     Assert-NoSecretReference '-UserName' $UserName
-    Assert-NoSecretReference '-RepositoryUser' $script:repoSettings.User
-    $script:repoSettings.Password = Resolve-SecretValue $script:repoSettings.Password
     $Password = Resolve-SecretValue $Password
 } catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
@@ -1512,6 +1516,13 @@ function Invoke-Designer {
         if ($UserName) { $arguments += ("/N" + (ConvertTo-QuotedText $UserName)) }
         if ($Password) { $arguments += ("/P" + (ConvertTo-QuotedText $Password)) }
         # База под хранилищем не примет НИ ОДНОЙ операции конфигуратора без этих реквизитов.
+        try {
+            Assert-NoSecretReference '-RepositoryUser' $script:repoSettings.User
+            $script:repoSettings.Password = Resolve-SecretValue $script:repoSettings.Password
+        } catch {
+            Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+            exit 1
+        }
         $arguments += Get-RepositoryArgs $script:repoSettings
         $arguments += $OpArgs
         $outFile = Join-Path $tempDir "out.txt"

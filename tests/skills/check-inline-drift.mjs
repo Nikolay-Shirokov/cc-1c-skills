@@ -71,6 +71,18 @@ const FAMILIES = [
     name: `secrets: ${py}`, py, ps1: null,
     variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
   })),
+  ...[
+    ['SecretPrefix', 'SECRET_PREFIX'],
+    ['SecretConfigEnv', 'SECRET_CONFIG_ENV'],
+    ['SecretConfigVersion', 'SECRET_CONFIG_VERSION'],
+    ['SecretDefaultTimeoutMs', 'SECRET_DEFAULT_TIMEOUT_MS'],
+    ['SecretMaxStdoutBytes', 'SECRET_MAX_STDOUT_BYTES'],
+    ['SecretMaxTimeoutMs', 'SECRET_MAX_TIMEOUT_MS'],
+    ['SecretProviderRegex', 'SECRET_PROVIDER_RE'],
+  ].map(([ps1, py]) => ({
+    name: `secrets const: ${py}`, kind: 'const', py, ps1,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
 
   // ─── внешние источники данных: формат файла таблицы один на всех ─────────
   // Таблица внешнего источника — отдельный файл, и создать его может как meta-compile

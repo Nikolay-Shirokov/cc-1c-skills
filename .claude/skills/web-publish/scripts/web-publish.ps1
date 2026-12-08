@@ -1,4 +1,4 @@
-﻿# web-publish v1.18 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
+﻿# web-publish v1.19 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 <#
 .SYNOPSIS
@@ -526,7 +526,13 @@ function Invoke-SecretProviderProcess {
         [void]$p.WaitForExit(5000)
         return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
     }
-    [void][Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 1000)
+    $tasks = [Threading.Tasks.Task[]]@($outTask, $errTask)
+    if (-not [Threading.Tasks.Task]::WaitAll($tasks, 1000)) {
+        # A grandchild may hold the pipe; partial stdout must not become the password.
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        [void]$p.WaitForExit(5000)
+        return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
+    }
     if ($outMs.Length -gt $script:SecretMaxStdoutBytes) {
         return @{ Status = 3; Stdout = $null; ExitCode = -1; Error = $null }
     }
@@ -592,6 +598,15 @@ function Assert-NoSecretReference {
         throw "${Name}: secret:// references are supported for the password only"
     }
 }
+function ConvertTo-VrdValue {
+    # The ib attribute is XML, and its value is also a 1C connection string:
+    # a literal quote is doubled for 1C, then XML metacharacters are escaped.
+    param([AllowNull()][string]$Value)
+    if ($null -eq $Value) { return '' }
+    $v = $Value.Replace('"', '""')
+    return $v.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
+}
+
 function ConvertTo-CleanPath {
     # Forgive what is unambiguous in a path the caller passed: surrounding whitespace,
     # surrounding quotes that survived shell parsing, a trailing separator. A quote left
@@ -871,10 +886,10 @@ $vrdPath = Join-Path $publishDir "default.vrd"
 
 $ibParts = @()
 if ($InfoBaseServer -and $InfoBaseRef) {
-    $ibParts += "Srvr=&quot;$InfoBaseServer&quot;"
-    $ibParts += "Ref=&quot;$InfoBaseRef&quot;"
+    $ibParts += "Srvr=&quot;$(ConvertTo-VrdValue $InfoBaseServer)&quot;"
+    $ibParts += "Ref=&quot;$(ConvertTo-VrdValue $InfoBaseRef)&quot;"
 } else {
-    $ibParts += "File=&quot;$InfoBasePath&quot;"
+    $ibParts += "File=&quot;$(ConvertTo-VrdValue $InfoBasePath)&quot;"
 }
 try {
     Assert-NoSecretReference '-UserName' $UserName
@@ -883,8 +898,8 @@ try {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
-if ($UserName) { $ibParts += "Usr=&quot;$UserName&quot;" }
-if ($Password) { $ibParts += "Pwd=&quot;$Password&quot;" }
+if ($UserName) { $ibParts += "Usr=&quot;$(ConvertTo-VrdValue $UserName)&quot;" }
+if ($Password) { $ibParts += "Pwd=&quot;$(ConvertTo-VrdValue $Password)&quot;" }
 $ibString = ($ibParts -join ";") + ";"
 
 $vrdContent = @"

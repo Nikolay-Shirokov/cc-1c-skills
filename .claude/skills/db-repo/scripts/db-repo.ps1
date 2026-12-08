@@ -1,4 +1,4 @@
-﻿# db-repo v1.28 — 1C configuration repository operations
+﻿# db-repo v1.29 — 1C configuration repository operations
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: движок только 1cv8 — ibcmd работу с хранилищем не поддерживает (нет такого режима).
 <#
@@ -1301,7 +1301,13 @@ function Invoke-SecretProviderProcess {
         [void]$p.WaitForExit(5000)
         return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
     }
-    [void][Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 1000)
+    $tasks = [Threading.Tasks.Task[]]@($outTask, $errTask)
+    if (-not [Threading.Tasks.Task]::WaitAll($tasks, 1000)) {
+        # A grandchild may hold the pipe; partial stdout must not become the password.
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        [void]$p.WaitForExit(5000)
+        return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
+    }
     if ($outMs.Length -gt $script:SecretMaxStdoutBytes) {
         return @{ Status = 3; Stdout = $null; ExitCode = -1; Error = $null }
     }

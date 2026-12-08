@@ -11,6 +11,8 @@ allowed-tools:
 
 # /epf-dump — Разборка обработки
 
+> Пароль может быть ссылкой `secret://provider/ref` — навык разрешит её.
+
 ## Usage
 
 ```

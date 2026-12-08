@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-dump-xml v1.34 — Dump 1C configuration to XML files
+# db-dump-xml v1.35 — Dump 1C configuration to XML files
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -420,6 +420,7 @@ def run_provider(provider, spec, ref, timeout_ms=None):
         except subprocess.TimeoutExpired:
             pass
     thread.join(timeout=1.0)
+    reader_stuck = thread.is_alive()
     with lock:
         overflow = state["overflow"]
         data = b"".join(state["chunks"])
@@ -429,6 +430,10 @@ def run_provider(provider, spec, ref, timeout_ms=None):
     if timed_out:
         raise SecretError('%s: provider "%s" timed out after %d ms' % (label, provider, ms),
                           "SECRET_TIMEOUT")
+    if reader_stuck:
+        _kill_provider_tree(proc)
+        raise SecretError('%s: provider "%s" did not finish writing stdout'
+                          % (label, provider), "SECRET_EXIT")
     if proc.returncode is None:
         _kill_provider_tree(proc)
         raise SecretError('%s: provider "%s" did not exit' % (label, provider), "SECRET_EXIT")
