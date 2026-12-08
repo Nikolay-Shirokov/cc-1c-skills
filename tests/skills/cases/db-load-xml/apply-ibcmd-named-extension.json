@@ -1,0 +1,43 @@
+{
+  "name": "ibcmd: обновление применяет то же именованное расширение, которое импортировано",
+  "args_extra": [
+    "-V8Path",
+    "{workDir}\\ibcmd.cmd",
+    "-InfoBasePath",
+    "{workDir}\\ib",
+    "-ConfigDir",
+    "{workDir}\\src",
+    "-NoApplyCheck",
+    "-Extension",
+    "Demo",
+    "-UpdateDB"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "--extension=Demo",
+      "Database configuration updated successfully"
+    ]
+  },
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "ibcmd.cmd",
+        "content": "@echo off\r\necho ARGS: %*\r\nif \"%~3\"==\"apply\" (\r\n  echo %* | findstr /C:\"--extension=Demo\" >nul\r\n  if errorlevel 1 exit /b 23\r\n)\r\nexit /b 0\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "ib/1Cv8.1CD",
+        "content": "stub"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ],
+  "noSnapshot": "проверяется вызов платформы",
+  "osOnly": "win32"
+}

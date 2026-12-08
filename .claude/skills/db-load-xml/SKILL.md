@@ -60,7 +60,7 @@ powershell.exe -NoProfile -File "${CLAUDE_SKILL_DIR}/scripts/db-load-xml.ps1" <�
 | `-AllExtensions` | нет | Загрузить все расширения (только полностью; частями — по одному через `-Extension`) |
 | `-NoApplyCheck` | нет | Не проверять применимость расширения после загрузки |
 | `-Format <формат>` | нет | `Hierarchical` (по умолч.) / `Plain` |
-| `-UpdateDB` | нет | После загрузки сразу обновить конфигурацию БД (`/UpdateDBCfg`) |
+| `-UpdateDB` | нет | После загрузки сразу обновить конфигурацию БД. С `-Extension` применяется указанное расширение. Для `ibcmd` сочетание с `-AllExtensions` недоступно |
 | `-AdditionalV8Arguments <список>` | нет | Доп. аргументы запуска `1cv8.exe` через запятую, напр. `/UseHwLicenses+` |
 | `-AdditionalIbcmdArguments <список>` | нет | Доп. аргументы `ibcmd` через запятую, в форме `--ключ=значение` |
 

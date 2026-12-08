@@ -972,6 +972,9 @@ def main():
 
     # --- ibcmd branch (file infobase only; hierarchical full-directory import) ---
     if engine == "ibcmd":
+        if args.AllExtensions and args.UpdateDB:
+            print("Error: ibcmd requires -Extension to apply an extension with -UpdateDB")
+            sys.exit(1)
         if args.Format == "Plain":
             print("Error: ibcmd config import supports hierarchical format only (use -Format Hierarchical or 1cv8)")
             sys.exit(1)
@@ -1019,6 +1022,8 @@ def main():
         exit_code = 0
         if args.UpdateDB:
             apply_args = ["infobase", "config", "apply", f"--db-path={args.InfoBasePath}", "--force"]
+            if args.Extension:
+                apply_args.append(f"--extension={args.Extension}")
             if args.UserName:
                 apply_args.append(f"--user={args.UserName}")
             if args.Password:

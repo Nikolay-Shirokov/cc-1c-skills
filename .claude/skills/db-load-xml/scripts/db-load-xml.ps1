@@ -1081,6 +1081,10 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     if ($engine -eq "ibcmd") {
         # --- ibcmd branch (file infobase only; hierarchical full-directory import) ---
+        if ($AllExtensions -and $UpdateDB) {
+            Write-Host "Error: ibcmd requires -Extension to apply an extension with -UpdateDB" -ForegroundColor Red
+            exit 1
+        }
         if ($Format -eq "Plain") {
             Write-Host "Error: ibcmd config import supports hierarchical format only (use -Format Hierarchical or 1cv8)" -ForegroundColor Red
             exit 1
@@ -1130,6 +1134,7 @@ try {
 
         if ($UpdateDB) {
             $applyArgs = @("infobase", "config", "apply", "--db-path=$InfoBasePath", "--force")
+            if ($Extension) { $applyArgs += "--extension=$Extension" }
             if ($UserName) { $applyArgs += "--user=$UserName" }
             if ($Password) { $applyArgs += "--password=$Password" }
             $applyArgs += "--data=$tempDir"
