@@ -1,4 +1,4 @@
-﻿# db-cfe-admin v1.15 — Configuration extensions in a 1C infobase: list, check, properties, delete
+﻿# db-cfe-admin v1.16 — Configuration extensions in a 1C infobase: list, check, properties, delete
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -222,8 +222,8 @@ function Get-SecretConfigPath {
         }
         return @{ Path = $override.Value; Explicit = $true }
     }
-    $isWindows = ([System.Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
-    if ($isWindows) {
+    $onWindows = ([System.Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+    if ($onWindows) {
         $base = [Environment]::GetFolderPath('ApplicationData')
         if (-not $base) {
             $homeDir = [Environment]::GetFolderPath('UserProfile')
@@ -1050,10 +1050,15 @@ function Build-PlatformLaunch {
             'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
         $acl.AddAccessRule($rule)
         Set-Acl -Path $dir -AclObject $acl
-        $enc = [System.Text.Encoding]::GetEncoding(
-            [System.Text.Encoding]::Default.CodePage,
-            [System.Text.EncoderFallback]::ExceptionFallback,
-            [System.Text.DecoderFallback]::ExceptionFallback)
+        $ansi = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage
+        if ($ansi -eq 65001) {
+            $enc = New-Object System.Text.UTF8Encoding($false, $true)
+        } else {
+            $enc = [System.Text.Encoding]::GetEncoding(
+                $ansi,
+                [System.Text.EncoderFallback]::ExceptionFallback,
+                [System.Text.DecoderFallback]::ExceptionFallback)
+        }
         $file = Join-Path $dir 'command.txt'
         [System.IO.File]::WriteAllText($file, $line, $enc)
         if ([System.IO.File]::ReadAllText($file, $enc) -ne $line) {

@@ -27,7 +27,7 @@ const GUARDS = [
   ['check-error-streams.mjs', 'сообщения об ошибках: один и тот же поток в обоих портах'],
   ['check-nonascii-fs.mjs', 'fsutil: удаление и копирование держат не-ASCII пути, копии не разошлись'],
   ['check-switch-install.mjs', 'switch.py: обновление и --undo не трогают сторонние навыки'],
-  ['check-ps-portability.mjs', '.ps1: без $env:TEMP и Write-Output -NoEnumerate, необработанная ошибка у db-*/epf-* даёт код 1'],
+  ['check-ps-portability.mjs', '.ps1: инварианты переносимости PS-портов (правила — в шапке гарда)'],
   ['check-py-undefined-names.mjs', '.py: все имена разрешаются — без NameError в непокрытых ветках'],
   ['check-py-fstring-compat.mjs', '.py: f-строки разбираются на Python 3.9+ — без кавычек PEP 701 внутри {…}'],
 ];

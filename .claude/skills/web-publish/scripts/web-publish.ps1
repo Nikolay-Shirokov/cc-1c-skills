@@ -1,4 +1,4 @@
-﻿# web-publish v1.20 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
+﻿# web-publish v1.21 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 <#
 .SYNOPSIS
@@ -149,8 +149,8 @@ function Get-SecretConfigPath {
         }
         return @{ Path = $override.Value; Explicit = $true }
     }
-    $isWindows = ([System.Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
-    if ($isWindows) {
+    $onWindows = ([System.Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+    if ($onWindows) {
         $base = [Environment]::GetFolderPath('ApplicationData')
         if (-not $base) {
             $homeDir = [Environment]::GetFolderPath('UserProfile')

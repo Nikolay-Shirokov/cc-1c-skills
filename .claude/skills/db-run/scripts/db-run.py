@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-run v1.22 — Launch 1C:Enterprise
+# db-run v1.23 — Launch 1C:Enterprise
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
