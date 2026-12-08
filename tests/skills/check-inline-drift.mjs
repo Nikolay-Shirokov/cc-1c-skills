@@ -30,7 +30,44 @@ const SKILLS = join(ROOT, '.claude', 'skills');
 // variants[].port — вариант существует только в указанном порте (расхождение одного порта)
 // Заготовку по новой семье печатает: node debug/inline-utils/scan-dupes.mjs --stub <py>:<ps1>
 
+// secret:// resolver: db-repo is the authority, the platform-launching skills carry copies.
+const SECRET_CONSUMERS = ['db-cfe-admin', 'db-dump-xml', 'db-load-git', 'db-load-xml', 'db-update'];
+
 const FAMILIES = [
+  // ─── secrets: secret:// resolver ──────────────────────────────────────────
+  ...[
+    ['Test-SecretReference', 'is_secret_ref'],
+    ['Get-SecretDisplayRef', '_show_ref'],
+    ['ConvertFrom-SecretReference', 'parse_secret_ref'],
+    ['Test-SecretAbsolutePath', '_secret_absolute_path'],
+    ['Get-SecretConfigPath', 'secret_config_path'],
+    ['Read-SecretProviderEntry', '_validate_secret_provider'],
+    ['Read-SecretConfig', 'load_secret_providers'],
+    ['Invoke-SecretProvider', 'run_provider'],
+    ['Resolve-SecretValue', 'resolve_secret'],
+    ['Assert-NoSecretReference', 'reject_secret_user'],
+  ].map(([ps1, py]) => ({
+    name: `secrets: ${py}`, py, ps1,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
+  ...[
+    'Get-SecretEnvValue',
+    'Join-Win32CommandLine',
+    'Initialize-SecretProcess',
+    'Invoke-SecretProviderProcess',
+  ].map(ps1 => ({
+    name: `secrets: ${ps1}`, py: null, ps1,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
+  ...[
+    '_normalize_timeout',
+    '_kill_provider_tree',
+    'SecretError',
+  ].map(py => ({
+    name: `secrets: ${py}`, py, ps1: null,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
+
   // ─── внешние источники данных: формат файла таблицы один на всех ─────────
   // Таблица внешнего источника — отдельный файл, и создать его может как meta-compile
   // (источник целиком), так и meta-edit (добавить таблицу в существующий). Формат обязан
