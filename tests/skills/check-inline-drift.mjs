@@ -31,7 +31,11 @@ const SKILLS = join(ROOT, '.claude', 'skills');
 // Заготовку по новой семье печатает: node debug/inline-utils/scan-dupes.mjs --stub <py>:<ps1>
 
 // secret:// resolver: db-repo is the authority, the platform-launching skills carry copies.
-const SECRET_CONSUMERS = ['db-cfe-admin', 'db-dump-xml', 'db-load-git', 'db-load-xml', 'db-update'];
+const SECRET_CONSUMERS = [
+  'db-cfe-admin', 'db-dump-xml', 'db-load-git', 'db-load-xml', 'db-update',
+  'db-run', 'db-dump-cf', 'db-dump-dt', 'db-load-cf', 'db-load-dt',
+  'epf-build', 'epf-dump', 'web-publish',
+];
 
 const FAMILIES = [
   // ─── secrets: secret:// resolver ──────────────────────────────────────────

@@ -1,4 +1,4 @@
-﻿# web-publish v1.17 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
+﻿# web-publish v1.18 — Publish 1C infobase via Apache (+_version_dir/_version_key: общий эталон db-семейства)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 <#
 .SYNOPSIS
@@ -86,6 +86,512 @@ param(
 $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+# --- secret:// password references -----------------------------------------
+# A password may be a reference resolved by the skill itself; only `env` and providers from the
+# user's trusted config are resolved. Every other string is a literal password. The value never
+# reaches stdout/stderr or an error message.
+$script:SecretPrefix = 'secret://'
+$script:SecretConfigEnv = 'CC_1C_SKILLS_SECRETS_CONFIG'
+$script:SecretConfigVersion = 1
+$script:SecretDefaultTimeoutMs = 10000
+$script:SecretMaxStdoutBytes = 1048576
+$script:SecretMaxTimeoutMs = 300000
+$script:SecretProviderRegex = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+
+function Test-SecretReference {
+    param([AllowNull()][object]$Value)
+    return ($Value -is [string]) -and $Value.StartsWith($script:SecretPrefix, [StringComparison]::Ordinal)
+}
+
+function Get-SecretDisplayRef {
+    param([string]$Ref)
+    $s = ($Ref -replace '\s+', ' ').Trim()
+    if ($s.Length -gt 200) { return $s.Substring(0, 197) + '...' }
+    return $s
+}
+
+function ConvertFrom-SecretReference {
+    param([string]$Value)
+    if (-not (Test-SecretReference $Value)) { return $null }
+    $rest = $Value.Substring($script:SecretPrefix.Length)
+    $i = $rest.IndexOf('/')
+    if ($i -le 0) { return $null }
+    $provider = $rest.Substring(0, $i)
+    $ref = $rest.Substring($i + 1)
+    if ($ref -eq '' -or $provider -notmatch $script:SecretProviderRegex) { return $null }
+    return @{ Provider = $provider; Ref = $ref }
+}
+
+function Get-SecretEnvValue {
+    param([string]$Name)
+    try {
+        $v = [Environment]::GetEnvironmentVariable($Name)
+        if ($null -eq $v) { return @{ Exists = $false; Value = $null } }
+        return @{ Exists = $true; Value = $v }
+    } catch {
+        return @{ Exists = $false; Value = $null }
+    }
+}
+
+function Test-SecretAbsolutePath {
+    param([string]$Path)
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    if ($Path -match '^[A-Za-z]:[\\/]') { return $true }
+    if ($Path.StartsWith('\\') -or $Path.StartsWith('/')) { return $true }
+    return $false
+}
+
+function Get-SecretConfigPath {
+    $override = Get-SecretEnvValue $script:SecretConfigEnv
+    if ($override.Exists) {
+        if (-not (Test-SecretAbsolutePath $override.Value)) {
+            throw "$($script:SecretConfigEnv) must be an absolute path"
+        }
+        return @{ Path = $override.Value; Explicit = $true }
+    }
+    $isWindows = ([System.Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+    if ($isWindows) {
+        $base = [Environment]::GetFolderPath('ApplicationData')
+        if (-not $base) {
+            $home = [Environment]::GetFolderPath('UserProfile')
+            if (-not $home) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
+            $base = Join-Path $home 'AppData\Roaming'
+        }
+    } else {
+        $base = $env:XDG_CONFIG_HOME
+        if (-not $base -or -not (Test-SecretAbsolutePath $base)) {
+            $home = $env:HOME
+            if (-not $home) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
+            $base = Join-Path $home '.config'
+        }
+    }
+    return @{ Path = (Join-Path (Join-Path $base 'cc-1c-skills') 'secrets.json'); Explicit = $false }
+}
+
+function Join-Win32CommandLine {
+    # Port of CPython's subprocess.list2cmdline: the only correct way to turn an argv array into
+    # a Windows command line (ProcessStartInfo.ArgumentList does not exist on .NET Framework).
+    param([string[]]$Parts)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($arg in $Parts) {
+        if ($sb.Length -gt 0) { [void]$sb.Append(' ') }
+        $a = if ($null -eq $arg) { '' } else { [string]$arg }
+        $needQuote = ($a -eq '') -or ($a -match '[ \t]')
+        if ($needQuote) { [void]$sb.Append('"') }
+        $bs = 0
+        foreach ($ch in $a.ToCharArray()) {
+            if ($ch -eq '\') { $bs++; continue }
+            if ($ch -eq '"') {
+                if ($bs -gt 0) { [void]$sb.Append(('\' * ($bs * 2 + 1))) } else { [void]$sb.Append('\') }
+                [void]$sb.Append('"')
+                $bs = 0
+                continue
+            }
+            if ($bs -gt 0) { [void]$sb.Append(('\' * $bs)); $bs = 0 }
+            [void]$sb.Append($ch)
+        }
+        if ($bs -gt 0) {
+            if ($needQuote) { [void]$sb.Append(('\' * ($bs * 2))) } else { [void]$sb.Append(('\' * $bs)) }
+        }
+        if ($needQuote) { [void]$sb.Append('"') }
+    }
+    return $sb.ToString()
+}
+
+function Initialize-SecretProcess {
+    # Process.Start would hand the provider every inheritable handle we hold (the caller's
+    # stdout among them); a lingering grandchild could keep it open after we exit. This type
+    # passes only the three stdio handles, like the platform launcher above. Compiled once.
+    if ($null -ne $script:secretProcessReady) { return $script:secretProcessReady }
+    $script:secretProcessReady = $false
+    try {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+    using System;
+    using System.ComponentModel;
+    using System.Diagnostics;
+    using System.IO;
+    using System.Runtime.InteropServices;
+    using System.Text;
+    using System.Threading;
+    using Microsoft.Win32.SafeHandles;
+
+    public static class SecretProviderProcess {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct STARTUPINFO {
+            public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2;
+            public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct STARTUPINFOEX { public STARTUPINFO StartupInfo; public IntPtr lpAttributeList; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public bool bInheritHandle; }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CreatePipe(out IntPtr read, out IntPtr write, ref SECURITY_ATTRIBUTES sa, int size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetHandleInformation(IntPtr h, int mask, int flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, IntPtr attr, IntPtr value, IntPtr size, IntPtr prev, IntPtr retSize);
+        [DllImport("kernel32.dll")]
+        static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool CreateProcess(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, int flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern int WaitForSingleObject(IntPtr h, int ms);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetExitCodeProcess(IntPtr h, out int code);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateFile(string name, uint access, uint share, ref SECURITY_ATTRIBUTES sa, uint creation, uint flags, IntPtr template);
+
+        const int HANDLE_FLAG_INHERIT = 1;
+        const int STARTF_USESTDHANDLES = 0x100;
+        const int EXTENDED_STARTUPINFO_PRESENT = 0x80000;
+        const int CREATE_NO_WINDOW = 0x8000000;
+        const int WAIT_TIMEOUT = 0x102;
+        const uint GENERIC_WRITE = 0x40000000;
+        const uint FILE_SHARE_READ = 1;
+        const uint FILE_SHARE_WRITE = 2;
+        const uint OPEN_EXISTING = 3;
+        static readonly IntPtr PROC_THREAD_ATTRIBUTE_HANDLE_LIST = (IntPtr)0x20002;
+        static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
+
+        class Sink { public MemoryStream Buf = new MemoryStream(); public volatile bool Overflow; }
+
+        public static int Run(string exe, string arguments, int timeoutMs, int maxStdout,
+                              out byte[] stdout, out int exitCode, out string error) {
+            stdout = new byte[0]; exitCode = -1; error = null;
+            var sa = new SECURITY_ATTRIBUTES();
+            sa.nLength = Marshal.SizeOf(sa);
+            sa.bInheritHandle = true;
+            IntPtr inR = IntPtr.Zero, inW = IntPtr.Zero, outR = IntPtr.Zero, outW = IntPtr.Zero;
+            IntPtr errNul = IntPtr.Zero, attrs = IntPtr.Zero, handles = IntPtr.Zero;
+            bool attrsReady = false, started = false;
+            var pi = new PROCESS_INFORMATION();
+            try {
+                if (!CreatePipe(out inR, out inW, ref sa, 0) || !CreatePipe(out outR, out outW, ref sa, 0))
+                    throw new Win32Exception();
+                errNul = CreateFile("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, ref sa, OPEN_EXISTING, 0, IntPtr.Zero);
+                if (errNul == INVALID_HANDLE) throw new Win32Exception();
+                SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+                SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
+
+                var size = IntPtr.Zero;
+                InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+                attrs = Marshal.AllocHGlobal(size);
+                if (!InitializeProcThreadAttributeList(attrs, 1, 0, ref size)) throw new Win32Exception();
+                attrsReady = true;
+                handles = Marshal.AllocHGlobal(3 * IntPtr.Size);
+                Marshal.WriteIntPtr(handles, 0, inR);
+                Marshal.WriteIntPtr(handles, IntPtr.Size, outW);
+                Marshal.WriteIntPtr(handles, 2 * IntPtr.Size, errNul);
+                if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles,
+                    (IntPtr)(3 * IntPtr.Size), IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
+
+                var si = new STARTUPINFOEX();
+                si.StartupInfo.cb = Marshal.SizeOf(si);
+                si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                si.StartupInfo.hStdInput = inR;
+                si.StartupInfo.hStdOutput = outW;
+                si.StartupInfo.hStdError = errNul;
+                si.lpAttributeList = attrs;
+                var program = exe.Length > 1 && exe[0] == '"' && exe[exe.Length - 1] == '"'
+                    ? exe : "\"" + exe + "\"";
+                var cmd = new StringBuilder(program + (string.IsNullOrEmpty(arguments) ? "" : " " + arguments));
+                if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, true,
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, IntPtr.Zero, null, ref si, out pi)) {
+                    var e = new Win32Exception();
+                    throw new Win32Exception(e.NativeErrorCode, e.Message.Replace("%1", exe));
+                }
+                started = true;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return 1;
+            } finally {
+                foreach (var h in new[] { inR, outW, errNul, inW }) {
+                    if (h != IntPtr.Zero && h != INVALID_HANDLE) CloseHandle(h);
+                }
+                if (!started) {
+                    if (outR != IntPtr.Zero) CloseHandle(outR);
+                }
+                if (attrsReady) DeleteProcThreadAttributeList(attrs);
+                if (attrs != IntPtr.Zero) Marshal.FreeHGlobal(attrs);
+                if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
+            }
+            CloseHandle(pi.hThread);
+
+            var sink = new Sink();
+            var reader = Drain(outR, sink, maxStdout);
+            int status = 0;
+            int waited = 0;
+            try {
+                while (true) {
+                    int r = WaitForSingleObject(pi.hProcess, 100);
+                    if (r == 0) break;
+                    if (r != WAIT_TIMEOUT) { status = 1; error = "wait failed"; break; }
+                    waited += 100;
+                    if (sink.Overflow) {
+                        KillTree(pi.dwProcessId);
+                        WaitForSingleObject(pi.hProcess, 2000);
+                        status = 3;
+                        break;
+                    }
+                    if (waited >= timeoutMs) {
+                        KillTree(pi.dwProcessId);
+                        WaitForSingleObject(pi.hProcess, 2000);
+                        status = 2;
+                        break;
+                    }
+                }
+                if (status == 0 && !GetExitCodeProcess(pi.hProcess, out exitCode)) {
+                    status = 1;
+                    error = "GetExitCodeProcess failed";
+                }
+            } finally {
+                CloseHandle(pi.hProcess);
+            }
+            reader.Join(1000);
+            if (status == 0 && sink.Overflow) status = 3;
+            if (status == 0) {
+                lock (sink.Buf) stdout = sink.Buf.ToArray();
+            }
+            return status;
+        }
+
+        static Thread Drain(IntPtr handle, Sink sink, int max) {
+            var t = new Thread(() => {
+                try {
+                    using (var fs = new FileStream(new SafeFileHandle(handle, true), FileAccess.Read, 4096, false)) {
+                        var chunk = new byte[65536];
+                        int n;
+                        while ((n = fs.Read(chunk, 0, chunk.Length)) > 0) {
+                            lock (sink.Buf) {
+                                sink.Buf.Write(chunk, 0, n);
+                                if (sink.Buf.Length > max) { sink.Overflow = true; break; }
+                            }
+                        }
+                    }
+                } catch (Exception) { }
+            });
+            t.IsBackground = true;
+            t.Start();
+            return t;
+        }
+
+        static void KillTree(int pid) {
+            try {
+                var psi = new ProcessStartInfo("taskkill", "/PID " + pid + " /T /F");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                using (var p = Process.Start(psi)) {
+                    if (p != null) p.WaitForExit(5000);
+                }
+            } catch (Exception) { }
+        }
+    }
+'@
+        $script:secretProcessReady = $true
+    } catch { }
+    return $script:secretProcessReady
+}
+
+function Read-SecretProviderEntry {
+    param([string]$ConfigPath, [string]$Name, [object]$Entry)
+    if ($Name -notmatch $script:SecretProviderRegex) {
+        throw "${ConfigPath}: invalid provider name `"$Name`""
+    }
+    if ($Name -ceq 'env') {
+        throw "${ConfigPath}: provider name `"env`" is reserved"
+    }
+    if ($Entry -isnot [PSCustomObject]) {
+        throw "${ConfigPath}: provider `"$Name`" must be an object"
+    }
+    foreach ($p in $Entry.PSObject.Properties) {
+        if (-not (@('command', 'args', 'timeoutMs') -ccontains $p.Name)) {
+            throw "${ConfigPath}: provider `"$Name`": unknown key `"$($p.Name)`""
+        }
+    }
+    $commandProp = $Entry.PSObject.Properties['command']
+    $commandValue = if ($commandProp) { $commandProp.Value } else { $null }
+    if (($commandValue -isnot [string]) -or [string]::IsNullOrWhiteSpace([string]$commandValue)) {
+        throw "${ConfigPath}: provider `"$Name`": `"command`" must be a non-empty string"
+    }
+    $command = ([string]$commandValue).Trim()
+    $argsProp = $Entry.PSObject.Properties['args']
+    if ($null -eq $argsProp -or $argsProp.Value -isnot [System.Array]) {
+        throw "${ConfigPath}: provider `"$Name`": `"args`" must be an array of strings"
+    }
+    $argList = @($argsProp.Value)
+    foreach ($a in $argList) {
+        if ($a -isnot [string]) {
+            throw "${ConfigPath}: provider `"$Name`": `"args`" must be an array of strings"
+        }
+    }
+    $hasRef = $false
+    foreach ($a in $argList) { if ($a.Contains('{ref}')) { $hasRef = $true } }
+    if (-not $hasRef) {
+        throw "${ConfigPath}: provider `"$Name`": `"args`" must contain `"{ref}`""
+    }
+    $timeoutMs = $null
+    $timeoutProp = $Entry.PSObject.Properties['timeoutMs']
+    if ($timeoutProp) {
+        $t = $timeoutProp.Value
+        $badType = ($t -is [bool]) -or (($t -isnot [int]) -and ($t -isnot [long]))
+        if ($badType -or $t -le 0 -or $t -gt $script:SecretMaxTimeoutMs) {
+            throw "${ConfigPath}: provider `"$Name`": `"timeoutMs`" must be a positive integer <= $($script:SecretMaxTimeoutMs)"
+        }
+        $timeoutMs = [int]$t
+    }
+    return @{ Command = $command; Args = $argList; TimeoutMs = $timeoutMs }
+}
+
+function Read-SecretConfig {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return @{
+            Path = $Path
+            Exists = $false
+            Providers = (New-Object 'System.Collections.Generic.Dictionary[string,object]' -ArgumentList ([System.StringComparer]::Ordinal))
+        }
+    }
+    try {
+        $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    } catch {
+        throw "${Path}: cannot read the config ($($_.Exception.Message))"
+    }
+    try {
+        $value = $raw | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw "${Path}: not valid JSON"
+    }
+    if ($null -eq $value -or $value -isnot [PSCustomObject]) {
+        throw "${Path}: the top level must be an object"
+    }
+    $versionProp = $value.PSObject.Properties['version']
+    if ($null -eq $versionProp) {
+        throw "${Path}: `"version`": $($script:SecretConfigVersion) is required (this is not a cc-1c-skills secrets config)"
+    }
+    $version = $versionProp.Value
+    $badVersionType = ($version -is [bool]) -or (($version -isnot [int]) -and ($version -isnot [long]))
+    if ($badVersionType -or $version -ne $script:SecretConfigVersion) {
+        throw "${Path}: unsupported `"version`": $($version | ConvertTo-Json -Compress) (expected $($script:SecretConfigVersion))"
+    }
+    $providers = New-Object 'System.Collections.Generic.Dictionary[string,object]' -ArgumentList ([System.StringComparer]::Ordinal)
+    foreach ($p in $value.PSObject.Properties) {
+        if ($p.Name -ceq 'version') { continue }
+        $providers[$p.Name] = (Read-SecretProviderEntry -ConfigPath $Path -Name $p.Name -Entry $p.Value)
+    }
+    return @{ Path = $Path; Exists = $true; Providers = $providers }
+}
+
+function Invoke-SecretProviderProcess {
+    param([string]$Command, [string[]]$ProcArgs, [int]$TimeoutMs)
+    $arguments = Join-Win32CommandLine $ProcArgs
+    if (Initialize-SecretProcess) {
+        $outBytes = $null
+        $exitCode = -1
+        $err = $null
+        $status = [SecretProviderProcess]::Run($Command, $arguments, $TimeoutMs, $script:SecretMaxStdoutBytes,
+            [ref]$outBytes, [ref]$exitCode, [ref]$err)
+        return @{ Status = $status; Stdout = $outBytes; ExitCode = $exitCode; Error = $err }
+    }
+    # No compiler: Process.Start leaks our handles, but the timeout still bounds the wait.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Command
+    $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    try {
+        $p = [Diagnostics.Process]::Start($psi)
+    } catch {
+        return @{ Status = 1; Stdout = $null; ExitCode = -1; Error = $_.Exception.Message }
+    }
+    $p.StandardInput.Close()
+    $outMs = New-Object IO.MemoryStream
+    $errTask = $p.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+    $outTask = $p.StandardOutput.BaseStream.CopyToAsync($outMs)
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        [void]$p.WaitForExit(5000)
+        return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
+    }
+    [void][Threading.Tasks.Task]::WaitAll(@($outTask, $errTask), 1000)
+    if ($outMs.Length -gt $script:SecretMaxStdoutBytes) {
+        return @{ Status = 3; Stdout = $null; ExitCode = -1; Error = $null }
+    }
+    return @{ Status = 0; Stdout = $outMs.ToArray(); ExitCode = $p.ExitCode; Error = $null }
+}
+
+function Invoke-SecretProvider {
+    param([string]$Provider, [object]$Spec, [string]$Ref)
+    $timeout = if ($Spec.TimeoutMs) { [int]$Spec.TimeoutMs } else { $script:SecretDefaultTimeoutMs }
+    $arguments = @($Spec.Args | ForEach-Object { $_.Replace('{ref}', $Ref) })
+    $result = Invoke-SecretProviderProcess -Command $Spec.Command -ProcArgs $arguments -TimeoutMs $timeout
+    $label = "secret://$Provider/$(Get-SecretDisplayRef $Ref)"
+    switch ($result.Status) {
+        0 { }
+        1 {
+            $hint = if ($Spec.Command -match '\.(cmd|bat)$') {
+                ' (a Windows .cmd/.bat shim needs an .exe or a Node adapter; shell is disabled)'
+            } else { '' }
+            throw "${label}: cannot start provider `"$Provider`": $($result.Error)$hint"
+        }
+        2 { throw "${label}: provider `"$Provider`" timed out after $timeout ms" }
+        3 { throw "${label}: provider `"$Provider`" output exceeded $($script:SecretMaxStdoutBytes) bytes" }
+        default { throw "${label}: provider `"$Provider`" failed" }
+    }
+    if ($result.ExitCode -ne 0) {
+        throw "${label}: provider `"$Provider`" failed (exit $($result.ExitCode))"
+    }
+    $value = [Text.Encoding]::UTF8.GetString($result.Stdout)
+    if ($value.EndsWith("`r`n")) { $value = $value.Substring(0, $value.Length - 2) }
+    elseif ($value.EndsWith("`n")) { $value = $value.Substring(0, $value.Length - 1) }
+    if ($value -eq '') { throw "${label}: provider `"$Provider`" returned an empty value" }
+    return $value
+}
+
+function Resolve-SecretValue {
+    param([AllowNull()][AllowEmptyString()][string]$Value)
+    if (-not (Test-SecretReference $Value)) { return $Value }
+    $parsed = ConvertFrom-SecretReference $Value
+    if ($null -eq $parsed) { return $Value }
+    $provider = $parsed.Provider
+    $ref = $parsed.Ref
+    if ($provider -ceq 'env') {
+        $envValue = Get-SecretEnvValue $ref
+        if (-not $envValue.Exists) {
+            $shown = Get-SecretDisplayRef $ref
+            throw "secret://env/${shown}: environment variable ${shown} is not set"
+        }
+        return $envValue.Value
+    }
+    $cfg = Get-SecretConfigPath
+    $config = Read-SecretConfig -Path $cfg.Path
+    if ($cfg.Explicit -and -not $config.Exists) {
+        throw "$($cfg.Path): secrets config not found ($($script:SecretConfigEnv))"
+    }
+    if (-not $config.Providers.ContainsKey($provider)) { return $Value }
+    $spec = $config.Providers[$provider]
+    return Invoke-SecretProvider -Provider $provider -Spec $spec -Ref $ref
+}
+
+function Assert-NoSecretReference {
+    param([string]$Name, [AllowNull()][string]$Value)
+    if (Test-SecretReference $Value) {
+        throw "${Name}: secret:// references are supported for the password only"
+    }
+}
 function ConvertTo-CleanPath {
     # Forgive what is unambiguous in a path the caller passed: surrounding whitespace,
     # surrounding quotes that survived shell parsing, a trailing separator. A quote left
@@ -369,6 +875,13 @@ if ($InfoBaseServer -and $InfoBaseRef) {
     $ibParts += "Ref=&quot;$InfoBaseRef&quot;"
 } else {
     $ibParts += "File=&quot;$InfoBasePath&quot;"
+}
+try {
+    Assert-NoSecretReference '-UserName' $UserName
+    $Password = Resolve-SecretValue $Password
+} catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 if ($UserName) { $ibParts += "Usr=&quot;$UserName&quot;" }
 if ($Password) { $ibParts += "Pwd=&quot;$Password&quot;" }
