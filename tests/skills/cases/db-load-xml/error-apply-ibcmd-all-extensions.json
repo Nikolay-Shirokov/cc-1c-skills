@@ -1,0 +1,44 @@
+{
+  "name": "ibcmd: массовый импорт с -UpdateDB отклоняется до вызова платформы",
+  "args_extra": [
+    "-V8Path",
+    "{workDir}\\ibcmd.cmd",
+    "-InfoBasePath",
+    "{workDir}\\ib",
+    "-ConfigDir",
+    "{workDir}\\src",
+    "-NoApplyCheck",
+    "-AllExtensions",
+    "-UpdateDB"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": "ibcmd requires -Extension",
+    "stdoutNotContains": [
+      "Running: ibcmd",
+      "ARGS:"
+    ]
+  },
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "ibcmd.cmd",
+        "content": "@echo off\r\necho ARGS: %*\r\nif \"%~3\"==\"apply\" (\r\n  echo %* | findstr /C:\"--extension=Demo\" >nul\r\n  if errorlevel 1 exit /b 23\r\n)\r\nexit /b 0\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "ib/1Cv8.1CD",
+        "content": "stub"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ],
+  "noSnapshot": "проверяется вызов платформы",
+  "osOnly": "win32"
+}
