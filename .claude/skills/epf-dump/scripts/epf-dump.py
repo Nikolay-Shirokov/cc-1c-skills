@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# epf-dump v1.28 — Dump external data processor or report (EPF/ERF) to XML sources
+# epf-dump v1.29 — Dump external data processor or report (EPF/ERF) to XML sources
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse

@@ -1,4 +1,4 @@
-﻿# db-dump-xml v1.35 — Dump 1C configuration to XML files
+﻿# db-dump-xml v1.36 — Dump 1C configuration to XML files
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -241,16 +241,16 @@ function Get-SecretConfigPath {
     if ($isWindows) {
         $base = [Environment]::GetFolderPath('ApplicationData')
         if (-not $base) {
-            $home = [Environment]::GetFolderPath('UserProfile')
-            if (-not $home) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
-            $base = Join-Path $home 'AppData\Roaming'
+            $homeDir = [Environment]::GetFolderPath('UserProfile')
+            if (-not $homeDir) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
+            $base = Join-Path $homeDir 'AppData\Roaming'
         }
     } else {
         $base = $env:XDG_CONFIG_HOME
         if (-not $base -or -not (Test-SecretAbsolutePath $base)) {
-            $home = $env:HOME
-            if (-not $home) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
-            $base = Join-Path $home '.config'
+            $homeDir = $env:HOME
+            if (-not $homeDir) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
+            $base = Join-Path $homeDir '.config'
         }
     }
     return @{ Path = (Join-Path (Join-Path $base 'cc-1c-skills') 'secrets.json'); Explicit = $false }

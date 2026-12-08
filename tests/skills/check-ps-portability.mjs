@@ -13,7 +13,7 @@
 // PSObject.Properties, видели Count/Capacity вместо ключей: одни падали, form-edit молча
 // не применял правку с кодом 0.
 //
-// Три правила:
+// Четыре правила:
 //   1. `$env:TEMP` / `$env:TMP` в .ps1 навыков запрещены — временный каталог берётся через
 //      [IO.Path]::GetTempPath() (на Windows тот же путь, вне Windows — TMPDIR или /tmp).
 //   2. .ps1 в db-*/epf-*, запускающий платформу (Invoke-PlatformProcess / Start-Process),
@@ -22,6 +22,8 @@
 //   3. `Write-Output -NoEnumerate` в .ps1 навыков запрещён (и через псевдонимы write/echo, и с
 //      сокращённым ключом) — значение без разворачивания возвращается через `return ,$x`,
 //      одинаково на 5.1 и pwsh 7.
+//   4. Присваивание `$home`/`$HOME` запрещено: имена регистронезависимы, `$HOME` — read-only
+//      automatic variable; в 5.1 и pwsh 7 присваивание бросает. Локальная копия — `$homeDir`.
 //
 // Почему гард, а не кейс с урезанным окружением: libuv на Windows возвращает TEMP в окружение
 // дочернего процесса, даже если его убрали (обязательная переменная), — «TEMP нет» из Node на
@@ -53,6 +55,10 @@ for (const skill of readdirSync(SKILLS)) {
         errors.push(`${skill}/${file}:${n}: $env:TEMP/$env:TMP есть только в Windows — `
           + `используйте [IO.Path]::GetTempPath()`);
       }
+      if (/\$home\b\s*=/i.test(l)) {
+        errors.push(`${skill}/${file}:${n}: $HOME — read-only automatic variable — `
+          + 'используйте $homeDir');
+      }
       // Командлет и его псевдонимы; ключ — любым префиксом: у Write-Output он однозначен уже с -N
       if (/(?<![\w-])(Write-Output|write|echo)(?![\w-])/i.test(l)
         && (l.match(/(?<![\w-])-[a-z]+\b/gi) || []).some(t => 'noenumerate'.startsWith(t.slice(1).toLowerCase()))) {
@@ -74,7 +80,8 @@ for (const skill of readdirSync(SKILLS)) {
 
 console.log(`Проверено .ps1: ${checked}; из них запускают платформу (db-*/epf-*): ${trapped}`);
 if (errors.length === 0) {
-  console.log('OK — без Windows-only окружения и Write-Output -NoEnumerate, необработанная ошибка даёт код 1.');
+  console.log('OK — без Windows-only окружения, присваивания $HOME и Write-Output -NoEnumerate; '
+    + 'необработанная ошибка даёт код 1.');
   process.exit(0);
 }
 console.log(`\n${errors.length} НАРУШЕНИЙ:`);
