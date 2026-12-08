@@ -697,6 +697,11 @@ try {
                 $arguments += "--restore=$UseTemplate"
             } else {
                 $arguments += "--load=$UseTemplate", "--apply"
+                if (-not (Test-Path -LiteralPath $InfoBasePath)) {
+                    # Confirm the initial restructuring only in a directory created by this invocation.
+                    New-Item -ItemType Directory -Path $InfoBasePath -ErrorAction Stop | Out-Null
+                    $arguments += "--force"
+                }
             }
         }
         $arguments += "--data=$tempDir"

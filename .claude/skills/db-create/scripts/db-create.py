@@ -625,6 +625,10 @@ def main():
                 arguments.append(f"--restore={args.UseTemplate}")
             else:
                 arguments.extend([f"--load={args.UseTemplate}", "--apply"])
+                if not os.path.lexists(args.InfoBasePath):
+                    # Confirm the initial restructuring only in a directory created by this invocation.
+                    os.makedirs(args.InfoBasePath, exist_ok=False)
+                    arguments.append("--force")
         ib_data = tempfile.mkdtemp(prefix="ibcmd_data_")
         atexit.register(shutil.rmtree, ib_data, ignore_errors=True)
         arguments.append(f"--data={ib_data}")

@@ -1,0 +1,44 @@
+{
+  "name": "ibcmd: создание из CF в существующем каталоге сохраняет штатное подтверждение",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "ibcmd.cmd",
+        "content": "@echo off\r\necho ARGS: %*\r\nif not exist \"%~dp0ib\\\" exit /b 31\r\n> \"%~dp0ib\\1Cv8.1CD\" echo stub\r\nexit /b 0\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "template.cf",
+        "content": "stub"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "ib/marker.txt",
+        "content": "existing directory"
+      }
+    }
+  ],
+  "expect": {
+    "stdoutContains": [
+      "ARGS: infobase create",
+      "--apply"
+    ],
+    "stdoutNotContains": "--force",
+    "files": [
+      "ib/1Cv8.1CD",
+      "ib/marker.txt"
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{workDir}\\ibcmd.cmd",
+    "-InfoBasePath",
+    "{workDir}\\ib",
+    "-UseTemplate",
+    "{workDir}\\template.cf"
+  ],
+  "noSnapshot": "проверяется вызов платформы",
+  "osOnly": "win32"
+}

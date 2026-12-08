@@ -1,0 +1,36 @@
+{
+  "name": "ibcmd: создание новой файловой базы из CF подтверждает начальное применение",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "ibcmd.cmd",
+        "content": "@echo off\r\necho ARGS: %*\r\nif not exist \"%~dp0ib\\\" exit /b 31\r\n> \"%~dp0ib\\1Cv8.1CD\" echo stub\r\nexit /b 0\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "template.cf",
+        "content": "stub"
+      }
+    }
+  ],
+  "expect": {
+    "stdoutContains": [
+      "ARGS: infobase create",
+      "--apply --force"
+    ],
+    "files": [
+      "ib/1Cv8.1CD"
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{workDir}\\ibcmd.cmd",
+    "-InfoBasePath",
+    "{workDir}\\ib",
+    "-UseTemplate",
+    "{workDir}\\template.cf"
+  ],
+  "noSnapshot": "проверяется вызов платформы",
+  "osOnly": "win32"
+}
