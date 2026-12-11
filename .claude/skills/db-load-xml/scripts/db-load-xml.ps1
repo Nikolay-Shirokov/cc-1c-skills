@@ -1655,6 +1655,9 @@ try {
 
         if ($UpdateDB) {
             $applyArgs = @("infobase", "config", "apply", "--db-path=$InfoBasePath", "--force")
+            # Без --extension apply обновляет только основную конфигурацию — расширение
+            # остаётся неприменённым в конфигурации базы данных.
+            if ($Extension) { $applyArgs += "--extension=$Extension" }
             if ($UserName) { $applyArgs += "--user=$UserName" }
             if ($Password) { $applyArgs += "--password=$Password" }
             $applyArgs += "--data=$tempDir"
@@ -1761,11 +1764,6 @@ try {
         $arguments += "-AllExtensions"
     }
 
-    # --- UpdateDB ---
-    if ($UpdateDB) {
-        $arguments += "/UpdateDBCfg"
-    }
-
     # --- Output ---
     $outFile = Join-Path $tempDir "load_log.txt"
     $arguments += "/Out", "`"$outFile`""
@@ -1819,6 +1817,52 @@ try {
         Write-Host "[warning] platform reported success, but the log contains $($silentFailures.Count) problem(s):" -ForegroundColor Yellow
         foreach ($f in $silentFailures) { Write-Host "  $f" -ForegroundColor Yellow }
         if ($StrictLog) { $exitCode = 1 }
+    }
+
+    # --- UpdateDB: отдельным запуском ---
+    # /UpdateDBCfg — пакетная команда, как и /LoadConfigFromFiles: в одной командной строке
+    # DESIGNER выполняет только последнюю, остальные молча отбрасывает (см. V8BatchKeys выше).
+    # Поэтому обновление идёт вторым запуском — и с собственной областью расширения:
+    # -Extension/-AllExtensions в командной строке загрузки относится к ней, а обновление
+    # без своей области применяло бы только основную конфигурацию, оставляя расширение
+    # неприменённым в конфигурации базы данных.
+    if ($exitCode -eq 0 -and $UpdateDB) {
+        $updArgs = @("DESIGNER") + $connArgs + @("/UpdateDBCfg")
+        if ($Extension) {
+            $updArgs += "-Extension", "`"$Extension`""
+        } elseif ($AllExtensions) {
+            $updArgs += "-AllExtensions"
+        }
+        $updOutFile = Join-Path $tempDir "update_log.txt"
+        $updArgs += "/Out", "`"$updOutFile`""
+        $updArgs += "/DisableStartupDialogs"
+        $updArgs += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
+
+        $updPlan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $updArgs -Engine $engine -Secure $secure
+        Write-Host "Running: 1cv8.exe $($updPlan.Display)"
+        if ($updPlan.CommandFile) { Write-Host "Command: $($updPlan.Projection)" }
+        try {
+            $__upd = Invoke-PlatformProcess $V8Path $updPlan.Arguments -PreQuoted
+            $updExit = $__upd.ExitCode
+        } finally {
+            Remove-PlatformLaunch $updPlan
+        }
+
+        if ($updExit -eq 0) {
+            Write-Host "Database configuration updated successfully" -ForegroundColor Green
+        } else {
+            Write-Host "Error updating database configuration (code: $updExit)$(Get-ExitAnnotation $updExit)" -ForegroundColor Red
+            $exitCode = $updExit
+        }
+        if (Test-Path $updOutFile) {
+            $updLog = Get-Content $updOutFile -Raw -ErrorAction SilentlyContinue
+            if ($updLog) {
+                Write-Host "--- Update log ---"
+                Write-Host $updLog
+                Write-Host "--- End ---"
+            }
+        }
+        Write-PlatformOutput $__upd.Output
     }
 
     # Расширение могло загрузиться «успешно» и при этом остаться неприменимым — спрашиваем платформу.
