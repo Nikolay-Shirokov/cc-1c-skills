@@ -1513,6 +1513,10 @@ def main():
             exit_code = 0
             if args.UpdateDB:
                 apply_args = ["infobase", "config", "apply", f"--db-path={args.InfoBasePath}", "--force"]
+                # Без --extension apply обновляет только основную конфигурацию — расширение
+                # остаётся неприменённым в конфигурации базы данных.
+                if args.Extension:
+                    apply_args.append(f"--extension={args.Extension}")
                 if args.UserName:
                     apply_args.append(f"--user={args.UserName}")
                 if args.Password:
@@ -1582,10 +1586,6 @@ def main():
         if args.Extension:
             arguments += ["-Extension", f'"{args.Extension}"']
 
-        # --- UpdateDB ---
-        if args.UpdateDB:
-            arguments.append("/UpdateDBCfg")
-
         # --- Output ---
         out_file = os.path.join(temp_dir, "load_log.txt")
         arguments += ["/Out", f'"{out_file}"']
@@ -1642,6 +1642,49 @@ def main():
                 print(f"  {line}")
             if args.StrictLog:
                 exit_code = 1
+
+        # --- UpdateDB: отдельным запуском ---
+        # /UpdateDBCfg — пакетная команда, как и /LoadConfigFromFiles: в одной командной строке
+        # DESIGNER выполняет только последнюю, остальные молча отбрасывает (см. V8_BATCH_KEYS).
+        # Поэтому обновление идёт вторым запуском — и с собственной областью расширения:
+        # -Extension в командной строке загрузки относится к ней, а обновление без своей области
+        # применяло бы только основную конфигурацию, оставляя расширение неприменённым
+        # в конфигурации базы данных.
+        if exit_code == 0 and args.UpdateDB:
+            upd_args = ["DESIGNER"] + conn_args + ["/UpdateDBCfg"]
+            if args.Extension:
+                upd_args += ["-Extension", f'"{args.Extension}"']
+            upd_out_file = os.path.join(temp_dir, "update_log.txt")
+            upd_args += ["/Out", f'"{upd_out_file}"']
+            upd_args.append("/DisableStartupDialogs")
+            upd_args.extend(quote_if_needed(a) for a in extra_args)
+
+            upd_plan = build_platform_launch(v8path, upd_args, engine, secure)
+            print(f"Running: 1cv8.exe {upd_plan['display']}")
+            if upd_plan["command_file"]:
+                print(f"Command: {upd_plan['projection']}")
+            try:
+                upd_result = run_v8(v8path, upd_plan["arguments"])
+            finally:
+                remove_platform_launch(upd_plan)
+            upd_exit = upd_result.returncode
+
+            if upd_exit == 0:
+                print("Database configuration updated successfully")
+            else:
+                print(f"Error updating database configuration (code: {upd_exit}){describe_exit(upd_exit)}")
+                exit_code = upd_exit
+            if os.path.isfile(upd_out_file):
+                try:
+                    with open(upd_out_file, "r", encoding="utf-8-sig") as f:
+                        upd_log = f.read()
+                    if upd_log:
+                        print("--- Update log ---")
+                        print(upd_log)
+                        print("--- End ---")
+                except Exception:
+                    pass
+            print_platform_output(upd_result)
 
         # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
         if (exit_code == 0 and args.Extension
