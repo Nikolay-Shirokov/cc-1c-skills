@@ -1,0 +1,23 @@
+{
+  "name": "Ошибка: -AllExtensions через -AdditionalV8Arguments не протаскивается",
+  "fakePlatform": {
+    "log": ""
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-AdditionalV8Arguments",
+    "/UseHwLicenses+,-AllExtensions"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "-AllExtensions is controlled by the skill",
+      "use -AllExtensions"
+    ],
+    "stdoutNotContains": "Running:"
+  },
+  "noSnapshot": "проверяется отказ до платформы"
+}

@@ -17,7 +17,7 @@
   ],
   "expect": {
     "stdoutContains": [
-      "Database configuration updated successfully",
+      "Extension 'Проба' applied successfully",
       "will not apply it"
     ]
   },

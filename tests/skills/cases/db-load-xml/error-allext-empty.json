@@ -1,0 +1,29 @@
+{
+  "name": "Ошибка: -AllExtensions без подкаталогов расширений",
+  "fakePlatform": {
+    "log": ""
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AllExtensions"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": "-AllExtensions expects one subdirectory per extension",
+    "stdoutNotContains": "Running:"
+  },
+  "noSnapshot": "проверяется отказ до платформы",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/README.txt",
+        "content": "not an extension"
+      }
+    }
+  ]
+}

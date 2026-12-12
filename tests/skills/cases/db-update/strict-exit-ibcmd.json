@@ -1,0 +1,26 @@
+{
+  "name": "ibcmd: -StrictLog поднимает код возврата по apply-check (py-порт)",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["config apply", "--extension=Demo"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "Demo"], "log": "Demo: bad\r\n", "exit": 1 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakeIbcmd}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-Extension",
+    "Demo",
+    "-StrictLog"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "will not apply it",
+      "Demo: bad"
+    ]
+  },
+  "noSnapshot": "проверяется код возврата strict-режима"
+}

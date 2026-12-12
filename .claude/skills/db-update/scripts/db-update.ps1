@@ -1,4 +1,4 @@
-﻿# db-update v1.36 — Update 1C database configuration
+﻿# db-update v1.37 — Update 1C database configuration
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -755,6 +755,7 @@ $script:V8OwnedKeys = @(
     '/UseTemplate', '/AddToList', '/Execute', '/C', '/URL', '/UC',
     '/DumpIB', '/RestoreIB', '/DumpCfg', '/LoadCfg',
     '/DumpConfigToFiles', '/LoadConfigFromFiles', '/UpdateDBCfg',
+    '-Extension', '-AllExtensions',
     '/DumpExternalDataProcessorOrReportToFiles', '/LoadExternalDataProcessorOrReportFromFiles'
 )
 # Пакетные команды платформы. В одной командной строке DESIGNER выполняет ТОЛЬКО ПОСЛЕДНЮЮ,
@@ -771,7 +772,7 @@ $script:V8BatchKeys = @(
 $script:IbcmdOwnedKeys = @(
     '--db-path', '--data', '--out', '--file', '--load', '--restore',
     '--import', '--export', '--apply', '--force', '--create-database',
-    '--user', '--password'
+    '--user', '--password', '--extension'
 )
 $script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N', '/ConfigurationRepositoryN', '/ConfigurationRepositoryP')
 $script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd', '--user')
@@ -1471,11 +1472,125 @@ function Get-ApplyCheckEnabled {
     return $true
 }
 
+function Invoke-UpdateScope {
+    # Один /UpdateDBCfg: основная конфигурация (пустое имя) или одно расширение.
+    param(
+        [string]$Extension,
+        [string[]]$ConnArgs,
+        [string[]]$ExtraArgs,
+        [bool]$Secure,
+        [string]$TempDir,
+        [string]$Dynamic,
+        [bool]$Server,
+        [bool]$WarningsAsErrors,
+        [bool]$NoApplyCheckFlag,
+        [bool]$Strict
+    )
+    $a = @("DESIGNER") + $ConnArgs + @("/UpdateDBCfg")
+    if ($Dynamic) { $a += "-Dynamic$Dynamic" }
+    if ($Server) { $a += "-Server" }
+    if ($WarningsAsErrors) { $a += "-WarningsAsErrors" }
+    if ($Extension) { $a += "-Extension", "`"$Extension`"" }
+    $outFile = Join-Path $TempDir ("update_" + [guid]::NewGuid().ToString('N') + ".txt")
+    $a += "/Out", "`"$outFile`"", "/DisableStartupDialogs"
+    $a += @($ExtraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
+    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $a -Engine '1cv8' -Secure $Secure
+    Write-Host "Running: 1cv8.exe $($plan.Display)"
+    if ($plan.CommandFile) { Write-Host "Command: $($plan.Projection)" }
+    try {
+        $res = Invoke-PlatformProcess $V8Path $plan.Arguments -PreQuoted
+    } finally {
+        Remove-PlatformLaunch $plan
+    }
+    $exitCode = $res.ExitCode
+    if ($exitCode -eq 0) {
+        if ($Extension) { Write-Host "Extension '$Extension' applied successfully" -ForegroundColor Green }
+        else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
+    } else {
+        Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
+    }
+    $logContent = $null
+    if (Test-Path $outFile) {
+        $logContent = Get-Content $outFile -Raw -ErrorAction SilentlyContinue
+        if ($logContent) {
+            Write-Host "--- Log ---"
+            Write-Host $logContent
+            Write-Host "--- End ---"
+        }
+    }
+    Write-PlatformOutput $res.Output
+    $strictFailed = $false
+    $silentFailures = @(Find-SilentRejections $logContent)
+    if ($exitCode -eq 0 -and $silentFailures.Count -gt 0) {
+        Write-Host "[warning] platform reported success, but the log contains $($silentFailures.Count) problem(s):" -ForegroundColor Yellow
+        foreach ($f in $silentFailures) { Write-Host "  $f" -ForegroundColor Yellow }
+        if ($Strict) { $strictFailed = $true }
+    }
+    if ($exitCode -eq 0 -and $Extension -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheckFlag)) {
+        if ((Invoke-ApplyCheckReport $V8Path $ConnArgs $Extension $ExtraArgs -Secure $Secure) -and $Strict) { $strictFailed = $true }
+    }
+    return @{ ExitCode = $exitCode; StrictFailed = $strictFailed }
+}
+
+function Get-AllExtensionNames1cv8 {
+    # Имена расширений базы — Конфигуратором: работает и на серверной базе.
+    param([string[]]$ConnArgs, [string[]]$ExtraArgs, [bool]$Secure, [string]$TempDir)
+    $a = @("DESIGNER") + $ConnArgs + @("/DumpDBCfgList", "-AllExtensions")
+    $outFile = Join-Path $TempDir ("extensions_" + [guid]::NewGuid().ToString('N') + ".txt")
+    $a += "/Out", "`"$outFile`"", "/DisableStartupDialogs"
+    $a += @($ExtraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
+    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $a -Engine '1cv8' -Secure $Secure
+    Write-Host "Running: 1cv8.exe $($plan.Display)"
+    if ($plan.CommandFile) { Write-Host "Command: $($plan.Projection)" }
+    try {
+        $res = Invoke-PlatformProcess $V8Path $plan.Arguments -PreQuoted
+    } finally {
+        Remove-PlatformLaunch $plan
+    }
+    if ($res.ExitCode -ne 0) {
+        Write-Host "Error listing extensions (code: $($res.ExitCode))$(Get-ExitAnnotation $res.ExitCode)" -ForegroundColor Red
+        Write-PlatformOutput $res.Output
+        exit $res.ExitCode
+    }
+    $names = @()
+    if (Test-Path $outFile) {
+        $names = @(Get-Content $outFile -Raw -ErrorAction SilentlyContinue |
+            ForEach-Object { $_ -split "`r?`n" } |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ })
+    }
+    return $names
+}
+
+function Get-AllExtensionNamesIbcmd {
+    # Имена расширений файловой базы — ibcmd extension list.
+    param([string]$InfoBasePath, [string]$UserName, [string]$Password, [string[]]$ExtraArgs)
+    $a = @("infobase", "config", "extension", "list", "--db-path=$InfoBasePath")
+    if ($UserName) { $a += "--user=$UserName" }
+    if ($Password) { $a += "--password=$Password" }
+    $a += $ExtraArgs
+    Write-Host "Running: ibcmd $((Format-ArgsForDisplay $a 'ibcmd') -join ' ')"
+    $res = Invoke-PlatformProcess $V8Path $a
+    if ($res.ExitCode -ne 0) {
+        Write-Host "Error listing extensions (code: $($res.ExitCode))$(Get-ExitAnnotation $res.ExitCode)" -ForegroundColor Red
+        Write-PlatformOutput $res.Output
+        exit $res.ExitCode
+    }
+    $names = @()
+    foreach ($line in ($res.Output -split "`r?`n")) {
+        if ($line -match '^\s*name\s*:\s*"?(.*?)"?\s*$') {
+            $n = $matches[1].Trim()
+            if ($n) { $names += $n }
+        }
+    }
+    return $names
+}
+
 
 $engine = if ((Split-Path $V8Path -Leaf) -match '^ibcmd') { "ibcmd" } else { "1cv8" }
 
 # --- Resolve additional arguments for the selected engine ---
-$argHints = @{ '/F' = '-InfoBasePath'; '/S' = '-InfoBaseServer + -InfoBaseRef'; '/N' = '-UserName'; '/P' = '-Password'; '--db-path' = '-InfoBasePath'; '--user' = '-UserName'; '--password' = '-Password' }
+$argHints = @{ '/F' = '-InfoBasePath'; '/S' = '-InfoBaseServer + -InfoBaseRef'; '/N' = '-UserName'; '/P' = '-Password'; '--db-path' = '-InfoBasePath'; '--user' = '-UserName'; '--password' = '-Password'; '-Extension' = '-Extension <имя>'; '-AllExtensions' = '-AllExtensions'; '--extension' = '-Extension <имя>' }
 $extraArgs = @(Resolve-ExtraArgs $engine $AdditionalV8Arguments $AdditionalIbcmdArguments $argHints)
 
 # --- Validate connection ---
@@ -1503,6 +1618,11 @@ if ($secure -and $engine -ne '1cv8') {
     exit 1
 }
 
+if ($Extension -and $AllExtensions) {
+    Write-Host "Error: -Extension and -AllExtensions are mutually exclusive; pass one" -ForegroundColor Red
+    exit 1
+}
+
 # --- Temp dir ---
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) "db_update_$(Get-Random)"
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
@@ -1510,35 +1630,49 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     if ($engine -eq "ibcmd") {
         # --- ibcmd branch (file infobase only) ---
+        $scopes = @($null)
         if ($AllExtensions) {
-            Write-Host "Error: ibcmd config apply does not support -AllExtensions (use -Extension)" -ForegroundColor Red
-            exit 1
+            $names = @(Get-AllExtensionNamesIbcmd -InfoBasePath $InfoBasePath -UserName $UserName -Password $Password -ExtraArgs $extraArgs)
+            if ($names.Count -eq 0) {
+                Write-Host "No extensions to update"
+                exit 0
+            }
+            $scopes = @($names)
+            Write-Host "Extensions to update: $($names.Count)"
+        } elseif ($Extension) {
+            $scopes = @($Extension)
         }
-        $arguments = @("infobase", "config", "apply", "--db-path=$InfoBasePath", "--force")
-        if ($Dynamic -eq "+") { $arguments += "--dynamic=auto" }
-        elseif ($Dynamic -eq "-") { $arguments += "--dynamic=disable" }
-        if ($Extension) { $arguments += "--extension=$Extension" }
-        if ($UserName) { $arguments += "--user=$UserName" }
-        if ($Password) { $arguments += "--password=$Password" }
-        $arguments += "--data=$tempDir"
-        $arguments += $extraArgs
-        Write-Host "Running: ibcmd $((Format-ArgsForDisplay $arguments $engine) -join ' ')"
-        $__ib = Invoke-PlatformProcess $V8Path $arguments
-        $output = $__ib.Output
-        $exitCode = $__ib.ExitCode
-        if ($exitCode -eq 0) {
-            Write-Host "Database configuration updated successfully" -ForegroundColor Green
-        } else {
-            Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
+        $exitCode = 0
+        $strictFailed = $false
+        foreach ($scope in $scopes) {
+            $arguments = @("infobase", "config", "apply", "--db-path=$InfoBasePath", "--force")
+            if ($Dynamic -eq "+") { $arguments += "--dynamic=auto" }
+            elseif ($Dynamic -eq "-") { $arguments += "--dynamic=disable" }
+            if ($scope) { $arguments += "--extension=$scope" }
+            if ($UserName) { $arguments += "--user=$UserName" }
+            if ($Password) { $arguments += "--password=$Password" }
+            $arguments += "--data=$tempDir"
+            $arguments += $extraArgs
+            Write-Host "Running: ibcmd $((Format-ArgsForDisplay $arguments $engine) -join ' ')"
+            $__ib = Invoke-PlatformProcess $V8Path $arguments
+            $output = $__ib.Output
+            $exitCode = $__ib.ExitCode
+            Write-PlatformOutput $output
+            if ($exitCode -ne 0) {
+                Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
+                break
+            }
+            if ($scope) { Write-Host "Extension '$scope' applied successfully" -ForegroundColor Green }
+            else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
+            # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
+            if ($scope -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
+                $acConn = @("/F", "`"$InfoBasePath`"")
+                if ($UserName) { $acConn += ("/N" + (ConvertTo-QuotedText $UserName)) }
+                if ($Password) { $acConn += ("/P" + (ConvertTo-QuotedText $Password)) }
+                if ((Invoke-ApplyCheckReport $V8Path $acConn $scope @() -Secure $secure) -and $StrictLog) { $strictFailed = $true }
+            }
         }
-        # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
-        if ($exitCode -eq 0 -and ($Extension -or $AllExtensions) -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
-            $acConn = @("/F", "`"$InfoBasePath`"")
-            if ($UserName) { $acConn += ("/N" + (ConvertTo-QuotedText $UserName)) }
-            if ($Password) { $acConn += ("/P" + (ConvertTo-QuotedText $Password)) }
-            if ((Invoke-ApplyCheckReport $V8Path $acConn $Extension @() -Secure $secure) -and $StrictLog) { $exitCode = 1 }
-        }
-        Write-PlatformOutput $output
+        if ($strictFailed -and $exitCode -eq 0) { $exitCode = 1 }
         exit $exitCode
     }
 
@@ -1568,80 +1702,28 @@ try {
     }
     $connArgs += Get-RepositoryArgs $__repo
 
-    $arguments = @("DESIGNER") + $connArgs
-
-    $arguments += "/UpdateDBCfg"
-
-    # --- Options ---
-    if ($Dynamic) {
-        $arguments += "-Dynamic$Dynamic"
-    }
-    if ($Server) {
-        $arguments += "-Server"
-    }
-    if ($WarningsAsErrors) {
-        $arguments += "-WarningsAsErrors"
-    }
-
-    # --- Extensions ---
-    if ($Extension) {
-        $arguments += "-Extension", "`"$Extension`""
-    } elseif ($AllExtensions) {
-        $arguments += "-AllExtensions"
-    }
-
-    # --- Output ---
-    $outFile = Join-Path $tempDir "update_log.txt"
-    $arguments += "/Out", "`"$outFile`""
-    $arguments += "/DisableStartupDialogs"
-    $arguments += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
-
-    # --- Execute ---
-    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $arguments -Engine $engine -Secure $secure
-    Write-Host "Running: 1cv8.exe $($plan.Display)"
-    if ($plan.CommandFile) { Write-Host "Command: $($plan.Projection)" }
-    try {
-        $__v8 = Invoke-PlatformProcess $V8Path $plan.Arguments -PreQuoted
-        $exitCode = $__v8.ExitCode
-    } finally {
-        Remove-PlatformLaunch $plan
-    }
-
-    # --- Result ---
-    if ($exitCode -eq 0) {
-        Write-Host "Database configuration updated successfully" -ForegroundColor Green
-    } else {
-        Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
-    }
-
-    $logContent = $null
-    if (Test-Path $outFile) {
-        $logContent = Get-Content $outFile -Raw -ErrorAction SilentlyContinue
-        if ($logContent) {
-            Write-Host "--- Log ---"
-            Write-Host $logContent
-            Write-Host "--- End ---"
+    $scopes = @($null)
+    if ($AllExtensions) {
+        $names = @(Get-AllExtensionNames1cv8 -ConnArgs $connArgs -ExtraArgs $extraArgs -Secure $secure -TempDir $tempDir)
+        if ($names.Count -eq 0) {
+            Write-Host "No extensions to update"
+            exit 0
         }
+        $scopes = @($names)
+        Write-Host "Extensions to update: $($names.Count)"
+    } elseif ($Extension) {
+        $scopes = @($Extension)
     }
-    Write-PlatformOutput $__v8.Output
-
-    # Причину не называем: строки лога печатаются следом и говорят за себя, а класс проблемы
-    # разный — от отброшенного свойства до нерабочей на этой платформе конфигурации. Подсказку
-    # про -StrictLog не даём: операция уже выполнена, повторять её ради того же текста незачем.
-    $silentFailures = @(Find-SilentRejections $logContent)
-    # Только при успехе: при провале лог уже выведен целиком, а блок повторял бы его строки
-    # под заголовком «reported success» — неправдой рядом с «Error … (code: N)».
-    if ($exitCode -eq 0 -and $silentFailures.Count -gt 0) {
-        Write-Host "[warning] platform reported success, but the log contains $($silentFailures.Count) problem(s):" -ForegroundColor Yellow
-        foreach ($f in $silentFailures) { Write-Host "  $f" -ForegroundColor Yellow }
-        if ($StrictLog) { $exitCode = 1 }
+    $exitCode = 0
+    $strictFailed = $false
+    foreach ($scope in $scopes) {
+        $upd = Invoke-UpdateScope -Extension $scope -ConnArgs $connArgs -ExtraArgs $extraArgs `
+            -Secure $secure -TempDir $tempDir -Dynamic $Dynamic -Server:$Server `
+            -WarningsAsErrors:$WarningsAsErrors -NoApplyCheckFlag:$NoApplyCheck -Strict:$StrictLog
+        if ($upd.ExitCode -ne 0) { $exitCode = $upd.ExitCode; break }
+        if ($upd.StrictFailed) { $strictFailed = $true }
     }
-
-    # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
-    if ($exitCode -eq 0 -and ($Extension -or $AllExtensions) -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
-        if ((Invoke-ApplyCheckReport $V8Path $connArgs $Extension $extraArgs -Secure $secure) -and $StrictLog) { $exitCode = 1 }
-    }
-
+    if ($strictFailed -and $exitCode -eq 0) { $exitCode = 1 }
     exit $exitCode
 
 } finally {

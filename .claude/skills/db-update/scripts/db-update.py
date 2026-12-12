@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-update v1.36 — Update 1C database configuration
+# db-update v1.37 — Update 1C database configuration
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -75,6 +75,7 @@ V8_OWNED_KEYS = [
     "/UseTemplate", "/AddToList", "/Execute", "/C", "/URL", "/UC",
     "/DumpIB", "/RestoreIB", "/DumpCfg", "/LoadCfg",
     "/DumpConfigToFiles", "/LoadConfigFromFiles", "/UpdateDBCfg",
+    "-Extension", "-AllExtensions",
     "/DumpExternalDataProcessorOrReportToFiles", "/LoadExternalDataProcessorOrReportFromFiles",
 ]
 # Пакетные команды платформы. В одной командной строке DESIGNER выполняет ТОЛЬКО ПОСЛЕДНЮЮ,
@@ -91,7 +92,7 @@ V8_BATCH_KEYS = [
 IBCMD_OWNED_KEYS = [
     "--db-path", "--data", "--out", "--file", "--load", "--restore",
     "--import", "--export", "--apply", "--force", "--create-database",
-    "--user", "--password",
+    "--user", "--password", "--extension",
 ]
 V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N", "/ConfigurationRepositoryN", "/ConfigurationRepositoryP"]
 IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd", "--user"]
@@ -972,6 +973,117 @@ def apply_check_enabled(disabled):
     return True
 
 
+def run_update_scope(v8path, conn_args, extension, extra_args, secure, temp_dir,
+                     dynamic, server, warnings_as_errors, no_apply_check, strict):
+    """Один /UpdateDBCfg: основная конфигурация (пустое имя) или одно расширение."""
+    a = ["DESIGNER"] + list(conn_args) + ["/UpdateDBCfg"]
+    if dynamic:
+        a.append(f"-Dynamic{dynamic}")
+    if server:
+        a.append("-Server")
+    if warnings_as_errors:
+        a.append("-WarningsAsErrors")
+    if extension:
+        a += ["-Extension", f'"{extension}"']
+    out_file = os.path.join(temp_dir, "update_" + os.urandom(8).hex() + ".txt")
+    a += ["/Out", f'"{out_file}"', "/DisableStartupDialogs"]
+    a += [quote_if_needed(x) for x in extra_args]
+    plan = build_platform_launch(v8path, a, "1cv8", secure)
+    print(f"Running: 1cv8.exe {plan['display']}")
+    if plan["command_file"]:
+        print(f"Command: {plan['projection']}")
+    try:
+        r = run_v8(v8path, plan["arguments"])
+    finally:
+        remove_platform_launch(plan)
+    exit_code = r.returncode
+    if exit_code == 0:
+        if extension:
+            print(f"Extension '{extension}' applied successfully")
+        else:
+            print("Database configuration updated successfully")
+    else:
+        print(f"Error updating database configuration (code: {exit_code}){describe_exit(exit_code)}")
+    log_content = ""
+    if os.path.isfile(out_file):
+        try:
+            with open(out_file, encoding="utf-8-sig", errors="replace") as f:
+                log_content = f.read()
+            if log_content:
+                print("--- Log ---")
+                print(log_content)
+                print("--- End ---")
+        except Exception:
+            pass
+    print_platform_output(r)
+    strict_failed = False
+    silent = find_silent_rejections(log_content)
+    if exit_code == 0 and silent:
+        print(f"[warning] platform reported success, but the log contains {len(silent)} problem(s):")
+        for line in silent:
+            print(f"  {line}")
+        if strict:
+            strict_failed = True
+    if exit_code == 0 and extension and apply_check_enabled(no_apply_check):
+        if apply_check_report(v8path, conn_args, extension, extra_args, secure=secure) and strict:
+            strict_failed = True
+    return exit_code, strict_failed
+
+
+def get_all_extension_names_1cv8(v8path, conn_args, extra_args, secure, temp_dir):
+    """Имена расширений базы — Конфигуратором: работает и на серверной базе."""
+    a = ["DESIGNER"] + list(conn_args) + ["/DumpDBCfgList", "-AllExtensions"]
+    out_file = os.path.join(temp_dir, "extensions_" + os.urandom(8).hex() + ".txt")
+    a += ["/Out", f'"{out_file}"', "/DisableStartupDialogs"]
+    a += [quote_if_needed(x) for x in extra_args]
+    plan = build_platform_launch(v8path, a, "1cv8", secure)
+    print(f"Running: 1cv8.exe {plan['display']}")
+    if plan["command_file"]:
+        print(f"Command: {plan['projection']}")
+    try:
+        r = run_v8(v8path, plan["arguments"])
+    finally:
+        remove_platform_launch(plan)
+    if r.returncode != 0:
+        print(f"Error listing extensions (code: {r.returncode}){describe_exit(r.returncode)}")
+        print_platform_output(r)
+        sys.exit(r.returncode)
+    names = []
+    if os.path.isfile(out_file):
+        try:
+            with open(out_file, encoding="utf-8-sig", errors="replace") as f:
+                names = [x.strip() for x in f.read().splitlines() if x.strip()]
+        except Exception:
+            names = []
+    return names
+
+
+def get_all_extension_names_ibcmd(v8path, info_path, user, password, extra_args):
+    """Имена расширений файловой базы — ibcmd extension list."""
+    a = ["infobase", "config", "extension", "list", f"--db-path={info_path}"]
+    if user:
+        a.append(f"--user={user}")
+    if password:
+        a.append(f"--password={password}")
+    a.extend(extra_args)
+    print(f"Running: ibcmd {' '.join(format_args_for_display(a, 'ibcmd'))}")
+    r = run_ibcmd([v8path] + a, bool(user))
+    if r.returncode != 0:
+        print(f"Error listing extensions (code: {r.returncode}){describe_exit(r.returncode)}")
+        print_platform_output(r)
+        sys.exit(r.returncode)
+    # ibcmd может писать записи и в stderr; db-cfe-admin читает оба потока.
+    output = (r.stdout or "") + (r.stderr or "")
+    names = []
+    for line in output.splitlines():
+        m = re.match(r'^\s*name\s*:\s*"?(.*?)"?\s*$', line, re.IGNORECASE)
+        if m and m.group(1).strip():
+            names.append(m.group(1).strip())
+    if not names:
+        print_platform_output(r)
+    return names
+
+
 def run_ibcmd(cmd, has_username=False, warn_no_user=True):
     """Run an ibcmd command non-interactively.
 
@@ -1162,6 +1274,9 @@ def main():
         "--db-path": "-InfoBasePath",
         "--user": "-UserName",
         "--password": "-Password",
+        "-Extension": "-Extension <имя>",
+        "-AllExtensions": "-AllExtensions",
+        "--extension": "-Extension <имя>",
     }
     extra_args = resolve_extra_args(engine, v8_extra, ibcmd_extra, arg_hints)
 
@@ -1186,45 +1301,63 @@ def main():
         print("Error: secureCommandLine is supported for 1cv8 only (ibcmd has no parameter-file mode)")
         sys.exit(1)
 
+    if args.Extension and args.AllExtensions:
+        print("Error: -Extension and -AllExtensions are mutually exclusive; pass one")
+        sys.exit(1)
+
     # --- ibcmd branch (file infobase only) ---
     if engine == "ibcmd":
+        scopes = [None]
         if args.AllExtensions:
-            print("Error: ibcmd config apply does not support -AllExtensions (use -Extension)")
-            sys.exit(1)
-        arguments = ["infobase", "config", "apply", f"--db-path={args.InfoBasePath}", "--force"]
-        if args.Dynamic == "+":
-            arguments.append("--dynamic=auto")
-        elif args.Dynamic == "-":
-            arguments.append("--dynamic=disable")
-        if args.Extension:
-            arguments.append(f"--extension={args.Extension}")
+            names = get_all_extension_names_ibcmd(v8path, args.InfoBasePath, args.UserName, args.Password, extra_args)
+            if not names:
+                print("No extensions to update")
+                sys.exit(0)
+            scopes = names
+            print(f"Extensions to update: {len(names)}")
+        elif args.Extension:
+            scopes = [args.Extension]
         ib_data = tempfile.mkdtemp(prefix="ibcmd_data_")
         atexit.register(shutil.rmtree, ib_data, ignore_errors=True)
-        if args.UserName:
-            arguments.append(f"--user={args.UserName}")
-        if args.Password:
-            arguments.append(f"--password={args.Password}")
-        arguments.append(f"--data={ib_data}")
-        arguments.extend(extra_args)
-        print(f"Running: ibcmd {' '.join(format_args_for_display(arguments, engine))}")
-        result = run_ibcmd([v8path] + arguments, bool(args.UserName))
-        if result.returncode == 0:
-            print("Database configuration updated successfully")
-        else:
-            print(f"Error updating database configuration (code: {result.returncode}){describe_exit(result.returncode)}")
-        # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
-        exit_code = result.returncode
-        if (exit_code == 0 and (args.Extension or args.AllExtensions)
-                and apply_check_enabled(args.NoApplyCheck)):
-            ac_conn = ["/F", f'"{args.InfoBasePath}"']
+        exit_code = 0
+        strict_failed = False
+        for scope in scopes:
+            arguments = ["infobase", "config", "apply", f"--db-path={args.InfoBasePath}", "--force"]
+            if args.Dynamic == "+":
+                arguments.append("--dynamic=auto")
+            elif args.Dynamic == "-":
+                arguments.append("--dynamic=disable")
+            if scope:
+                arguments.append(f"--extension={scope}")
             if args.UserName:
-                ac_conn.append('/N' + quote_text(args.UserName))
+                arguments.append(f"--user={args.UserName}")
             if args.Password:
-                ac_conn.append('/P' + quote_text(args.Password))
-            if apply_check_report(v8path, ac_conn, args.Extension, [], secure=secure) and args.StrictLog:
-                exit_code = 1
-
-        sys.exit(result.returncode)
+                arguments.append(f"--password={args.Password}")
+            arguments.append(f"--data={ib_data}")
+            arguments.extend(extra_args)
+            print(f"Running: ibcmd {' '.join(format_args_for_display(arguments, engine))}")
+            result = run_ibcmd([v8path] + arguments, bool(args.UserName))
+            print_platform_output(result)
+            exit_code = result.returncode
+            if exit_code != 0:
+                print(f"Error updating database configuration (code: {exit_code}){describe_exit(exit_code)}")
+                break
+            if scope:
+                print(f"Extension '{scope}' applied successfully")
+            else:
+                print("Database configuration updated successfully")
+            # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
+            if scope and apply_check_enabled(args.NoApplyCheck):
+                ac_conn = ["/F", f'"{args.InfoBasePath}"']
+                if args.UserName:
+                    ac_conn.append('/N' + quote_text(args.UserName))
+                if args.Password:
+                    ac_conn.append('/P' + quote_text(args.Password))
+                if apply_check_report(v8path, ac_conn, scope, [], secure=secure) and args.StrictLog:
+                    strict_failed = True
+        if strict_failed and exit_code == 0:
+            exit_code = 1
+        sys.exit(exit_code)
 
     # --- Temp dir ---
     temp_dir = os.path.join(tempfile.gettempdir(), f"db_update_{random.randint(0, 999999)}")
@@ -1256,83 +1389,28 @@ def main():
             sys.exit(1)
         conn_args.extend(repository_args(repo))
 
-        arguments = ["DESIGNER"] + conn_args
-
-        arguments.append("/UpdateDBCfg")
-
-        # --- Options ---
-        if args.Dynamic:
-            arguments.append(f"-Dynamic{args.Dynamic}")
-        if args.Server:
-            arguments.append("-Server")
-        if args.WarningsAsErrors:
-            arguments.append("-WarningsAsErrors")
-
-        # --- Extensions ---
-        if args.Extension:
-            arguments.extend(["-Extension", f'"{args.Extension}"'])
-        elif args.AllExtensions:
-            arguments.append("-AllExtensions")
-
-        # --- Output ---
-        out_file = os.path.join(temp_dir, "update_log.txt")
-        arguments.extend(["/Out", f'"{out_file}"'])
-        arguments.append("/DisableStartupDialogs")
-        arguments.extend(quote_if_needed(a) for a in extra_args)
-
-        # --- Execute ---
-        plan = build_platform_launch(v8path, arguments, engine, secure)
-        print(f"Running: 1cv8.exe {plan['display']}")
-        if plan["command_file"]:
-            print(f"Command: {plan['projection']}")
-        try:
-            result = run_v8(v8path, plan["arguments"])
-        finally:
-            remove_platform_launch(plan)
-        exit_code = result.returncode
-
-        # --- Result ---
-        if exit_code == 0:
-            print("Database configuration updated successfully")
-        else:
-            print(f"Error updating database configuration (code: {exit_code}){describe_exit(exit_code)}")
-
-        log_content = ""
-        if os.path.isfile(out_file):
-            try:
-                with open(out_file, "r", encoding="utf-8-sig") as f:
-                    log_content = f.read()
-                if log_content:
-                    print("--- Log ---")
-                    print(log_content)
-                    print("--- End ---")
-            except Exception:
-                pass
-
-        print_platform_output(result)
-
-        # Причину не называем: строки лога печатаются следом и говорят за себя, а класс проблемы
-        # разный — от отброшенного свойства до нерабочей на этой платформе конфигурации. Подсказку
-        # про -StrictLog не даём: операция уже выполнена, повторять её ради того же текста незачем.
-        silent_failures = find_silent_rejections(log_content)
-        # Только при успехе: при провале лог уже выведен целиком, а блок повторял бы его строки
-        # под заголовком «reported success» — неправдой рядом с «Error … (code: N)».
-        if exit_code == 0 and silent_failures:
-            print(
-                f"[warning] platform reported success, but the log contains "
-                f"{len(silent_failures)} problem(s):"
-            )
-            for line in silent_failures:
-                print(f"  {line}")
-            if args.StrictLog:
-                exit_code = 1
-
-        # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
-        if (exit_code == 0 and (args.Extension or args.AllExtensions)
-                and apply_check_enabled(args.NoApplyCheck)):
-            if apply_check_report(v8path, conn_args, args.Extension, extra_args, secure=secure) and args.StrictLog:
-                exit_code = 1
-
+        scopes = [None]
+        if args.AllExtensions:
+            names = get_all_extension_names_1cv8(v8path, conn_args, extra_args, secure, temp_dir)
+            if not names:
+                print("No extensions to update")
+                sys.exit(0)
+            scopes = names
+            print(f"Extensions to update: {len(names)}")
+        elif args.Extension:
+            scopes = [args.Extension]
+        exit_code = 0
+        strict_failed = False
+        for scope in scopes:
+            exit_code, failed = run_update_scope(
+                v8path, conn_args, scope, extra_args, secure, temp_dir,
+                args.Dynamic, args.Server, args.WarningsAsErrors, args.NoApplyCheck, args.StrictLog)
+            if exit_code != 0:
+                break
+            if failed:
+                strict_failed = True
+        if strict_failed and exit_code == 0:
+            exit_code = 1
         sys.exit(exit_code)
 
     finally:

@@ -335,9 +335,11 @@ function cleanupWorkspace(ws) {
 // выбор платформы пришлось бы писать двумя копиями под osOnly.
 function substPlaceholders(s, workDir) {
   const fakePath = join(workDir, process.platform === 'win32' ? 'fake.cmd' : 'fake.sh');
+  const fakeIbcmd = join(workDir, process.platform === 'win32' ? 'ibcmd.cmd' : 'ibcmd.sh');
   const pathSep = process.platform === 'win32' ? '\\' : '/';
   return s.replaceAll('{workDir}', workDir).replaceAll('{pathSep}', pathSep)
-    .replaceAll('{fakePlatform}', fakePath).replaceAll('{repoRoot}', REPO_ROOT)
+    .replaceAll('{fakePlatform}', fakePath).replaceAll('{fakeIbcmd}', fakeIbcmd)
+    .replaceAll('{repoRoot}', REPO_ROOT)
     .replaceAll('{node}', process.execPath);
 }
 
@@ -522,6 +524,25 @@ if (LINGER > 0) {
   spawn(process.execPath, ['-e', 'setTimeout(()=>{},' + (LINGER * 1000) + ')'],
         { detached: true, stdio: 'inherit' }).unref();
 }
+// spec.commands: правила по составу argv — для кейсов с несколькими запусками
+// (загрузка + отдельный UpdateDBCfg, по одному расширению).
+const rulesFile = join(SELF, 'rules.json');
+if (existsSync(rulesFile)) {
+  let rules = [];
+  try { rules = JSON.parse(readFileSync(rulesFile, 'utf8')); } catch (e) { rules = []; }
+  const joined = args.join(' ');
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    const req = Array.isArray(r.require) ? r.require : (r.require ? [r.require] : []);
+    const forb = Array.isArray(r.forbid) ? r.forbid : (r.forbid ? [r.forbid] : []);
+    if (req.every(x => joined.includes(x)) && forb.every(x => !joined.includes(x))) {
+      if (r.stdout) console.log(r.stdout);
+      const lf = join(SELF, 'rule_log_' + i + '.txt');
+      if (out && existsSync(lf)) copyFileSync(lf, out);
+      process.exit(Number.isInteger(r.exit) ? r.exit : EXITCODE);
+    }
+  }
+}
 // /Out может отсутствовать (например, при создании стаб-базы): старый фейк копировал
 // в пустое имя, получал ошибку copy и всё равно возвращал код — сохраняем эту терпимость.
 if (kind === 'check' && existsSync(join(SELF, 'log_check.txt'))) {
@@ -556,10 +577,32 @@ function writeFakePlatform(workDir, spec) {
     .replaceAll('@@ECHO@@', spec.echoArgs ? 'true' : 'false')
     .replaceAll('@@ENC@@', enc);
   writeFileSync(join(workDir, 'fake-platform.mjs'), helper, 'utf8');
+  // Правила по составу argv + логи: несколько запусков в одном кейсе.
+  // Дополнительные имена (ibcmd/1cv8) пишем только для таких кейсов, чтобы не
+  // добавлять файлы в workDir снапшотных кейсов со старым fakePlatform.
+  const rules = Array.isArray(spec.commands) ? spec.commands : null;
+  if (rules) {
+    writeFileSync(join(workDir, 'rules.json'), JSON.stringify(rules, null, 2), 'utf8');
+    rules.forEach((r, i) => writeFileSync(join(workDir, `rule_log_${i}.txt`), r.log ?? '', 'utf8'));
+  }
   const exe = join(workDir, isWin ? 'fake.cmd' : 'fake.sh');
   writeFileSync(exe, fakeWrapper(isWin), 'utf8');
+  let ibcmdExe = null;
+  let v8Exe = null;
+  if (rules) {
+    // Второе имя для ibcmd-ветки: движок выбирается по имени exe, не по содержимому.
+    ibcmdExe = join(workDir, isWin ? 'ibcmd.cmd' : 'ibcmd.sh');
+    writeFileSync(ibcmdExe, fakeWrapper(isWin), 'utf8');
+    // Соседний 1cv8 нужен навыку для apply-check из ibcmd-ветки.
+    v8Exe = join(workDir, isWin ? '1cv8.cmd' : '1cv8.sh');
+    writeFileSync(v8Exe, fakeWrapper(isWin), 'utf8');
+  }
   // Бит исполнения: на *nix навык запускает платформу через exec, без +x фейк не стартует.
-  if (!isWin) chmodSync(exe, 0o755);
+  if (!isWin) {
+    chmodSync(exe, 0o755);
+    if (ibcmdExe) chmodSync(ibcmdExe, 0o755);
+    if (v8Exe) chmodSync(v8Exe, 0o755);
+  }
   // Лог пишется как есть — вместе с BOM и CRLF, если кейс их объявил: /Out платформы
   // выглядит именно так, и разбор должен проверяться на настоящей форме.
   writeFileSync(join(workDir, 'log.txt'), spec.log ?? '', 'utf8');

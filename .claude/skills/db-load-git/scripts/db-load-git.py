@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-load-git v1.44 — Load Git changes into 1C database
+# db-load-git v1.45 — Load Git changes into 1C database
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -75,6 +75,7 @@ V8_OWNED_KEYS = [
     "/UseTemplate", "/AddToList", "/Execute", "/C", "/URL", "/UC",
     "/DumpIB", "/RestoreIB", "/DumpCfg", "/LoadCfg",
     "/DumpConfigToFiles", "/LoadConfigFromFiles", "/UpdateDBCfg",
+    "-Extension", "-AllExtensions",
     "/DumpExternalDataProcessorOrReportToFiles", "/LoadExternalDataProcessorOrReportFromFiles",
 ]
 # Пакетные команды платформы. В одной командной строке DESIGNER выполняет ТОЛЬКО ПОСЛЕДНЮЮ,
@@ -91,7 +92,7 @@ V8_BATCH_KEYS = [
 IBCMD_OWNED_KEYS = [
     "--db-path", "--data", "--out", "--file", "--load", "--restore",
     "--import", "--export", "--apply", "--force", "--create-database",
-    "--user", "--password",
+    "--user", "--password", "--extension",
 ]
 V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N", "/ConfigurationRepositoryN", "/ConfigurationRepositoryP"]
 IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd", "--user"]
@@ -1008,6 +1009,36 @@ def apply_check_enabled(disabled):
     return True
 
 
+def run_update_scope(v8path, conn_args, extension, extra_args, secure, temp_dir):
+    """Отдельный /UpdateDBCfg: своя область расширения, свой /Out, свой /@-файл."""
+    a = ["DESIGNER"] + list(conn_args) + ["/UpdateDBCfg"]
+    if extension:
+        a += ["-Extension", f'"{extension}"']
+    out_file = os.path.join(temp_dir, "update_" + os.urandom(8).hex() + ".txt")
+    a += ["/Out", f'"{out_file}"', "/DisableStartupDialogs"]
+    a += [quote_if_needed(x) for x in extra_args]
+    plan = build_platform_launch(v8path, a, "1cv8", secure)
+    print(f"Running: 1cv8.exe {plan['display']}")
+    if plan["command_file"]:
+        print(f"Command: {plan['projection']}")
+    try:
+        r = run_v8(v8path, plan["arguments"])
+    finally:
+        remove_platform_launch(plan)
+    if os.path.isfile(out_file):
+        try:
+            with open(out_file, encoding="utf-8-sig", errors="replace") as f:
+                log = f.read()
+            if log:
+                print("--- Update log ---")
+                print(log)
+                print("--- End ---")
+        except Exception:
+            pass
+    print_platform_output(r)
+    return r.returncode
+
+
 def run_ibcmd(cmd, has_username=False, warn_no_user=True):
     """Run an ibcmd command non-interactively.
 
@@ -1336,6 +1367,9 @@ def main():
         "--db-path": "-InfoBasePath",
         "--user": "-UserName",
         "--password": "-Password",
+        "-Extension": "-Extension <имя>",
+        "-AllExtensions": "-Extension <имя>",
+        "--extension": "-Extension <имя>",
     }
     extra_args = resolve_extra_args(engine, v8_extra, ibcmd_extra, arg_hints)
 
@@ -1349,11 +1383,10 @@ def main():
         print("Error: -CommitRange required for Source=Commit")
         sys.exit(1)
 
-    # --- -AllExtensions: загрузка частями идёт по одному расширению ---
-    # Конфигуратор сочетание -AllExtensions с -listFile отвергает сам, ibcmd его не поддерживает.
+    # --- -AllExtensions: навык грузит изменения частично, по одному расширению ---
     if args.AllExtensions:
-        print("Error: -AllExtensions cannot be combined with a partial load")
-        print("  Загружайте расширения по одному: -Extension <имя>, -ConfigDir — каталог этого расширения.")
+        print("Error: db-load-git does not support -AllExtensions; use -Extension <name>")
+        print("  Загружайте расширения по одному: -Extension <имя>.")
         sys.exit(1)
 
     # --- Check git ---
@@ -1513,6 +1546,8 @@ def main():
             exit_code = 0
             if args.UpdateDB:
                 apply_args = ["infobase", "config", "apply", f"--db-path={args.InfoBasePath}", "--force"]
+                if args.Extension:
+                    apply_args.append(f"--extension={args.Extension}")
                 if args.UserName:
                     apply_args.append(f"--user={args.UserName}")
                 if args.Password:
@@ -1583,7 +1618,9 @@ def main():
             arguments += ["-Extension", f'"{args.Extension}"']
 
         # --- UpdateDB ---
-        if args.UpdateDB:
+        # Для расширения обновление идёт отдельным запуском: -Extension в строке загрузки
+        # относится к загрузке, а не к обновлению.
+        if args.UpdateDB and not args.Extension:
             arguments.append("/UpdateDBCfg")
 
         # --- Output ---
@@ -1642,6 +1679,16 @@ def main():
                 print(f"  {line}")
             if args.StrictLog:
                 exit_code = 1
+
+        # --- UpdateDB для расширения: отдельным запуском ---
+        if exit_code == 0 and args.UpdateDB and args.Extension:
+            print(f"Updating extension '{args.Extension}'...")
+            upd_exit = run_update_scope(v8path, conn_args, args.Extension, extra_args, secure, temp_dir)
+            if upd_exit != 0:
+                print(f"Error updating extension '{args.Extension}' (code: {upd_exit}){describe_exit(upd_exit)}")
+                exit_code = upd_exit
+            else:
+                print(f"Extension '{args.Extension}' applied successfully")
 
         # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
         if (exit_code == 0 and args.Extension

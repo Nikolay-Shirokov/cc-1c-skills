@@ -1,0 +1,31 @@
+{
+  "name": "Ошибка: -Extension и -AllExtensions вместе неоднозначны",
+  "fakePlatform": {
+    "log": ""
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-Extension",
+    "Demo",
+    "-AllExtensions"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": "-Extension and -AllExtensions are mutually exclusive",
+    "stdoutNotContains": "Running:"
+  },
+  "noSnapshot": "проверяется отказ до платформы",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ]
+}

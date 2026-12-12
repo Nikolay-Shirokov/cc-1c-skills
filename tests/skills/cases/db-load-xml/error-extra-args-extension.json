@@ -1,0 +1,33 @@
+{
+  "name": "Ошибка: -Extension через -AdditionalV8Arguments не протаскивается",
+  "fakePlatform": {
+    "log": ""
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AdditionalV8Arguments",
+    "-Extension,Other"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "-Extension is controlled by the skill",
+      "use -Extension <имя>"
+    ],
+    "stdoutNotContains": "Running:"
+  },
+  "noSnapshot": "проверяется отказ до платформы",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ]
+}
