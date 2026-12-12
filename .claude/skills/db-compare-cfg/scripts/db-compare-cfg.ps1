@@ -282,6 +282,10 @@ try {
 
     $Project = Read-Project
     $Database = Find-ProjectDatabase $Project $ProjectFile
+    if ($Database) {
+        if (-not $UserName -and $Database.user) { $UserName = [string]$Database.user }
+        if (-not $Password -and $Database.password) { $Password = [string]$Database.password }
+    }
     if ($UserName -like 'secret://*') { Fail '-UserName must be a literal login; secret references are supported only for -Password' }
     $Password = Resolve-Password $Password
     $V8Path = Resolve-V8Path $V8Path $Project $Database

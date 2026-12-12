@@ -337,6 +337,11 @@ def main():
                 raise ValueError(f"AdditionalV8Arguments cannot override a parameter owned by the skill: {token}")
 
         db = resolve_database(project, project_path, args)
+        if db is not None:
+            if not args.UserName:
+                args.UserName = db.get("user") or ""
+            if not args.Password:
+                args.Password = db.get("password") or ""
         exe = resolve_platform(args.V8Path, project, db)
         secure = secure_enabled(project, db)
         if args.UserName.startswith("secret://"):
