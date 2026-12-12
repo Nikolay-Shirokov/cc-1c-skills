@@ -581,6 +581,14 @@ const FAMILIES = [
       { id: 'base', authority: 'db-load-xml', consumers: ['db-load-cf', 'db-load-git', 'db-update'] },
     ],
   },
+  // ─── Отдельный /UpdateDBCfg с областью расширения ─────────────────────────
+  // Загрузка расширения и применение к БД — разные запуски; копия живёт в db-load-xml
+  // и db-load-git. У db-update свой helper шире (Dynamic/Server/WarningsAsErrors и
+  // strict-флаг), поэтому он назван иначе и в эту семью не входит.
+  {
+    name: 'db-load: update scope', py: 'run_update_scope', ps1: 'Invoke-UpdateRun',
+    variants: [{ id: 'base', authority: 'db-load-xml', consumers: ['db-load-git'] }],
+  },
   // Дополнительные аргументы: и владение ключами, и запрет пакетных команд. Разъехавшиеся копии
   // означали бы, что один навык отбивает команду, отменяющую его же операцию, а соседний — нет.
   {

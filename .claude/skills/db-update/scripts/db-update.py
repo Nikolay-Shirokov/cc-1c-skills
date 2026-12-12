@@ -973,7 +973,7 @@ def apply_check_enabled(disabled):
     return True
 
 
-def run_update_scope(v8path, conn_args, extension, extra_args, secure, temp_dir,
+def run_update_scope_with_options(v8path, conn_args, extension, extra_args, secure, temp_dir,
                      dynamic, server, warnings_as_errors, no_apply_check, strict):
     """Один /UpdateDBCfg: основная конфигурация (пустое имя) или одно расширение."""
     a = ["DESIGNER"] + list(conn_args) + ["/UpdateDBCfg"]
@@ -1402,7 +1402,7 @@ def main():
         exit_code = 0
         strict_failed = False
         for scope in scopes:
-            exit_code, failed = run_update_scope(
+            exit_code, failed = run_update_scope_with_options(
                 v8path, conn_args, scope, extra_args, secure, temp_dir,
                 args.Dynamic, args.Server, args.WarningsAsErrors, args.NoApplyCheck, args.StrictLog)
             if exit_code != 0:
