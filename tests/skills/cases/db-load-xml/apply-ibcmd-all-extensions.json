@@ -28,8 +28,8 @@
       "Loading extension 'ExtB' (2/2)...",
       "Updating extension 'ExtA' (1/2)...",
       "Updating extension 'ExtB' (2/2)...",
-      "Extension 'ExtA' applied successfully",
-      "Extension 'ExtB' applied successfully"
+      "Extension 'ExtA' updated successfully",
+      "Extension 'ExtB' updated successfully"
     ],
     "stdoutNotContains": "import all-extensions"
   },

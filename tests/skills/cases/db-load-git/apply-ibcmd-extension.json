@@ -25,7 +25,7 @@
   "expect": {
     "stdoutContains": [
       "--extension=Demo",
-      "Database configuration updated successfully"
+      "Extension 'Demo' updated successfully"
     ]
   },
   "noSnapshot": "проверяется вызов платформы",

@@ -1577,7 +1577,7 @@ function Invoke-ApplyCheckReport {
         return $false
     }
     if ($ac.ExitCode -ne 0 -or $ac.Lines.Count -gt 0) {
-        Write-Host "[warning] the extension is loaded, but the platform will not apply it:" -ForegroundColor Yellow
+        Write-Host "[warning] applicability check reports problems; the platform will not apply it:" -ForegroundColor Yellow
         foreach ($l in $ac.Lines) { Write-Host "  $l" -ForegroundColor Yellow }
         return $true
     }
@@ -1883,7 +1883,8 @@ try {
             $applyOut = $__ib.Output
             $exitCode = $__ib.ExitCode
             if ($exitCode -eq 0) {
-                Write-Host "Database configuration updated successfully" -ForegroundColor Green
+                if ($Extension) { Write-Host "Extension '$Extension' updated successfully" -ForegroundColor Green }
+                else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
             } else {
                 Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
             }
@@ -2009,7 +2010,7 @@ try {
             Write-Host "Error updating extension '$Extension' (code: $updExit)$(Get-ExitAnnotation $updExit)" -ForegroundColor Red
             $exitCode = $updExit
         } else {
-            Write-Host "Extension '$Extension' applied successfully" -ForegroundColor Green
+            Write-Host "Extension '$Extension' updated successfully" -ForegroundColor Green
         }
     }
 

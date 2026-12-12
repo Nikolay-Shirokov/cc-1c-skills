@@ -19,7 +19,8 @@
   "expect": {
     "stdoutContains": [
       "will not apply it",
-      "Demo: bad"
+      "Demo: bad",
+      "[strict] applicability warnings were found"
     ]
   },
   "noSnapshot": "проверяется код возврата strict-режима"

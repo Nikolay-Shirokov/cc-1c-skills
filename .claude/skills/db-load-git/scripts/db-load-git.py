@@ -986,7 +986,7 @@ def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
     if ac["exit"] != 0 or ac["lines"]:
-        print("[warning] the extension is loaded, but the platform will not apply it:")
+        print("[warning] applicability check reports problems; the platform will not apply it:")
         for line in ac["lines"]:
             print(f"  {line}")
         return True
@@ -1558,7 +1558,10 @@ def main():
                 ar = run_ibcmd([v8path] + apply_args, bool(args.UserName))
                 exit_code = ar.returncode
                 if exit_code == 0:
-                    print("Database configuration updated successfully")
+                    if args.Extension:
+                        print(f"Extension '{args.Extension}' updated successfully")
+                    else:
+                        print("Database configuration updated successfully")
                 else:
                     print(f"Error updating database configuration (code: {exit_code}){describe_exit(exit_code)}")
                 print_platform_output(ar)
@@ -1688,7 +1691,7 @@ def main():
                 print(f"Error updating extension '{args.Extension}' (code: {upd_exit}){describe_exit(upd_exit)}")
                 exit_code = upd_exit
             else:
-                print(f"Extension '{args.Extension}' applied successfully")
+                print(f"Extension '{args.Extension}' updated successfully")
 
         # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
         if (exit_code == 0 and args.Extension

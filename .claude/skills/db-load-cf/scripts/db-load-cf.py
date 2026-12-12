@@ -600,7 +600,7 @@ def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
     if ac["exit"] != 0 or ac["lines"]:
-        print("[warning] the extension is loaded, but the platform will not apply it:")
+        print("[warning] applicability check reports problems; the platform will not apply it:")
         for line in ac["lines"]:
             print(f"  {line}")
         return True

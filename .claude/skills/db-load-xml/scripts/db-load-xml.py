@@ -998,7 +998,7 @@ def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
     if ac["exit"] != 0 or ac["lines"]:
-        print("[warning] the extension is loaded, but the platform will not apply it:")
+        print("[warning] applicability check reports problems; the platform will not apply it:")
         for line in ac["lines"]:
             print(f"  {line}")
         return True
@@ -1416,7 +1416,7 @@ def main():
                     if ar.returncode != 0:
                         print(f"Error updating extension '{src['name']}' (code: {ar.returncode}){describe_exit(ar.returncode)}")
                         sys.exit(ar.returncode)
-                    print(f"Extension '{src['name']}' applied successfully")
+                    print(f"Extension '{src['name']}' updated successfully")
                     if apply_check_enabled(args.NoApplyCheck):
                         ac_conn = ["/F", f'"{args.InfoBasePath}"']
                         if args.UserName:
@@ -1436,6 +1436,7 @@ def main():
                     if apply_check_report(v8path, ac_conn, src["name"], [], secure=secure) and args.StrictLog:
                         strict_apply_failed = True
             if strict_apply_failed and exit_code == 0:
+                print("[strict] applicability warnings were found; the exit code is 1")
                 exit_code = 1
             sys.exit(exit_code)
         elif args.Mode == "Partial":
@@ -1492,7 +1493,10 @@ def main():
             ar = run_ibcmd([v8path] + apply_args, bool(args.UserName))
             exit_code = ar.returncode
             if exit_code == 0:
-                print("Database configuration updated successfully")
+                if args.Extension:
+                    print(f"Extension '{args.Extension}' updated successfully")
+                else:
+                    print("Database configuration updated successfully")
             else:
                 print(f"Error updating database configuration (code: {exit_code}){describe_exit(exit_code)}")
             print_platform_output(ar)
@@ -1675,13 +1679,14 @@ def main():
                     print(f"Error updating extension '{scope}' (code: {upd_exit}){describe_exit(upd_exit)}")
                     exit_code = upd_exit
                     break
-                print(f"Extension '{scope}' applied successfully")
+                print(f"Extension '{scope}' updated successfully")
                 if apply_check_enabled(args.NoApplyCheck):
                     update_checked = True
                     # Strict-предупреждение не обрывает остальные расширения.
                     if apply_check_report(v8path, conn_args, scope, extra_args, secure=secure) and args.StrictLog:
                         strict_apply_failed = True
             if strict_apply_failed and exit_code == 0:
+                print("[strict] applicability warnings were found; the exit code is 1")
                 exit_code = 1
 
         # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
@@ -1696,6 +1701,7 @@ def main():
                 if apply_check_report(v8path, conn_args, args.Extension, extra_args, secure=secure) and args.StrictLog:
                     strict_apply_failed = True
             if strict_apply_failed:
+                print("[strict] applicability warnings were found; the exit code is 1")
                 exit_code = 1
 
         sys.exit(exit_code)

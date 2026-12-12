@@ -1,0 +1,51 @@
+{
+  "name": "ibcmd: strict-предупреждение не обрывает обновление остальных расширений",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["all-extensions"], "exit": 23 },
+      { "require": ["config import", "--extension=ExtA"], "log": "" },
+      { "require": ["config import", "--extension=ExtB"], "log": "" },
+      { "require": ["config import"], "exit": 23 },
+      { "require": ["config apply", "--extension=ExtA"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtA"], "log": "ExtA: bad\r\n", "exit": 1 },
+      { "require": ["config apply", "--extension=ExtB"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtB"], "log": "" },
+      { "require": ["config apply"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakeIbcmd}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AllExtensions",
+    "-UpdateDB",
+    "-StrictLog"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "Extension 'ExtA' updated successfully",
+      "Extension 'ExtB' updated successfully",
+      "ExtA: bad",
+      "[strict] applicability warnings were found"
+    ]
+  },
+  "noSnapshot": "проверяется продолжение цикла после strict",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/ExtA/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtA</Name></Properties></Configuration></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/ExtB/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtB</Name></Properties></Configuration></MetaDataObject>"
+      }
+    }
+  ]
+}

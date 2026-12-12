@@ -950,7 +950,7 @@ def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
     if ac["exit"] != 0 or ac["lines"]:
-        print("[warning] the extension is loaded, but the platform will not apply it:")
+        print("[warning] applicability check reports problems; the platform will not apply it:")
         for line in ac["lines"]:
             print(f"  {line}")
         return True
@@ -999,7 +999,7 @@ def run_update_scope_with_options(v8path, conn_args, extension, extra_args, secu
     exit_code = r.returncode
     if exit_code == 0:
         if extension:
-            print(f"Extension '{extension}' applied successfully")
+            print(f"Extension '{extension}' updated successfully")
         else:
             print("Database configuration updated successfully")
     else:
@@ -1343,7 +1343,7 @@ def main():
                 print(f"Error updating database configuration (code: {exit_code}){describe_exit(exit_code)}")
                 break
             if scope:
-                print(f"Extension '{scope}' applied successfully")
+                print(f"Extension '{scope}' updated successfully")
             else:
                 print("Database configuration updated successfully")
             # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
@@ -1356,6 +1356,7 @@ def main():
                 if apply_check_report(v8path, ac_conn, scope, [], secure=secure) and args.StrictLog:
                     strict_failed = True
         if strict_failed and exit_code == 0:
+            print("[strict] applicability warnings were found; the exit code is 1")
             exit_code = 1
         sys.exit(exit_code)
 
@@ -1410,6 +1411,7 @@ def main():
             if failed:
                 strict_failed = True
         if strict_failed and exit_code == 0:
+            print("[strict] applicability warnings were found; the exit code is 1")
             exit_code = 1
         sys.exit(exit_code)
 

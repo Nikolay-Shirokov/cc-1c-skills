@@ -23,7 +23,7 @@
     "-StrictLog"
   ],
   "expect": {
-    "stdoutContains": "Extension 'Demo' applied successfully",
+    "stdoutContains": "Extension 'Demo' updated successfully",
     "stdoutNotContains": "will not apply"
   },
   "noSnapshot": "проверяется запуск apply-check с -Extension",

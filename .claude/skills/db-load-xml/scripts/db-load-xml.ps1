@@ -1518,7 +1518,7 @@ function Invoke-ApplyCheckReport {
         return $false
     }
     if ($ac.ExitCode -ne 0 -or $ac.Lines.Count -gt 0) {
-        Write-Host "[warning] the extension is loaded, but the platform will not apply it:" -ForegroundColor Yellow
+        Write-Host "[warning] applicability check reports problems; the platform will not apply it:" -ForegroundColor Yellow
         foreach ($l in $ac.Lines) { Write-Host "  $l" -ForegroundColor Yellow }
         return $true
     }
@@ -1741,7 +1741,7 @@ try {
                         Write-Host "Error updating extension '$($src.Name)' (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
                         exit $exitCode
                     }
-                    Write-Host "Extension '$($src.Name)' applied successfully" -ForegroundColor Green
+                    Write-Host "Extension '$($src.Name)' updated successfully" -ForegroundColor Green
                     if (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck) {
                         $acConn = @("/F", "`"$InfoBasePath`"")
                         if ($UserName) { $acConn += ("/N" + (ConvertTo-QuotedText $UserName)) }
@@ -1762,7 +1762,10 @@ try {
                     }
                 }
             }
-            if ($strictApplyFailed -and $exitCode -eq 0) { $exitCode = 1 }
+            if ($strictApplyFailed -and $exitCode -eq 0) {
+                Write-Host "[strict] applicability warnings were found; the exit code is 1" -ForegroundColor Yellow
+                $exitCode = 1
+            }
             exit $exitCode
         } elseif ($Mode -eq "Partial") {
             # partial: import specific files (relative to ConfigDir)
@@ -1817,7 +1820,8 @@ try {
             $applyOut = $__ib.Output
             $exitCode = $__ib.ExitCode
             if ($exitCode -eq 0) {
-                Write-Host "Database configuration updated successfully" -ForegroundColor Green
+                if ($Extension) { Write-Host "Extension '$Extension' updated successfully" -ForegroundColor Green }
+                else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
             } else {
                 Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
             }
@@ -1993,7 +1997,7 @@ try {
                 $exitCode = $updExit
                 break
             }
-            Write-Host "Extension '$scope' applied successfully" -ForegroundColor Green
+            Write-Host "Extension '$scope' updated successfully" -ForegroundColor Green
             if (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck) {
                 $updateChecked = $true
                 # Предупреждение strict не обрывает остальные расширения: сначала применяем всё,
@@ -2003,7 +2007,10 @@ try {
                 }
             }
         }
-        if ($strictApplyFailed -and $exitCode -eq 0) { $exitCode = 1 }
+        if ($strictApplyFailed -and $exitCode -eq 0) {
+            Write-Host "[strict] applicability warnings were found; the exit code is 1" -ForegroundColor Yellow
+            $exitCode = 1
+        }
     }
 
     # Расширение могло загрузиться «успешно» и при этом остаться неприменимым — спрашиваем платформу.
@@ -2016,7 +2023,10 @@ try {
         } elseif ($Extension) {
             if ((Invoke-ApplyCheckReport $V8Path $connArgs $Extension $extraArgs -Secure $secure) -and $StrictLog) { $strictApplyFailed = $true }
         }
-        if ($strictApplyFailed) { $exitCode = 1 }
+        if ($strictApplyFailed) {
+            Write-Host "[strict] applicability warnings were found; the exit code is 1" -ForegroundColor Yellow
+            $exitCode = 1
+        }
     }
 
     exit $exitCode

@@ -1451,7 +1451,7 @@ function Invoke-ApplyCheckReport {
         return $false
     }
     if ($ac.ExitCode -ne 0 -or $ac.Lines.Count -gt 0) {
-        Write-Host "[warning] the extension is loaded, but the platform will not apply it:" -ForegroundColor Yellow
+        Write-Host "[warning] applicability check reports problems; the platform will not apply it:" -ForegroundColor Yellow
         foreach ($l in $ac.Lines) { Write-Host "  $l" -ForegroundColor Yellow }
         return $true
     }
@@ -1504,7 +1504,7 @@ function Invoke-UpdateScope {
     }
     $exitCode = $res.ExitCode
     if ($exitCode -eq 0) {
-        if ($Extension) { Write-Host "Extension '$Extension' applied successfully" -ForegroundColor Green }
+        if ($Extension) { Write-Host "Extension '$Extension' updated successfully" -ForegroundColor Green }
         else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
     } else {
         Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
@@ -1662,7 +1662,7 @@ try {
                 Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
                 break
             }
-            if ($scope) { Write-Host "Extension '$scope' applied successfully" -ForegroundColor Green }
+            if ($scope) { Write-Host "Extension '$scope' updated successfully" -ForegroundColor Green }
             else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
             # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
             if ($scope -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
@@ -1672,7 +1672,10 @@ try {
                 if ((Invoke-ApplyCheckReport $V8Path $acConn $scope @() -Secure $secure) -and $StrictLog) { $strictFailed = $true }
             }
         }
-        if ($strictFailed -and $exitCode -eq 0) { $exitCode = 1 }
+        if ($strictFailed -and $exitCode -eq 0) {
+            Write-Host "[strict] applicability warnings were found; the exit code is 1" -ForegroundColor Yellow
+            $exitCode = 1
+        }
         exit $exitCode
     }
 
@@ -1723,7 +1726,10 @@ try {
         if ($upd.ExitCode -ne 0) { $exitCode = $upd.ExitCode; break }
         if ($upd.StrictFailed) { $strictFailed = $true }
     }
-    if ($strictFailed -and $exitCode -eq 0) { $exitCode = 1 }
+    if ($strictFailed -and $exitCode -eq 0) {
+        Write-Host "[strict] applicability warnings were found; the exit code is 1" -ForegroundColor Yellow
+        $exitCode = 1
+    }
     exit $exitCode
 
 } finally {

@@ -21,9 +21,10 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "Extension 'ExtA' applied successfully",
-      "Extension 'ExtB' applied successfully",
-      "ExtA: bad"
+      "Extension 'ExtA' updated successfully",
+      "Extension 'ExtB' updated successfully",
+      "ExtA: bad",
+      "[strict] applicability warnings were found"
     ]
   },
   "noSnapshot": "проверяется продолжение цикла после strict"

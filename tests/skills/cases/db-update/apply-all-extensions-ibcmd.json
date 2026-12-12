@@ -19,8 +19,8 @@
   "expect": {
     "stdoutContains": [
       "Extensions to update: 2",
-      "Extension 'ExtA' applied successfully",
-      "Extension 'ExtB' applied successfully"
+      "Extension 'ExtA' updated successfully",
+      "Extension 'ExtB' updated successfully"
     ]
   },
   "noSnapshot": "проверяется список и цикл обновления"
