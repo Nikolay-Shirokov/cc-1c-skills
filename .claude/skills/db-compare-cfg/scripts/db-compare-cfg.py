@@ -207,8 +207,17 @@ def remove_launch(plan):
 
 
 def run_platform(exe, args):
-    command = ('"' + exe + '" ' + " ".join(args)) if os.name == "nt" else (
-        [exe] + [a[1:-1] if len(a) > 1 and a[0] == '"' and a[-1] == '"' else a for a in args])
+    if os.name == "nt":
+        command = '"' + exe + '" ' + " ".join(args)
+    else:
+        def strip_framing_quotes(value):
+            if len(value) > 1 and value[0] == '"' and value[-1] == '"':
+                return value[1:-1]
+            if value.startswith("/") and value.endswith('"') and '"' in value[:-1]:
+                index = value.index('"')
+                return value[:index] + value[index + 1:-1]
+            return value
+        command = [exe] + [strip_framing_quotes(value) for value in args]
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     proc.stdin.close()
     buffers = {proc.stdout: [], proc.stderr: []}
