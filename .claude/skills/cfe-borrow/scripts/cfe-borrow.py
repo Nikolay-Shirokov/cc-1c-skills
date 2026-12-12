@@ -1637,6 +1637,24 @@ def main():
         obj_file = os.path.join(ext_dir, dir_name, f"{obj_name}.xml")
         return os.path.isfile(obj_file)
 
+    def test_object_adopted(type_name, obj_name):
+        """Проверяет ObjectBelonging=Adopted, а не простое наличие XML-файла."""
+        obj_file = os.path.join(ext_dir, CHILD_TYPE_DIR_MAP[type_name], f"{obj_name}.xml")
+        if not os.path.isfile(obj_file):
+            return False
+        try:
+            doc = etree.parse(obj_file)
+            obj_el = next((c for c in doc.getroot() if isinstance(c.tag, str)), None)
+            if obj_el is None:
+                return False
+            belonging = obj_el.find(
+                "{http://v8.1c.ru/8.3/MDClasses}Properties/"
+                "{http://v8.1c.ru/8.3/MDClasses}ObjectBelonging"
+            )
+            return belonging is not None and (belonging.text or "").strip() == "Adopted"
+        except Exception:
+            return False
+
     def test_root_child_registered(type_name, obj_name):
         """Есть ли объект в корневом <ChildObjects> расширения (имена 1С без учёта регистра)."""
         for child in child_objs_el:
@@ -2432,8 +2450,11 @@ def main():
         if type_name not in CHILD_TYPE_DIR_MAP:
             warn(f"  Unknown object type: {type_name}.{obj_name}")
             return
-        if test_object_borrowed(type_name, obj_name):
+        if test_object_adopted(type_name, obj_name):
             info(f"  Already borrowed: {type_name}.{obj_name}")
+            return
+        if test_object_borrowed(type_name, obj_name):
+            warn(f"  Extension object exists but is not adopted: {type_name}.{obj_name} — skipping auto-borrow")
             return
         src_file = os.path.join(cfg_dir, CHILD_TYPE_DIR_MAP[type_name], f"{obj_name}.xml")
         if not os.path.isfile(src_file):
@@ -2785,7 +2806,7 @@ def main():
         # the deep DataPath. Returns the merged source attributes (Name/TypeXml) — the chain walk continues
         # along their types.
         borrow_object_shell(target_type_name, target_obj_name)
-        if not test_object_borrowed(target_type_name, target_obj_name):
+        if not test_object_adopted(target_type_name, target_obj_name):
             return []
         sub_names = {sn: True for sn in sub_attr_names}
         sub_resolved = resolve_source_attributes(target_type_name, target_obj_name, sub_names)
@@ -5403,10 +5424,10 @@ def main():
         for sh in ctx["Shells"]:
             refs = [sh["Ref"]] if sh.get("Ref") else collect_reference_types([sh["Xml"]])
             for rt in refs:
-                if test_object_borrowed(rt["TypeName"], rt["ObjName"]):
+                if test_object_adopted(rt["TypeName"], rt["ObjName"]):
                     continue
                 borrow_object_shell(rt["TypeName"], rt["ObjName"])
-                if test_object_borrowed(rt["TypeName"], rt["ObjName"]):
+                if test_object_adopted(rt["TypeName"], rt["ObjName"]):
                     add_act_note(sh["Row"], f"borrowed as a shell: {rt['TypeName']}.{rt['ObjName']}", True)
         # Переименованные подобъекты — пути к данным в формах этого объекта
         # Группы по уровню (путь формы, путь ссылки) — в порядке появления: ТЧ переименовывается раньше
@@ -5803,7 +5824,7 @@ def main():
                     borrow_form_constants(cf_src_form_xml_path, cf_owner["MainName"])
                 else:
                     borrow_object_shell(cf_owner["TypeName"], cf_owner["ObjName"])
-                    if test_object_borrowed(cf_owner["TypeName"], cf_owner["ObjName"]):
+                    if test_object_adopted(cf_owner["TypeName"], cf_owner["ObjName"]):
                         borrow_main_attribute(cf_owner["TypeName"], cf_owner["ObjName"], None, borrow_main_attribute_mode, cf_src_form_xml_path)
             elif has_bma:
                 # Реквизиты заимствуются у объекта из типа основного реквизита: у формы обработки с
@@ -5817,7 +5838,7 @@ def main():
                 else:
                     info(f"  Основной реквизит формы — {ma_obj['TypeName']}.{ma_obj['ObjName']}: реквизиты заимствуются у него")
                     borrow_object_shell(ma_obj["TypeName"], ma_obj["ObjName"])
-                    if test_object_borrowed(ma_obj["TypeName"], ma_obj["ObjName"]):
+                    if test_object_adopted(ma_obj["TypeName"], ma_obj["ObjName"]):
                         borrow_main_attribute(ma_obj["TypeName"], ma_obj["ObjName"], None, borrow_main_attribute_mode, src_form_xml_path)
         else:
             # --- Object borrowing ---

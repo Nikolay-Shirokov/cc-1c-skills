@@ -1015,8 +1015,12 @@ def main():
         if sub_props is None:
             return False
         sub_ob = sub_props.find(f'{{{MD}}}ObjectBelonging')
-        if sub_ob is not None and (sub_ob.text or ''):
-            return True
+        if sub_ob is not None:
+            ob_value = (sub_ob.text or '').strip()
+            if ob_value == 'Native':
+                return False
+            if ob_value:
+                return True
         sub_ext = sub_props.find(f'{{{MD}}}ExtendedConfigurationObject')
         return sub_ext is not None and bool(sub_ext.text or '')
 

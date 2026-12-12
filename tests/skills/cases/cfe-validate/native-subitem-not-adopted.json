@@ -1,0 +1,59 @@
+{
+  "name": "Native-реквизит заимствованного объекта не считается заимствованным",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Товары"
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-NamePrefix": "Тест_",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Catalog.Товары"
+      }
+    },
+    {
+      "script": "meta-edit/scripts/meta-edit",
+      "args": {
+        "-ObjectPath": "{workDir}/cfe/Catalogs/Товары.xml",
+        "-Operation": "add-attribute",
+        "-Value": "Локальный: String(10)"
+      }
+    },
+    {
+      "editFile": "cfe/Catalogs/Товары.xml",
+      "replace": "<Name>Локальный</Name>",
+      "with": "<ObjectBelonging>Native</ObjectBelonging><Name>Локальный</Name>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe"
+  },
+  "noSnapshot": "проверяется классификация собственного реквизита",
+  "expect": {
+    "stdoutContains": [
+      "=== Validation OK",
+      "10. Sub-items: none found"
+    ],
+    "stdoutNotContains": [
+      "ObjectBelonging must be 'Adopted'"
+    ]
+  }
+}

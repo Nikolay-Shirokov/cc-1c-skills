@@ -1,0 +1,68 @@
+{
+  "name": "Собственный объект расширения не принимается за заимствованную оболочку ссылочного типа",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": [
+        {
+          "type": "Catalog",
+          "name": "Номенклатура"
+        },
+        {
+          "type": "Document",
+          "name": "ЗаказКлиента",
+          "attributes": [
+            "Товар: CatalogRef.Номенклатура"
+          ]
+        }
+      ],
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-NamePrefix": "Тест_",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Номенклатура",
+        "attributes": [
+          "Локальный: String(10)"
+        ]
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}/cfe"
+      }
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe"
+  },
+  "object": "Document.ЗаказКлиента.Attribute.Товар",
+  "noSnapshot": "проверяется предупреждение без перезаписи собственного объекта расширения",
+  "expect": {
+    "stdoutContains": [
+      "Extension object exists but is not adopted: Catalog.Номенклатура — skipping auto-borrow"
+    ],
+    "stdoutNotContains": [
+      "Already borrowed: Catalog.Номенклатура",
+      "Auto-borrowed: Catalog.Номенклатура"
+    ],
+    "fileContains": {
+      "file": "cfe/Catalogs/Номенклатура.xml",
+      "text": [
+        "<Name>Локальный</Name>"
+      ]
+    }
+  }
+}

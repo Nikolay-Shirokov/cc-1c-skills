@@ -943,7 +943,11 @@ function Test-BorrowedSubItem {
 	$subProps = $subItem.SelectSingleNode("md:Properties", $nsm)
 	if (-not $subProps) { return $false }
 	$subOb = $subProps.SelectSingleNode("md:ObjectBelonging", $nsm)
-	if ($subOb -and $subOb.InnerText) { return $true }
+	if ($subOb) {
+		$obValue = $subOb.InnerText.Trim()
+		if ($obValue -ceq "Native") { return $false }
+		if ($obValue) { return $true }
+	}
 	$subExt = $subProps.SelectSingleNode("md:ExtendedConfigurationObject", $nsm)
 	return [bool]($subExt -and $subExt.InnerText)
 }

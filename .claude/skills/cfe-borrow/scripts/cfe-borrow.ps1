@@ -1833,6 +1833,32 @@ function Test-ObjectBorrowed {
 	return (Test-Path $objFile)
 }
 
+# Проверяет принадлежность объекта, а не просто наличие файла в расширении.
+function Test-ObjectAdopted {
+	param([string]$typeName, [string]$objName)
+
+	if (-not $childTypeDirMap.ContainsKey($typeName)) { return $false }
+	$objFile = Join-Path (Join-Path $extDir $childTypeDirMap[$typeName]) "${objName}.xml"
+	if (-not (Test-Path -LiteralPath $objFile)) { return $false }
+	try {
+		$doc = New-Object System.Xml.XmlDocument
+		$doc.PreserveWhitespace = $false
+		$doc.Load($objFile)
+		$ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
+		$ns.AddNamespace("md", "http://v8.1c.ru/8.3/MDClasses")
+		$objEl = $null
+		foreach ($child in $doc.DocumentElement.ChildNodes) {
+			if ($child.NodeType -eq 'Element') { $objEl = $child; break }
+		}
+		if (-not $objEl) { return $false }
+		$belonging = $objEl.SelectSingleNode("md:Properties/md:ObjectBelonging", $ns)
+		if (-not $belonging) { return $false }
+		return ($belonging.InnerText.Trim() -ceq "Adopted")
+	} catch {
+		return $false
+	}
+}
+
 # --- 10f. Helper: пометка расширенного свойства (<xr:PropertyState>) ---
 # Свойство появилось в формате 2.19 (8.3.26): на 2.18 и ниже платформа молча выбрасывает элемент
 # при загрузке. С 2.19 Конфигуратор ставит его сам при выгрузке — эмитим, чтобы исходники навыка
@@ -2841,8 +2867,12 @@ function Borrow-ObjectShell([string]$typeName, [string]$objName) {
 		Warn "  Unknown object type: ${typeName}.${objName}"
 		return
 	}
-	if (Test-ObjectBorrowed $typeName $objName) {
+	if (Test-ObjectAdopted $typeName $objName) {
 		Info "  Already borrowed: ${typeName}.${objName}"
+		return
+	}
+	if (Test-ObjectBorrowed $typeName $objName) {
+		Warn "  Extension object exists but is not adopted: ${typeName}.${objName} — skipping auto-borrow"
 		return
 	}
 	$srcFile = Join-Path (Join-Path $cfgDir $childTypeDirMap[$typeName]) "${objName}.xml"
@@ -3220,7 +3250,7 @@ function Borrow-DeepTargetAttrs {
 	param([string]$targetTypeName, [string]$targetObjName, $subAttrNames)
 
 	Borrow-ObjectShell $targetTypeName $targetObjName
-	if (-not (Test-ObjectBorrowed $targetTypeName $targetObjName)) { return @() }
+	if (-not (Test-ObjectAdopted $targetTypeName $targetObjName)) { return @() }
 
 	$subNames = @{}
 	foreach ($sn in $subAttrNames) { $subNames[$sn] = $true }
@@ -5217,9 +5247,9 @@ function Actualize-BorrowedObject([string]$typeName, [string]$objName, $scope) {
 	foreach ($sh in $ctx.Shells) {
 		$refs = if ($sh.Ref) { @($sh.Ref) } else { @(Collect-ReferenceTypes @($sh.Xml)) }
 		foreach ($rt in $refs) {
-			if (Test-ObjectBorrowed $rt.TypeName $rt.ObjName) { continue }
+			if (Test-ObjectAdopted $rt.TypeName $rt.ObjName) { continue }
 			Borrow-ObjectShell $rt.TypeName $rt.ObjName
-			if (Test-ObjectBorrowed $rt.TypeName $rt.ObjName) { Add-ActNote $sh.Row "borrowed as a shell: $($rt.TypeName).$($rt.ObjName)" $true }
+			if (Test-ObjectAdopted $rt.TypeName $rt.ObjName) { Add-ActNote $sh.Row "borrowed as a shell: $($rt.TypeName).$($rt.ObjName)" $true }
 		}
 	}
 	# Переименованные подобъекты — пути к данным в формах этого объекта
@@ -5706,7 +5736,7 @@ foreach ($item in $items) {
 				Borrow-FormConstants $cfSrcFormXmlPath $cfOwner.MainName
 			} else {
 				Borrow-ObjectShell $cfOwner.TypeName $cfOwner.ObjName
-				if (Test-ObjectBorrowed $cfOwner.TypeName $cfOwner.ObjName) {
+				if (Test-ObjectAdopted $cfOwner.TypeName $cfOwner.ObjName) {
 					Borrow-MainAttribute $cfOwner.TypeName $cfOwner.ObjName $null $BorrowMainAttribute $cfSrcFormXmlPath
 				}
 			}
@@ -5726,7 +5756,7 @@ foreach ($item in $items) {
 			} else {
 				Info "  Основной реквизит формы — $($maObj.TypeName).$($maObj.ObjName): реквизиты заимствуются у него"
 				Borrow-ObjectShell $maObj.TypeName $maObj.ObjName
-				if (Test-ObjectBorrowed $maObj.TypeName $maObj.ObjName) {
+				if (Test-ObjectAdopted $maObj.TypeName $maObj.ObjName) {
 					Borrow-MainAttribute $maObj.TypeName $maObj.ObjName $null $BorrowMainAttribute $srcFormXmlPath
 				}
 			}
