@@ -73,7 +73,8 @@ powershell.exe -NoProfile -File "${CLAUDE_SKILL_DIR}/scripts/db-load-git.ps1" <�
 ## После выполнения
 
 Если `-UpdateDB` не был указан — **предложить `/db-update`** для применения изменений к БД;
-для расширения — с `-Extension <имя>`
+для расширения — с `-Extension <имя>`.
+Если apply-check выдал предупреждение — не предлагать `/db-update`: сначала устранить причину неприменимости
 
 ## Примеры
 

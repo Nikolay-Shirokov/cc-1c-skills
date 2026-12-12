@@ -950,7 +950,7 @@ def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
     if ac["exit"] != 0 or ac["lines"]:
-        print("[warning] applicability check reports problems; the platform will not apply it:")
+        print("[warning] applicability check reports problems; the extension may not be applied or may be applied partially:")
         for line in ac["lines"]:
             print(f"  {line}")
         return True
@@ -1321,7 +1321,9 @@ def main():
         atexit.register(shutil.rmtree, ib_data, ignore_errors=True)
         exit_code = 0
         strict_failed = False
-        for scope in scopes:
+        for i, scope in enumerate(scopes, 1):
+            if scope:
+                print(f"Updating extension '{scope}' ({i}/{len(scopes)})...")
             arguments = ["infobase", "config", "apply", f"--db-path={args.InfoBasePath}", "--force"]
             if args.Dynamic == "+":
                 arguments.append("--dynamic=auto")
@@ -1402,7 +1404,9 @@ def main():
             scopes = [args.Extension]
         exit_code = 0
         strict_failed = False
-        for scope in scopes:
+        for i, scope in enumerate(scopes, 1):
+            if scope:
+                print(f"Updating extension '{scope}' ({i}/{len(scopes)})...")
             exit_code, failed = run_update_scope_with_options(
                 v8path, conn_args, scope, extra_args, secure, temp_dir,
                 args.Dynamic, args.Server, args.WarningsAsErrors, args.NoApplyCheck, args.StrictLog)

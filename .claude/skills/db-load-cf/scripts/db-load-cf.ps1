@@ -1360,7 +1360,7 @@ function Invoke-ApplyCheckReport {
         return $false
     }
     if ($ac.ExitCode -ne 0 -or $ac.Lines.Count -gt 0) {
-        Write-Host "[warning] applicability check reports problems; the platform will not apply it:" -ForegroundColor Yellow
+        Write-Host "[warning] applicability check reports problems; the extension may not be applied or may be applied partially:" -ForegroundColor Yellow
         foreach ($l in $ac.Lines) { Write-Host "  $l" -ForegroundColor Yellow }
         return $true
     }

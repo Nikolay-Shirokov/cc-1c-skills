@@ -1518,7 +1518,7 @@ function Invoke-ApplyCheckReport {
         return $false
     }
     if ($ac.ExitCode -ne 0 -or $ac.Lines.Count -gt 0) {
-        Write-Host "[warning] applicability check reports problems; the platform will not apply it:" -ForegroundColor Yellow
+        Write-Host "[warning] applicability check reports problems; the extension may not be applied or may be applied partially:" -ForegroundColor Yellow
         foreach ($l in $ac.Lines) { Write-Host "  $l" -ForegroundColor Yellow }
         return $true
     }
@@ -1757,6 +1757,7 @@ try {
                 if ($UserName) { $acConn += ("/N" + (ConvertTo-QuotedText $UserName)) }
                 if ($Password) { $acConn += ("/P" + (ConvertTo-QuotedText $Password)) }
                 foreach ($src in $extensionSources) {
+                    Write-Host "Checking extension '$($src.Name)'..."
                     if ((Invoke-ApplyCheckReport $V8Path $acConn $src.Name @() -Secure $secure) -and $StrictLog) {
                         $strictApplyFailed = $true
                     }
@@ -2018,6 +2019,7 @@ try {
     if (-not $updateChecked -and $exitCode -eq 0 -and ($Extension -or $AllExtensions) -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
         if ($AllExtensions) {
             foreach ($src in $extensionSources) {
+                Write-Host "Checking extension '$($src.Name)'..."
                 if ((Invoke-ApplyCheckReport $V8Path $connArgs $src.Name $extraArgs -Secure $secure) -and $StrictLog) { $strictApplyFailed = $true }
             }
         } elseif ($Extension) {

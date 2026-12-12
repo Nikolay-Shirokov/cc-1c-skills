@@ -19,7 +19,9 @@
   "expect": {
     "stdoutContains": [
       "Extensions to update: 2",
+      "Updating extension 'ExtA' (1/2)...",
       "Extension 'ExtA' updated successfully",
+      "Updating extension 'ExtB' (2/2)...",
       "Extension 'ExtB' updated successfully"
     ]
   },

@@ -23,7 +23,7 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "will not apply it",
+      "may not be applied",
       "Demo: bad"
     ]
   },

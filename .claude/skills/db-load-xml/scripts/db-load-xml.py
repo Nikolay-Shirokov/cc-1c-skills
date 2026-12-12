@@ -998,7 +998,7 @@ def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
     if ac["exit"] != 0 or ac["lines"]:
-        print("[warning] applicability check reports problems; the platform will not apply it:")
+        print("[warning] applicability check reports problems; the extension may not be applied or may be applied partially:")
         for line in ac["lines"]:
             print(f"  {line}")
         return True
@@ -1433,6 +1433,7 @@ def main():
                 if args.Password:
                     ac_conn.append('/P' + quote_text(args.Password))
                 for src in extension_sources:
+                    print(f"Checking extension '{src['name']}'...")
                     if apply_check_report(v8path, ac_conn, src["name"], [], secure=secure) and args.StrictLog:
                         strict_apply_failed = True
             if strict_apply_failed and exit_code == 0:
@@ -1695,6 +1696,7 @@ def main():
                 and apply_check_enabled(args.NoApplyCheck)):
             if args.AllExtensions:
                 for src in extension_sources:
+                    print(f"Checking extension '{src['name']}'...")
                     if apply_check_report(v8path, conn_args, src["name"], extra_args, secure=secure) and args.StrictLog:
                         strict_apply_failed = True
             elif args.Extension:

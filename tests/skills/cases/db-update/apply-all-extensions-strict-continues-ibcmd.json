@@ -21,7 +21,9 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
+      "Updating extension 'ExtA' (1/2)...",
       "Extension 'ExtA' updated successfully",
+      "Updating extension 'ExtB' (2/2)...",
       "Extension 'ExtB' updated successfully",
       "ExtA: bad",
       "[strict] applicability warnings were found"

@@ -18,7 +18,8 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "will not apply it",
+      "Updating extension 'Demo' (1/1)...",
+      "may not be applied",
       "Demo: bad",
       "[strict] applicability warnings were found"
     ]
