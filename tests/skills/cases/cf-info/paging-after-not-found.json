@@ -1,0 +1,10 @@
+{
+  "name": "Ошибка: -After с элементом, которого нет в выводе",
+  "args_extra": [
+    "-Mode",
+    "full",
+    "-After",
+    "НетТакого"
+  ],
+  "expectError": true
+}
