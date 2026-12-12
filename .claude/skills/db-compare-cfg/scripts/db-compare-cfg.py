@@ -323,7 +323,8 @@ def main():
         if args.Objects and not os.path.isfile(args.Objects):
             raise ValueError(f"-Objects not found: {args.Objects}")
         for token in args.AdditionalV8Arguments:
-            if token.split("=", 1)[0].lower() in OWNED:
+            lowered = token.lower()
+            if lowered.split("=", 1)[0] in OWNED or any(lowered.startswith(key) for key in OWNED):
                 raise ValueError(f"AdditionalV8Arguments cannot override a parameter owned by the skill: {token}")
 
         db = resolve_database(project, project_path, args)
@@ -340,6 +341,8 @@ def main():
             parent = os.path.dirname(args.ReportFile)
             if parent:
                 os.makedirs(parent, exist_ok=True)
+        if os.path.isfile(args.ReportFile):
+            os.remove(args.ReportFile)
 
         command = ["DESIGNER"]
         if args.InfoBasePath:
@@ -368,6 +371,10 @@ def main():
             extra = [extra]
         if not isinstance(extra, list) or not all(isinstance(v, str) for v in extra):
             raise ValueError("v8args in .v8-project.json must be a string or an array of strings")
+        for token in extra:
+            lowered = token.lower()
+            if lowered.split("=", 1)[0] in OWNED or any(lowered.startswith(key) for key in OWNED):
+                raise ValueError(f"project v8args cannot override a parameter owned by the skill: {token}")
         command.extend(quote_if_needed(v) for v in extra)
         command.extend(quote_if_needed(v) for v in args.AdditionalV8Arguments)
 

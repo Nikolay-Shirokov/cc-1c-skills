@@ -293,6 +293,9 @@ try {
         $parent = Split-Path $ReportFile -Parent
         if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
     }
+    if (Test-Path -LiteralPath $ReportFile -PathType Leaf) {
+        Remove-Item -LiteralPath $ReportFile -Force
+    }
 
     $arguments = @('DESIGNER')
     if ($InfoBasePath) { $arguments += '/F', (Quote-IfNeeded $InfoBasePath) }
@@ -322,6 +325,11 @@ try {
     $ProjectArgs = @()
     if ($Database -and $Database.v8args) { $ProjectArgs = @($Database.v8args) }
     elseif ($Project -and $Project.v8args) { $ProjectArgs = @($Project.v8args) }
+    foreach ($token in (@($ProjectArgs) + @($AdditionalV8Arguments))) {
+        if ($token -match '^/(f|s|n|p|out|comparecfg|disablestartupdialogs)') {
+            Fail ('arguments cannot override a parameter owned by the skill: ' + $token)
+        }
+    }
     $arguments += @($ProjectArgs | ForEach-Object { Quote-IfNeeded ([string]$_) })
     $arguments += @($AdditionalV8Arguments | ForEach-Object { Quote-IfNeeded $_ })
 
