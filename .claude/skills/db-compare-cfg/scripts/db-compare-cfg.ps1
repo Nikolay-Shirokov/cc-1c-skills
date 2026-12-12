@@ -282,6 +282,7 @@ try {
 
     $Project = Read-Project
     $Database = Find-ProjectDatabase $Project $ProjectFile
+    if ($UserName -like 'secret://*') { Fail '-UserName must be a literal login; secret references are supported only for -Password' }
     $Password = Resolve-Password $Password
     $V8Path = Resolve-V8Path $V8Path $Project $Database
     $Secure = Secure-Enabled $Project $Database
@@ -292,6 +293,11 @@ try {
     } else {
         $parent = Split-Path $ReportFile -Parent
         if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+    }
+    foreach ($inputPath in @($FirstFile,$SecondFile,$Objects)) {
+        if ($inputPath -and (Same-Path $ReportFile $inputPath)) {
+            Fail '-ReportFile must not overwrite -FirstFile, -SecondFile, or -Objects'
+        }
     }
     if (Test-Path -LiteralPath $ReportFile -PathType Leaf) {
         Remove-Item -LiteralPath $ReportFile -Force

@@ -339,6 +339,8 @@ def main():
         db = resolve_database(project, project_path, args)
         exe = resolve_platform(args.V8Path, project, db)
         secure = secure_enabled(project, db)
+        if args.UserName.startswith("secret://"):
+            raise ValueError("-UserName must be a literal login; secret references are supported only for -Password")
         args.Password = resolve_password(args.Password)
 
         if not args.ReportFile:
@@ -350,6 +352,9 @@ def main():
             parent = os.path.dirname(args.ReportFile)
             if parent:
                 os.makedirs(parent, exist_ok=True)
+        for input_path in (args.FirstFile, args.SecondFile, args.Objects):
+            if input_path and same_path(args.ReportFile, input_path):
+                raise ValueError("-ReportFile must not overwrite -FirstFile, -SecondFile, or -Objects")
         if os.path.isfile(args.ReportFile):
             os.remove(args.ReportFile)
 
