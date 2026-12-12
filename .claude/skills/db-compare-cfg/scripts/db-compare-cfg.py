@@ -19,7 +19,7 @@ CONFIG_TYPES = ["MainConfiguration", "DBConfiguration", "VendorConfiguration",
                 "ConfigurationRepository", "ExtensionConfigurationRepository", "File"]
 NAME_TYPES = {"VendorConfiguration", "ExtensionConfiguration", "ExtensionDBConfiguration"}
 VERSION_TYPES = {"ConfigurationRepository", "ExtensionConfigurationRepository"}
-OWNED = {"/f", "/s", "/n", "/p", "/out", "/comparecfg", "/disablestartupdialogs"}
+OWNED = {"/f", "/s", "/n", "/p", "/out", "/comparecfg", "/disablestartupdialogs", "/configurationrepositoryf", "/configurationrepositoryn", "/configurationrepositoryp", "-extension"}
 
 
 def ci_parse_args(parser):
@@ -100,6 +100,30 @@ def resolve_database(project, path, args):
     return None
 
 
+
+def resolve_repository(db, args, needs_repository, needs_extension_repository):
+    record = None
+    if args.Extension:
+        for extension in (db or {}).get("extensions") or []:
+            if (extension.get("name") or "").lower() == args.Extension.lower():
+                record = extension.get("repository")
+                break
+        if needs_extension_repository and record is None:
+            raise ValueError(f"repository settings for extension {args.Extension!r} not found in .v8-project.json")
+    else:
+        record = (db or {}).get("repository")
+    record = record or {}
+    path = args.RepositoryPath or record.get("path") or ""
+    user = args.RepositoryUser or record.get("user") or ""
+    password = args.RepositoryPassword or record.get("password") or ""
+    if needs_extension_repository and not args.Extension:
+        raise ValueError("-Extension is required when comparing ExtensionConfigurationRepository")
+    if needs_repository and not path:
+        raise ValueError("repository comparison requires -RepositoryPath or a repository.path entry in .v8-project.json")
+    if user.startswith("secret://"):
+        raise ValueError("-RepositoryUser must be a literal login; secret references are supported only for passwords")
+    return {"path": path, "user": user, "password": resolve_password(password)}
+
 def resolve_platform(explicit, project, db):
     path = explicit or (db or {}).get("v8path") or (project or {}).get("v8path") or ""
     if not path:
@@ -160,6 +184,10 @@ def mask_args(args):
         elif arg.lower() in ("/p", "/n"):
             out.append(arg)
             hide = True
+        elif arg.lower().startswith("/configurationrepositoryp"):
+            out.append("/ConfigurationRepositoryP***")
+        elif arg.lower().startswith("/configurationrepositoryn"):
+            out.append("/ConfigurationRepositoryN***")
         elif arg[:2].lower() in ("/p", "/n"):
             out.append(arg[:2] + "***")
         else:
@@ -291,6 +319,10 @@ def main():
     parser.add_argument("-InfoBaseRef", default="")
     parser.add_argument("-UserName", default="")
     parser.add_argument("-Password", default="")
+    parser.add_argument("-RepositoryPath", default="")
+    parser.add_argument("-RepositoryUser", default="")
+    parser.add_argument("-RepositoryPassword", default="")
+    parser.add_argument("-Extension", default="")
     for label in ("First", "Second"):
         parser.add_argument(f"-{label}ConfigurationType", choices=CONFIG_TYPES)
         parser.add_argument(f"-{label}Name", default="")
@@ -311,7 +343,7 @@ def main():
     temp_dir = None
     plan = None
     try:
-        for key in ("V8Path", "InfoBasePath", "FirstFile", "SecondFile", "Objects", "ReportFile"):
+        for key in ("V8Path", "InfoBasePath", "FirstFile", "SecondFile", "Objects", "ReportFile", "RepositoryPath"):
             setattr(args, key, clean_path(getattr(args, key), "-" + key))
         project, project_path = read_project()
         root = os.path.dirname(project_path) if project_path else os.getcwd()
@@ -342,6 +374,15 @@ def main():
                 args.UserName = db.get("user") or ""
             if not args.Password:
                 args.Password = db.get("password") or ""
+        needs_extension_repository = any(
+            getattr(args, label + "ConfigurationType") == "ExtensionConfigurationRepository"
+            for label in ("First", "Second")
+        )
+        needs_repository = needs_extension_repository or any(
+            getattr(args, label + "ConfigurationType") == "ConfigurationRepository"
+            for label in ("First", "Second")
+        )
+        repository = resolve_repository(db, args, needs_repository, needs_extension_repository)
         exe = resolve_platform(args.V8Path, project, db)
         secure = secure_enabled(project, db)
         if args.UserName.startswith("secret://"):
@@ -372,7 +413,15 @@ def main():
             command.append("/N" + quote_text(args.UserName))
         if args.Password:
             command.append("/P" + quote_text(args.Password))
+        if repository["path"]:
+            command.append("/ConfigurationRepositoryF" + quote_text(repository["path"]))
+            if repository["user"]:
+                command.append("/ConfigurationRepositoryN" + quote_text(repository["user"]))
+            if repository["password"]:
+                command.append("/ConfigurationRepositoryP" + quote_text(repository["password"]))
         command += ["/DisableStartupDialogs", "/CompareCfg"]
+        if args.Extension:
+            command += ["-Extension", quote_if_needed(args.Extension)]
         for label in ("First", "Second"):
             add_side(command, label, getattr(args, label + "ConfigurationType"),
                      getattr(args, label + "Name"), getattr(args, label + "File"), getattr(args, label + "Version"))

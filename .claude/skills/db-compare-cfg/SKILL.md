@@ -31,7 +31,7 @@ allowed-tools:
 3. Если имя не указано — сопоставь текущую Git-ветку с `databases[].branches`; затем используй `default`.
 4. Если база не найдена, задай вопрос, не угадывая подключение.
 
-Передай скрипту `-InfoBasePath` либо пару `-InfoBaseServer` и `-InfoBaseRef`. Путь `v8path`, пользователь и пароль из записи найденной базы используются по умолчанию; явные `-V8Path`, `-UserName` и `-Password` имеют приоритет. Если путь платформы не задан, скрипт ищет установленный `1cv8.exe`.
+Передай скрипту `-InfoBasePath` либо пару `-InfoBaseServer` и `-InfoBaseRef`. Путь `v8path`, пользователь и пароль из записи найденной базы используются по умолчанию; явные `-V8Path`, `-UserName` и `-Password` имеют приоритет. Если путь платформы не задан, скрипт ищет установленный `1cv8.exe`. Для сравнения версий из хранилища параметры берутся из `databases[].repository`; для `ExtensionConfigurationRepository` укажи `-Extension`, тогда используются настройки соответствующей записи `databases[].extensions[].repository`. Настройки можно переопределить через `-RepositoryPath`, `-RepositoryUser` и `-RepositoryPassword`.
 
 Для сравнения нужен пакетный **Конфигуратор `1cv8.exe`**. `ibcmd` не поддерживает `/CompareCfg`; если `v8path` указывает на `ibcmd.exe`, навык остановится с ошибкой.
 
@@ -60,6 +60,8 @@ allowed-tools:
 | `-InfoBasePath` | Файловая информационная база |
 | `-InfoBaseServer` + `-InfoBaseRef` | Сервер и имя серверной базы |
 | `-UserName`, `-Password` | Учётные данные информационной базы |
+| `-RepositoryPath`, `-RepositoryUser`, `-RepositoryPassword` | Подключение к хранилищу; по умолчанию — из `repository` базы или `extensions[].repository` |
+| `-Extension` | Имя расширения при сравнении с `ExtensionConfigurationRepository` |
 | `-FirstConfigurationType`, `-SecondConfigurationType` | Типы сравниваемых конфигураций |
 | `-FirstName`, `-SecondName` | Имена конфигурации поставщика или расширения |
 | `-FirstFile`, `-SecondFile` | CF/CFE-файлы для соответствующей стороны |

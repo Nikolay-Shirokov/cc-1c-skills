@@ -7,6 +7,10 @@ param(
     [string]$InfoBaseRef,
     [string]$UserName,
     [string]$Password,
+    [string]$RepositoryPath,
+    [string]$RepositoryUser,
+    [string]$RepositoryPassword,
+    [string]$Extension,
     [ValidateSet('MainConfiguration','DBConfiguration','VendorConfiguration','ExtensionConfiguration','ExtensionDBConfiguration','ConfigurationRepository','ExtensionConfigurationRepository','File')]
     [string]$FirstConfigurationType,
     [string]$FirstName,
@@ -118,6 +122,39 @@ function Resolve-Password([string]$Value) {
     return [Environment]::GetEnvironmentVariable($name)
 }
 
+
+function Resolve-RepositorySettings($Database, [bool]$NeedsRepository, [bool]$NeedsExtensionRepository) {
+    $record = $null
+    if ($Extension) {
+        if ($Database -and $Database.extensions) {
+            foreach ($item in $Database.extensions) {
+                if ($item.name -and $item.name.Equals($Extension, [StringComparison]::OrdinalIgnoreCase)) {
+                    $record = $item.repository
+                    break
+                }
+            }
+        }
+        if ($NeedsExtensionRepository -and -not $record) {
+            Fail ('repository settings for extension ' + $Extension + ' not found in .v8-project.json')
+        }
+    } elseif ($Database) {
+        $record = $Database.repository
+    }
+    $path = if ($RepositoryPath) { $RepositoryPath } elseif ($record -and $record.path) { [string]$record.path } else { '' }
+    $user = if ($RepositoryUser) { $RepositoryUser } elseif ($record -and $record.user) { [string]$record.user } else { '' }
+    $password = if ($RepositoryPassword) { $RepositoryPassword } elseif ($record -and $record.password) { [string]$record.password } else { '' }
+    if ($NeedsExtensionRepository -and -not $Extension) {
+        Fail '-Extension is required when comparing ExtensionConfigurationRepository'
+    }
+    if ($NeedsRepository -and -not $path) {
+        Fail 'repository comparison requires -RepositoryPath or a repository.path entry in .v8-project.json'
+    }
+    if ($user -like 'secret://*') {
+        Fail '-RepositoryUser must be a literal login; secret references are supported only for passwords'
+    }
+    return [pscustomobject]@{ Path = $path; User = $user; Password = (Resolve-Password $password) }
+}
+
 function Resolve-V8Path([string]$Explicit, $Project, $Database) {
     $path = $Explicit
     if (-not $path) {
@@ -166,6 +203,8 @@ function Mask-Arguments([string[]]$Arguments) {
     foreach ($token in $Arguments) {
         if ($hideNext) { $out += '***'; $hideNext = $false }
         elseif ($token -ieq '/P' -or $token -ieq '/N') { $out += $token; $hideNext = $true }
+        elseif ($token.StartsWith('/ConfigurationRepositoryP', [StringComparison]::OrdinalIgnoreCase)) { $out += '/ConfigurationRepositoryP***' }
+        elseif ($token.StartsWith('/ConfigurationRepositoryN', [StringComparison]::OrdinalIgnoreCase)) { $out += '/ConfigurationRepositoryN***' }
         elseif ($token.StartsWith('/P', [StringComparison]::OrdinalIgnoreCase) -or
                 $token.StartsWith('/N', [StringComparison]::OrdinalIgnoreCase)) { $out += ($token.Substring(0,2) + '***') }
         else { $out += $token }
@@ -255,6 +294,7 @@ try {
     $SecondFile = Clean-Path $SecondFile '-SecondFile'
     $Objects = Clean-Path $Objects '-Objects'
     $ReportFile = Clean-Path $ReportFile '-ReportFile'
+    $RepositoryPath = Clean-Path $RepositoryPath '-RepositoryPath'
 
     $ProjectFile = Find-ProjectFile
     $ProjectRoot = (Get-Location).ProviderPath
@@ -288,6 +328,9 @@ try {
     }
     if ($UserName -like 'secret://*') { Fail '-UserName must be a literal login; secret references are supported only for -Password' }
     $Password = Resolve-Password $Password
+    $NeedsExtensionRepository = ($FirstConfigurationType -eq 'ExtensionConfigurationRepository' -or $SecondConfigurationType -eq 'ExtensionConfigurationRepository')
+    $NeedsRepository = ($NeedsExtensionRepository -or $FirstConfigurationType -eq 'ConfigurationRepository' -or $SecondConfigurationType -eq 'ConfigurationRepository')
+    $Repository = Resolve-RepositorySettings $Database $NeedsRepository $NeedsExtensionRepository
     $V8Path = Resolve-V8Path $V8Path $Project $Database
     $Secure = Secure-Enabled $Project $Database
 
@@ -312,7 +355,13 @@ try {
     else { $arguments += '/S', (Quote-Text ($InfoBaseServer + '/' + $InfoBaseRef)) }
     if ($UserName) { $arguments += '/N' + (Quote-Text $UserName) }
     if ($Password) { $arguments += '/P' + (Quote-Text $Password) }
+    if ($Repository.Path) {
+        $arguments += '/ConfigurationRepositoryF' + (Quote-Text $Repository.Path)
+        if ($Repository.User) { $arguments += '/ConfigurationRepositoryN' + (Quote-Text $Repository.User) }
+        if ($Repository.Password) { $arguments += '/ConfigurationRepositoryP' + (Quote-Text $Repository.Password) }
+    }
     $arguments += '/DisableStartupDialogs', '/CompareCfg'
+    if ($Extension) { $arguments += '-Extension', (Quote-IfNeeded $Extension) }
     foreach ($side in @(
         @{ Label='First'; Type=$FirstConfigurationType; Name=$FirstName; File=$FirstFile; Version=$FirstVersion },
         @{ Label='Second'; Type=$SecondConfigurationType; Name=$SecondName; File=$SecondFile; Version=$SecondVersion }
@@ -336,7 +385,7 @@ try {
     if ($Database -and $Database.v8args) { $ProjectArgs = @($Database.v8args) }
     elseif ($Project -and $Project.v8args) { $ProjectArgs = @($Project.v8args) }
     foreach ($token in (@($ProjectArgs) + @($AdditionalV8Arguments))) {
-        if ($token -match '^/(f|s|n|p|out|comparecfg|disablestartupdialogs)') {
+        if ($token -match '^/(f|s|n|p|out|comparecfg|disablestartupdialogs|configurationrepositoryf|configurationrepositoryn|configurationrepositoryp)' -or $token -match '^-extension(?:$|=)') {
             Fail ('arguments cannot override a parameter owned by the skill: ' + $token)
         }
     }
