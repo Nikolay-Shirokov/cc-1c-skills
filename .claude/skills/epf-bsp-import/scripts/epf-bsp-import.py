@@ -4,8 +4,9 @@
 #
 # Записывает собранные EPF/ERF в хранилище элементов справочника «Дополнительные отчёты
 # и обработки» (подсистема БСП) пакетным сеансом 1cv8 ENTERPRISE /Execute <загрузчик>.
-# Загрузчик обновляет СУЩЕСТВУЮЩИЕ регистрации (по реквизиту «Имя файла», затем по имени
-# объекта); первичное подключение новой обработки — вручную через интерфейс БСП.
+# Загрузчик обновляет существующие регистрации (по реквизиту «Имя файла», затем по имени
+# объекта); с ключом -Register обработки, которых нет в справочнике, подключаются впервые
+# штатным API БСП — назначение и команды из СведенияОВнешнейОбработке самой обработки.
 # Пароль может быть ссылкой secret://provider/ref — навык разрешит её.
 
 import argparse
@@ -464,17 +465,24 @@ def platform_version_of(v8path):
     m = re.search(r'(\d+\.\d+\.\d+\.\d+)', v8path)
     return m.group(1) if m else 'unknown'
 
-def build_loader(v8path, epf_path):
+def build_loader(v8path, epf_path, config_src=None):
     if not os.path.isfile(SOURCE_XML):
         fail("нет исходников загрузчика: " + SOURCE_XML)
     build_script = find_sibling_script("epf-build", "epf-build.py")
     if not build_script:
         fail("не найден навык epf-build рядом с набором навыков — установите полный набор или укажите готовый -EpfPath")
     os.makedirs(os.path.dirname(epf_path), exist_ok=True)
-    # Загрузчик не содержит типизированных ссылок на метаданные, поэтому собирается без
-    # подключения к целевой базе — на временной базе-заглушке, которую создаёт epf-build.
-    rc = subprocess.call([sys.executable, build_script, "-V8Path", v8path,
-                          "-SourceFile", SOURCE_XML, "-OutputFile", epf_path])
+    # Загрузчик собирается на временной базе-заглушке без подключения к целевой.
+    # Проверка исходников: обращения к общим модулям БСП разрешаются только при наличии
+    # выгрузки конфигурации — берём configSrc проекта; без него проверку отключаем,
+    # иначе заведомо корректный загрузчик не соберётся на машине без исходников конфигурации.
+    cmd = [sys.executable, build_script, "-V8Path", v8path,
+           "-SourceFile", SOURCE_XML, "-OutputFile", epf_path]
+    if config_src and os.path.isdir(config_src):
+        cmd += ["-ConfigSrc", config_src]
+    else:
+        cmd += ["-Checks", "off"]
+    rc = subprocess.call(cmd)
     if rc != 0 or not os.path.isfile(epf_path):
         fail("сборка загрузчика не удалась")
 
@@ -496,6 +504,7 @@ def main():
     parser.add_argument("-Password", dest="Password")
     parser.add_argument("-EpfPath", dest="EpfPath")
     parser.add_argument("-Rebuild", dest="Rebuild", action="store_true")
+    parser.add_argument("-Register", dest="Register", action="store_true")
     parser.add_argument("-TimeoutSec", dest="TimeoutSec", type=int, default=600)
     args = ci_parse_args(parser)
 
@@ -543,7 +552,12 @@ def main():
 
     if args.Rebuild or not os.path.isfile(epf_path) or stale:
         write_step("Сборка загрузчика")
-        build_loader(v8path, epf_path)
+        config_src = None
+        if project and project.get("configSrc"):
+            candidate = os.path.join(args.ProjectDir, str(project["configSrc"]))
+            if os.path.isdir(candidate):
+                config_src = candidate
+        build_loader(v8path, epf_path, config_src)
     else:
         print("Загрузчик: " + epf_path)
 
@@ -566,8 +580,11 @@ def main():
         parts.append('/N"%s"' % user)
     if password:
         parts.append('/P"%s"' % password)
+    loader_params = "IN=%s" % source_dir
+    if getattr(args, "Register", False):
+        loader_params += ";REGISTER=1"
     parts.append('/Execute "%s"' % epf_path)
-    parts.append('/C "IN=%s"' % source_dir)
+    parts.append('/C "%s"' % loader_params)
     # /DisableUnsafeActionProtection обязателен: иначе открытие внешней обработки показывает
     # модальное предупреждение защиты от опасных действий, и пакетный запуск зависает.
     parts.append("/DisableStartupDialogs /DisableStartupMessages /DisableUnsafeActionProtection")

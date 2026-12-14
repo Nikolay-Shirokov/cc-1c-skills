@@ -10,10 +10,11 @@
     сеансе 1cv8 ENTERPRISE /Execute <загрузчик> /C "IN=<каталог>" — без COM и ручных
     действий в клиенте.
 
-    Загрузчик обновляет СУЩЕСТВУЮЩИЕ регистрации, а не создаёт новые: сопоставление идёт
+    Загрузчик обновляет существующие регистрации: сопоставление идёт
     по реквизиту «Имя файла», затем по имени объекта. Команды, назначение, версия
-    и публикация не меняются. Первичное подключение новой обработки — один раз вручную
-    через интерфейс БСП, дальше все обновления — этим навыком.
+    и публикация не меняются. С ключом -Register обработки, которых нет в справочнике,
+    подключаются впервые штатным API БСП — вид, версия, команды, разрешения и назначение
+    заполняются из СведенияОВнешнейОбработке самой обработки, публикация включается.
 
     Шаги:
       1. Собирает обработку-загрузчик из исходников src навыка (при отсутствии или
@@ -46,6 +47,11 @@
 
 .PARAMETER Rebuild
     Пересобрать загрузчик перед запуском.
+
+.PARAMETER Register
+    Обработки, которых нет в справочнике, регистрировать впервые штатным API БСП
+    (назначение и команды — из СведенияОВнешнейОбработке самой обработки).
+    Без ключа неизвестные файлы пропускаются.
 
 .PARAMETER TimeoutSec
     Сколько ждать завершения сеанса 1С. По умолчанию 600.
@@ -91,6 +97,9 @@ param(
 
     [Parameter(Mandatory=$false)]
     [switch]$Rebuild,
+
+    [Parameter(Mandatory=$false)]
+    [switch]$Register,
 
     [Parameter(Mandatory=$false)]
     [int]$TimeoutSec = 600
@@ -747,9 +756,18 @@ if ($Rebuild -or -not (Test-Path $EpfPath) -or $stale) {
     }
     New-Item -ItemType Directory -Force (Split-Path $EpfPath -Parent) | Out-Null
     $psExe = Get-PowerShellExe
-    # Загрузчик не содержит типизированных ссылок на метаданные, поэтому собирается без
-    # подключения к целевой базе — на временной базе-заглушке, которую создаёт epf-build.
-    & $psExe -NoProfile -File $buildScript -V8Path $V8Path -SourceFile $script:SourceXml -OutputFile $EpfPath
+    # Загрузчик собирается на временной базе-заглушке без подключения к целевой.
+    # Проверка исходников: обращения к общим модулям БСП разрешаются только при наличии
+    # выгрузки конфигурации — берём configSrc проекта; без него проверку отключаем,
+    # иначе заведомо корректный загрузчик не соберётся на машине без исходников конфигурации.
+    $buildArgs = @('-NoProfile', '-File', $buildScript, '-V8Path', $V8Path, '-SourceFile', $script:SourceXml, '-OutputFile', $EpfPath)
+    $configSrcDir = $null
+    if ($project -and $project.configSrc) {
+        $candidate = Join-Path $ProjectDir ([string]$project.configSrc)
+        if (Test-Path $candidate) { $configSrcDir = $candidate }
+    }
+    if ($configSrcDir) { $buildArgs += @('-ConfigSrc', $configSrcDir) } else { $buildArgs += @('-Checks', 'off') }
+    & $psExe @buildArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $EpfPath)) { Fail "сборка загрузчика не удалась" }
 } else {
     Write-Host "Загрузчик: $EpfPath"
@@ -769,7 +787,9 @@ $v8args = "ENTERPRISE"
 if ($InfoBasePath) { $v8args += " /F `"$InfoBasePath`"" } else { $v8args += " /S `"$InfoBaseServer/$InfoBaseRef`"" }
 if ($UserName) { $v8args += " /N`"$UserName`"" }
 if ($Password) { $v8args += " /P`"$Password`"" }
-$v8args += " /Execute `"$EpfPath`" /C `"IN=$SourceDir`""
+$loaderParams = "IN=$SourceDir"
+if ($Register) { $loaderParams += ";REGISTER=1" }
+$v8args += " /Execute `"$EpfPath`" /C `"$loaderParams`""
 # /DisableUnsafeActionProtection обязателен: иначе открытие внешней обработки показывает модальное
 # предупреждение защиты от опасных действий, и пакетный запуск зависает.
 $v8args += " /DisableStartupDialogs /DisableStartupMessages /DisableUnsafeActionProtection"
