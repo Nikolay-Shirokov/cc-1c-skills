@@ -10,7 +10,9 @@ param(
 
 	[string]$SrcDir = "src",
 
-	[switch]$Force
+	[switch]$Force,
+
+	[switch]$DryRun
 )
 
 $ErrorActionPreference = "Stop"
@@ -197,16 +199,54 @@ if ($references.Count -gt 0) {
 		Write-Host "        $($parts[0]) — <$($parts[1])>$suffix"
 	}
 	Write-Host ""
-	if (-not $Force) {
+	if (-not $Force -and -not $DryRun) {
 		Write-Host "[ERROR] Удаление остановлено: форма используется."
-		Write-Host "        Решает пользователь: убрать ссылки, отказаться от удаления или"
-		Write-Host "        повторить с -Force — тогда ссылки будут очищены."
+		Write-Host "        Сначала покажите пользователю найденные ссылки и получите решение."
+		Write-Host "        Повторить с -Force можно только после явного подтверждения очистки ссылок."
 		exit 1
 	}
-	Write-Host "[WARN]  -Force: ссылки будут очищены"
-	Write-Host ""
+	if ($Force) {
+		Write-Host "[WARN]  -Force: ссылки будут очищены после подтверждения пользователя"
+		Write-Host ""
+	}
 } elseif (-not $configDir) {
 	Write-Host "[WARN]  Корень конфигурации не найден — ссылки в других объектах не проверены"
+}
+
+# --- Предварительный просмотр без изменений ---
+
+if ($DryRun) {
+	Write-Host "[DRY RUN] План удаления формы: $formRef"
+	if (Test-Path -LiteralPath $formDir) {
+		$filesInForm = @(Get-ChildItem -LiteralPath $formDir -Recurse -File)
+		Write-Host "[DRY RUN] Будет удалён каталог: $formDir ($($filesInForm.Count) файлов)"
+		foreach ($file in ($filesInForm | Sort-Object FullName)) {
+			Write-Host "        $($file.FullName)"
+		}
+	}
+	if (Test-Path -LiteralPath $formMetaPath) {
+		Write-Host "[DRY RUN] Будет удалён файл: $formMetaPath"
+	}
+	Write-Host "[DRY RUN] Корневой XML будет изменён: $rootXmlPath"
+	Write-Host "        Будет удалена регистрация формы из ChildObjects и очищены собственные ссылки на неё."
+
+	if ($references.Count -gt 0) {
+		if ($Force) {
+			Write-Host "[DRY RUN] По -Force будут очищены внешние ссылки:"
+		} else {
+			Write-Host "[DRY RUN] Найденные внешние ссылки блокируют удаление без -Force:"
+		}
+		foreach ($ref in $references) {
+			Write-Host "        $($ref.Rel) — <$($ref.Tag)>"
+		}
+	} elseif (-not $configDir) {
+		Write-Host "[DRY RUN] Внешние ссылки не проверены: корень конфигурации не найден."
+	} else {
+		Write-Host "[DRY RUN] Внешние ссылки не найдены."
+	}
+
+	Write-Host "[DRY RUN] Изменений не внесено."
+	exit 0
 }
 
 # --- Удаление файлов ---
