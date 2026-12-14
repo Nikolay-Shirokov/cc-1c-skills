@@ -11,12 +11,12 @@
   "expect": {
     "stdoutContains": [
       "[DRY RUN] План удаления формы",
-      "Каталог будет удалён",
-      "Файл будет удалён",
-      "Корневой XML будет изменён",
-      "Documents/Заказ.xml",
-      "Ext/HomePageWorkArea.xml",
-      "Изменений не внесено"
+      "[DRY RUN] Будет удалён каталог",
+      "[DRY RUN] Будет удалён файл",
+      "[DRY RUN] Корневой XML будет изменён",
+      "Заказ.xml — <ChoiceForm>",
+      "HomePageWorkArea.xml — <Form>",
+      "[DRY RUN] Изменений не внесено"
     ],
     "files": [
       "Catalogs/Товары.xml",
