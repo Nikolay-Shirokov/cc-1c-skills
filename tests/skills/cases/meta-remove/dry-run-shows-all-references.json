@@ -1,0 +1,39 @@
+{
+  "name": "DryRun выводит все ссылки, даже если их больше двадцати",
+  "setup": "fixture:commonform-referenced",
+  "object": "CommonForm.МояФорма",
+  "args_extra": [
+    "-DryRun",
+    "-Force"
+  ],
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "Extra/References.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Root>\n<DefaultForm01>CommonForm.МояФорма</DefaultForm01>\n<DefaultForm02>CommonForm.МояФорма</DefaultForm02>\n<DefaultForm03>CommonForm.МояФорма</DefaultForm03>\n<DefaultForm04>CommonForm.МояФорма</DefaultForm04>\n<DefaultForm05>CommonForm.МояФорма</DefaultForm05>\n<DefaultForm06>CommonForm.МояФорма</DefaultForm06>\n<DefaultForm07>CommonForm.МояФорма</DefaultForm07>\n<DefaultForm08>CommonForm.МояФорма</DefaultForm08>\n<DefaultForm09>CommonForm.МояФорма</DefaultForm09>\n<DefaultForm10>CommonForm.МояФорма</DefaultForm10>\n<DefaultForm11>CommonForm.МояФорма</DefaultForm11>\n<DefaultForm12>CommonForm.МояФорма</DefaultForm12>\n<DefaultForm13>CommonForm.МояФорма</DefaultForm13>\n<DefaultForm14>CommonForm.МояФорма</DefaultForm14>\n<DefaultForm15>CommonForm.МояФорма</DefaultForm15>\n<DefaultForm16>CommonForm.МояФорма</DefaultForm16>\n<DefaultForm17>CommonForm.МояФорма</DefaultForm17>\n<DefaultForm18>CommonForm.МояФорма</DefaultForm18>\n<DefaultForm19>CommonForm.МояФорма</DefaultForm19>\n<DefaultForm20>CommonForm.МояФорма</DefaultForm20>\n<DefaultForm21>CommonForm.МояФорма</DefaultForm21>\n<DefaultForm22>CommonForm.МояФорма</DefaultForm22>\n<DefaultForm23>CommonForm.МояФорма</DefaultForm23>\n<DefaultForm24>CommonForm.МояФорма</DefaultForm24>\n<DefaultForm25>CommonForm.МояФорма</DefaultForm25>\n</Root>\n"
+      }
+    }
+  ],
+  "noSnapshot": "Проверяется полный список ссылок в выводе DryRun; пути и временный рабочий каталог не фиксируются снэпшотом.",
+  "expect": {
+    "stdoutContains": [
+      "Found ",
+      "Extra/References.xml",
+      "DefaultForm25",
+      "[DRY-RUN]"
+    ],
+    "stdoutNotContains": [
+      "... and"
+    ],
+    "fileContains": [
+      {
+        "file": "Extra/References.xml",
+        "text": "<DefaultForm25>CommonForm.МояФорма</DefaultForm25>"
+      },
+      {
+        "file": "Configuration.xml",
+        "text": "<DefaultReportForm>CommonForm.МояФорма</DefaultReportForm>"
+      }
+    ]
+  }
+}
