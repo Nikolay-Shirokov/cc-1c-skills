@@ -525,7 +525,7 @@ if ($references.Count -gt 0) {
 		Write-Host "        $($ref.File)"
 		Write-Host "          pattern: $($ref.Pattern)"
 		$shown++
-		if ($shown -ge 20) {
+		if (-not $DryRun -and $shown -ge 20) {
 			$remaining = $references.Count - $shown
 			if ($remaining -gt 0) {
 				Write-Host "        ... and $remaining more"
