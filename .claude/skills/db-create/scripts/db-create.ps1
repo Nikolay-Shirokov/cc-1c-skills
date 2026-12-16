@@ -1,4 +1,4 @@
-﻿# db-create v1.27 — Create 1C information base
+﻿# db-create v1.28 — Create 1C information base
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -691,6 +691,9 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     if ($engine -eq "ibcmd") {
         # --- ibcmd branch (file infobase only) ---
+        if ($AddToList -or $ListName) {
+            Write-Host "[WARN] -AddToList/-ListName are not supported by ibcmd — the base will be created but not added to the 1C base list." -ForegroundColor Yellow
+        }
         $arguments = @("infobase", "create", "--db-path=$InfoBasePath", "--create-database")
         if ($UseTemplate) {
             if ([System.IO.Path]::GetExtension($UseTemplate) -ieq ".dt") {

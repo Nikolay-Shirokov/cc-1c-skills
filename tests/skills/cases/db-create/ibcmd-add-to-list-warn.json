@@ -1,0 +1,33 @@
+{
+  "name": "ibcmd: -AddToList/-ListName не поддерживаются — предупреждение, база создаётся",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "ibcmd.cmd",
+        "content": "@echo off\r\necho ARGS: %*\r\nif not exist \"%~dp0ib\\\" mkdir \"%~dp0ib\"\r\n> \"%~dp0ib\\1Cv8.1CD\" echo stub\r\nexit /b 0\r\n"
+      }
+    }
+  ],
+  "expect": {
+    "stdoutContains": [
+      "[WARN] -AddToList/-ListName are not supported by ibcmd",
+      "ARGS: infobase create",
+      "Information base created successfully"
+    ],
+    "stdoutNotContains": "/AddToList",
+    "files": [
+      "ib/1Cv8.1CD"
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{workDir}\\ibcmd.cmd",
+    "-InfoBasePath",
+    "{workDir}\\ib",
+    "-AddToList",
+    "-ListName",
+    "Новая база"
+  ],
+  "noSnapshot": "проверяется предупреждение и вызов платформы",
+  "osOnly": "win32"
+}

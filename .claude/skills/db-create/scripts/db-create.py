@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-create v1.27 — Create 1C information base
+# db-create v1.28 — Create 1C information base
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -619,6 +619,8 @@ def main():
 
     # --- ibcmd branch (file infobase only) ---
     if engine == "ibcmd":
+        if args.AddToList or args.ListName:
+            print("[WARN] -AddToList/-ListName are not supported by ibcmd — the base will be created but not added to the 1C base list.")
         arguments = ["infobase", "create", f"--db-path={args.InfoBasePath}", "--create-database"]
         if args.UseTemplate:
             if os.path.splitext(args.UseTemplate)[1].lower() == ".dt":
