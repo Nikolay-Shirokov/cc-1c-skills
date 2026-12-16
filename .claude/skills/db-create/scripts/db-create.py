@@ -572,8 +572,10 @@ def main():
     parser.add_argument("-InfoBaseServer", default="")
     parser.add_argument("-InfoBaseRef", default="")
     parser.add_argument("-UseTemplate", default="")
-    parser.add_argument("-AddToList", action="store_true")
-    parser.add_argument("-ListName", default="")
+    parser.add_argument("-AddToList", action="store_true",
+                        help="Add the base to the 1C base list (1cv8 only)")
+    parser.add_argument("-ListName", default="",
+                        help="Name in the 1C base list (1cv8 only; implies -AddToList)")
     parser.add_argument("-AdditionalV8Arguments", nargs="*", default=[],
                         help="Extra 1cv8 arguments, e.g. /UseHwLicenses+")
     parser.add_argument("-AdditionalIbcmdArguments", nargs="*", default=[],
@@ -620,7 +622,7 @@ def main():
     # --- ibcmd branch (file infobase only) ---
     if engine == "ibcmd":
         if args.AddToList or args.ListName:
-            print("[WARN] -AddToList/-ListName are not supported by ibcmd — the base will be created but not added to the 1C base list.")
+            print("[WARN] -AddToList/-ListName are not supported by ibcmd — the base will not be added to the 1C base list.")
         arguments = ["infobase", "create", f"--db-path={args.InfoBasePath}", "--create-database"]
         if args.UseTemplate:
             if os.path.splitext(args.UseTemplate)[1].lower() == ".dt":
@@ -669,7 +671,7 @@ def main():
             arguments.extend(["/UseTemplate", f'"{args.UseTemplate}"'])
 
         # --- Add to list ---
-        if args.AddToList:
+        if args.AddToList or args.ListName:
             if args.ListName:
                 arguments.extend(["/AddToList", quote_text(args.ListName)])
             else:

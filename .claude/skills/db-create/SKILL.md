@@ -44,7 +44,7 @@ powershell.exe -NoProfile -File "${CLAUDE_SKILL_DIR}/scripts/db-create.ps1" <п�
 | `-InfoBaseRef <имя>` | * | Имя базы на сервере |
 | `-UseTemplate <файл>` | нет | Создать из шаблона (.cf или .dt) |
 | `-AddToList` | нет | Добавить в список баз 1С (только `1cv8`) |
-| `-ListName <имя>` | нет | Имя базы в списке (только `1cv8`) |
+| `-ListName <имя>` | нет | Имя базы в списке (только `1cv8`, подразумевает `-AddToList`) |
 | `-AdditionalV8Arguments <список>` | нет | Доп. аргументы запуска `1cv8.exe` через запятую, напр. `/UseHwLicenses+` |
 | `-AdditionalIbcmdArguments <список>` | нет | Доп. аргументы `ibcmd` через запятую, в форме `--ключ=значение` |
 

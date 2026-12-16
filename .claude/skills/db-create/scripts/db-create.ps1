@@ -25,10 +25,10 @@
     Путь к файлу шаблона (.cf или .dt)
 
 .PARAMETER AddToList
-    Добавить в список баз 1С
+    Добавить в список баз 1С (только 1cv8)
 
 .PARAMETER ListName
-    Имя базы в списке
+    Имя базы в списке (только 1cv8; подразумевает -AddToList)
 
 .PARAMETER AdditionalV8Arguments
     Дополнительные аргументы запуска 1cv8.exe (например /UseHwLicenses+)
@@ -692,7 +692,7 @@ try {
     if ($engine -eq "ibcmd") {
         # --- ibcmd branch (file infobase only) ---
         if ($AddToList -or $ListName) {
-            Write-Host "[WARN] -AddToList/-ListName are not supported by ibcmd — the base will be created but not added to the 1C base list." -ForegroundColor Yellow
+            Write-Host "[WARN] -AddToList/-ListName are not supported by ibcmd — the base will not be added to the 1C base list." -ForegroundColor Yellow
         }
         $arguments = @("infobase", "create", "--db-path=$InfoBasePath", "--create-database")
         if ($UseTemplate) {
@@ -739,7 +739,7 @@ try {
     }
 
     # --- Add to list ---
-    if ($AddToList) {
+    if ($AddToList -or $ListName) {
         if ($ListName) {
             $arguments += "/AddToList", (ConvertTo-QuotedText $ListName)
         } else {

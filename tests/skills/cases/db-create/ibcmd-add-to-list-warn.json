@@ -1,5 +1,5 @@
 {
-  "name": "ibcmd: -AddToList/-ListName не поддерживаются — предупреждение, база создаётся",
+  "name": "ibcmd: -AddToList не поддерживается — предупреждение, база создаётся",
   "preRun": [
     {
       "writeFile": {
@@ -24,9 +24,7 @@
     "{workDir}\\ibcmd.cmd",
     "-InfoBasePath",
     "{workDir}\\ib",
-    "-AddToList",
-    "-ListName",
-    "Новая база"
+    "-AddToList"
   ],
   "noSnapshot": "проверяется предупреждение и вызов платформы",
   "osOnly": "win32"
