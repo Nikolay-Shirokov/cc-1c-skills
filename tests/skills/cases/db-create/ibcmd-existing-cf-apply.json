@@ -23,6 +23,7 @@
   "expect": {
     "stdoutContains": [
       "ARGS: infobase create",
+      "--load=",
       "--apply --force"
     ],
     "files": [
