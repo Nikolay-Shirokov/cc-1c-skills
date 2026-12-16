@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-create v1.26 — Create 1C information base
+# db-create v1.27 — Create 1C information base
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -624,7 +624,7 @@ def main():
             if os.path.splitext(args.UseTemplate)[1].lower() == ".dt":
                 arguments.append(f"--restore={args.UseTemplate}")
             else:
-                arguments.extend([f"--load={args.UseTemplate}", "--apply"])
+                arguments.extend([f"--load={args.UseTemplate}", "--apply", "--force"])
         ib_data = tempfile.mkdtemp(prefix="ibcmd_data_")
         atexit.register(shutil.rmtree, ib_data, ignore_errors=True)
         arguments.append(f"--data={ib_data}")

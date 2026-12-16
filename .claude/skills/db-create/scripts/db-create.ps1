@@ -1,4 +1,4 @@
-﻿# db-create v1.26 — Create 1C information base
+﻿# db-create v1.27 — Create 1C information base
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -696,7 +696,7 @@ try {
             if ([System.IO.Path]::GetExtension($UseTemplate) -ieq ".dt") {
                 $arguments += "--restore=$UseTemplate"
             } else {
-                $arguments += "--load=$UseTemplate", "--apply"
+                $arguments += "--load=$UseTemplate", "--apply", "--force"
             }
         }
         $arguments += "--data=$tempDir"
