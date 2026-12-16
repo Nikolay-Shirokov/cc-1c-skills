@@ -1,0 +1,91 @@
+{
+  "name": "Собственный объект-цель ссылочного типа не считается заимствованным (без тега и с явным Native)",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": [
+        { "type": "Catalog", "name": "Номенклатура" },
+        { "type": "Catalog", "name": "Склад" },
+        {
+          "type": "Document",
+          "name": "ЗаказКлиента",
+          "attributes": [
+            "Товар: CatalogRef.Номенклатура",
+            "Склад: CatalogRef.Склад"
+          ]
+        }
+      ],
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-NamePrefix": "Тест_",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": [
+        {
+          "type": "Catalog",
+          "name": "Номенклатура",
+          "attributes": ["Локальный: String(10)"]
+        },
+        {
+          "type": "Catalog",
+          "name": "Склад",
+          "attributes": ["ЛокальныйСклад: String(10)"]
+        }
+      ],
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}/cfe" }
+    },
+    {
+      "editFile": "cfe/Catalogs/Склад.xml",
+      "replace": "<Name>Склад</Name>",
+      "with": "<ObjectBelonging>Native</ObjectBelonging><Name>Склад</Name>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Document.ЗаказКлиента.Attribute.Товар ;; Document.ЗаказКлиента.Attribute.Склад"
+  },
+  "noSnapshot": "проверяются предупреждения и неизменность собственных объектов",
+  "expect": {
+    "stdoutContains": [
+      "Extension object exists but is not adopted: Catalog.Номенклатура — skipping auto-borrow",
+      "Extension object exists but is not adopted: Catalog.Склад — skipping auto-borrow"
+    ],
+    "stdoutNotContains": [
+      "Already borrowed: Catalog.Номенклатура",
+      "Auto-borrowed: Catalog.Номенклатура",
+      "Already borrowed: Catalog.Склад",
+      "Auto-borrowed: Catalog.Склад"
+    ],
+    "fileContains": [
+      {
+        "file": "cfe/Catalogs/Номенклатура.xml",
+        "text": "<Name>Локальный</Name>"
+      },
+      {
+        "file": "cfe/Catalogs/Склад.xml",
+        "text": [
+          "<ObjectBelonging>Native</ObjectBelonging>",
+          "<Name>ЛокальныйСклад</Name>"
+        ]
+      }
+    ],
+    "fileNotContains": [
+      {
+        "file": "cfe/Catalogs/Номенклатура.xml",
+        "text": "<ObjectBelonging>Adopted</ObjectBelonging>"
+      },
+      {
+        "file": "cfe/Catalogs/Склад.xml",
+        "text": "<ObjectBelonging>Adopted</ObjectBelonging>"
+      }
+    ]
+  }
+}

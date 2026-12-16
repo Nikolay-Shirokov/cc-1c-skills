@@ -1,4 +1,4 @@
-﻿# cfe-validate v1.42 — Validate 1C configuration extension structure (CFE)
+﻿# cfe-validate v1.43 — Validate 1C configuration extension structure (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -943,7 +943,11 @@ function Test-BorrowedSubItem {
 	$subProps = $subItem.SelectSingleNode("md:Properties", $nsm)
 	if (-not $subProps) { return $false }
 	$subOb = $subProps.SelectSingleNode("md:ObjectBelonging", $nsm)
-	if ($subOb -and $subOb.InnerText) { return $true }
+	if ($subOb) {
+		$obValue = $subOb.InnerText.Trim()
+		if ($obValue -ceq "Native") { return $false }
+		if ($obValue) { return $true }
+	}
 	$subExt = $subProps.SelectSingleNode("md:ExtendedConfigurationObject", $nsm)
 	return [bool]($subExt -and $subExt.InnerText)
 }
@@ -2428,6 +2432,18 @@ if (-not $script:stopped -and $childObjNode) {
 		$objName18 = $child.InnerText.Trim()
 		if (-not $objName18) { continue }
 		$dirName = $childTypeDirMap[$typeName]
+		if ($srcRoot) {
+			$ownObjFile = Join-Path (Join-Path $configDir $dirName) "$objName18.xml"
+			if ((Test-Path -LiteralPath $ownObjFile) -and -not (Test-ObjectAdopted $typeName $objName18)) {
+				$srcOwnName = Get-SourceObjectName (Join-Path $srcRoot $dirName) $objName18
+				if ($srcOwnName) {
+					Report-Error "18. ${typeName}.${objName18}: own object of the extension, but the source configuration has an object with this name (${typeName}.${srcOwnName}) — the platform loads the extension but does not update the database («Уже существует объект с именем …»). Rename the own object (add the extension prefix)"
+					$check18Ok = $false
+					if ($script:stopped) { break }
+					continue
+				}
+			}
+		}
 		$extIdx = if ($extIdxCache.ContainsKey("$typeName.$objName18")) { $extIdxCache["$typeName.$objName18"] } else { Get-MdIdIndex (Join-Path $configDir $dirName) $typeName $objName18 $true }
 		if (-not $extIdx -or $extIdx.Count -eq 0) { continue }
 		# О дубле сказано выше; советы про переименование к нему неприменимы

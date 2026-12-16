@@ -1,9 +1,13 @@
 {
-  "name": "С -ConfigPath: собственные ТЧ, реквизит (в другом регистре), значение перечисления, команда и макет совпадают по имени с незаимствованными подобъектами источника; ТЧ с именем реквизита источника — можно",
+  "name": "С -ConfigPath: собственные ТЧ, реквизит (в другом регистре), значение перечисления, команда, макет и объект верхнего уровня совпадают по имени с объектами источника",
   "preRun": [
     {
       "script": "meta-compile/scripts/meta-compile",
       "input": [
+        {
+          "type": "Catalog",
+          "name": "Склады"
+        },
         {
           "type": "Enum",
           "name": "Статусы",
@@ -111,6 +115,18 @@
         "-TemplateType": "SpreadsheetDocument",
         "-SrcDir": "{workDir}/cfe/Documents"
       }
+    },
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Склады",
+        "attributes": ["Тест_Поле: String(10)"]
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}/cfe"
+      }
     }
   ],
   "params": {
@@ -128,7 +144,8 @@
       "18. Document.ЗаказКлиента.Attribute.КОММЕНТАРИЙ: own sub-object, but the source configuration has an unborrowed sub-object with this name (Document.ЗаказКлиента.Attribute.Комментарий)",
       "18. Enum.Статусы.EnumValue.Закрыт: own sub-object",
       "18. Document.ЗаказКлиента.Command.Печать: own sub-object",
-      "18. Document.ЗаказКлиента.Template.ПечатьЗаказа: own sub-object"
+      "18. Document.ЗаказКлиента.Template.ПечатьЗаказа: own sub-object",
+      "18. Catalog.Склады: own object of the extension, but the source configuration has an object with this name (Catalog.Склады)"
     ],
     "stdoutNotContains": "TabularSection.Статус:"
   }

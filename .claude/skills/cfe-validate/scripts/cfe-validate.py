@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-validate v1.42 — Validate 1C configuration extension structure (CFE)
+# cfe-validate v1.43 — Validate 1C configuration extension structure (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates extension Configuration.xml: root, InternalInfo, extension properties, ChildObjects, borrowed objects."""
 import sys, os, argparse, re
@@ -1015,8 +1015,12 @@ def main():
         if sub_props is None:
             return False
         sub_ob = sub_props.find(f'{{{MD}}}ObjectBelonging')
-        if sub_ob is not None and (sub_ob.text or ''):
-            return True
+        if sub_ob is not None:
+            ob_value = (sub_ob.text or '').strip()
+            if ob_value == 'Native':
+                return False
+            if ob_value:
+                return True
         sub_ext = sub_props.find(f'{{{MD}}}ExtendedConfigurationObject')
         return sub_ext is not None and bool(sub_ext.text or '')
 
@@ -2474,6 +2478,25 @@ def main():
             if not obj_name18:
                 continue
             dir_name = CHILD_TYPE_DIR_MAP[type_name]
+            if src_root:
+                own_obj_file = os.path.join(config_dir, dir_name, f'{obj_name18}.xml')
+                if os.path.isfile(own_obj_file):
+                    own_adopted = False
+                    try:
+                        own_root = etree.parse(own_obj_file).getroot()
+                        own_el = next((c for c in own_root if isinstance(c.tag, str)), None)
+                        if own_el is not None:
+                            own_adopted = is_adopted_md_el(own_el, True)
+                    except Exception:
+                        pass
+                    if not own_adopted:
+                        src_own_name = source_object_name(os.path.join(src_root, dir_name), obj_name18)
+                        if src_own_name:
+                            r.error(f'18. {type_name}.{obj_name18}: own object of the extension, but the source configuration has an object with this name ({type_name}.{src_own_name}) — the platform loads the extension but does not update the database («Уже существует объект с именем …»). Rename the own object (add the extension prefix)')
+                            check18_ok = False
+                            if r.stopped:
+                                break
+                            continue
             ext_idx = (ext_idx_cache[f'{type_name}.{obj_name18}'] if f'{type_name}.{obj_name18}' in ext_idx_cache
                        else md_id_index(os.path.join(config_dir, dir_name), type_name, obj_name18, True))
             if not ext_idx:
