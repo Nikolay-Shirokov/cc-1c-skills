@@ -1,0 +1,49 @@
+{
+  "name": "Расширенный тип заимствованного свойства: MultiState без ExtendedProperty, ExtendedProperty без MultiState/ExtendValue, дубль типа источника в ExtendValue",
+  "setup": "fixture:adopted-modes",
+  "preRun": [
+    {
+      "editFile": "Catalogs/Items.xml",
+      "replace": "<InternalInfo>\r\n\t\t\t\t\t<xr:PropertyState>\r\n\t\t\t\t\t\t<xr:Property>Type</xr:Property>\r\n\t\t\t\t\t\t<xr:State>MultiState</xr:State>\r\n\t\t\t\t\t</xr:PropertyState>\r\n\t\t\t\t</InternalInfo>",
+      "with": "<InternalInfo/>"
+    },
+    {
+      "editFile": "Catalogs/Items.xml",
+      "replace": "<v8:Length>20</v8:Length>",
+      "with": "<v8:Length>10</v8:Length>"
+    },
+    {
+      "editFile": "Catalogs/Items.xml",
+      "replace": "<InternalInfo/>\r\n\t\t\t\t<Properties>\r\n\t\t\t\t\t<ObjectBelonging>Adopted</ObjectBelonging>\r\n\t\t\t\t\t<Name>Article</Name>",
+      "with": "<InternalInfo>\r\n\t\t\t\t\t<xr:PropertyState>\r\n\t\t\t\t\t\t<xr:Property>Type</xr:Property>\r\n\t\t\t\t\t\t<xr:State>MultiState</xr:State>\r\n\t\t\t\t\t</xr:PropertyState>\r\n\t\t\t\t</InternalInfo>\r\n\t\t\t\t<Properties>\r\n\t\t\t\t\t<ObjectBelonging>Adopted</ObjectBelonging>\r\n\t\t\t\t\t<Name>Article</Name>"
+    },
+    {
+      "editFile": "DefinedTypes/DT.xml",
+      "replace": "</xr:GeneratedType>\r\n\t\t</InternalInfo>",
+      "with": "</xr:GeneratedType>\r\n\t\t\t<xr:PropertyState>\r\n\t\t\t\t<xr:Property>Type</xr:Property>\r\n\t\t\t\t<xr:State>MultiState</xr:State>\r\n\t\t\t</xr:PropertyState>\r\n\t\t</InternalInfo>"
+    },
+    {
+      "editFile": "DefinedTypes/DT.xml",
+      "replace": "<Type>\r\n\t\t\t\t<v8:Type>xs:string</v8:Type>\r\n\t\t\t\t<v8:StringQualifiers>\r\n\t\t\t\t\t<v8:Length>10</v8:Length>\r\n\t\t\t\t\t<v8:AllowedLength>Variable</v8:AllowedLength>\r\n\t\t\t\t</v8:StringQualifiers>\r\n\t\t\t</Type>",
+      "with": "<Type xsi:type=\"xr:ExtendedProperty\"/>"
+    }
+  ],
+  "params": {
+    "extensionPath": "."
+  },
+  "args_extra": [
+    "-ConfigPath",
+    "{workDir}/src",
+    "-Detailed"
+  ],
+  "expectError": true,
+  "noSnapshot": "навык ничего не пишет, проверяется текст и код возврата",
+  "expect": {
+    "stdoutContains": [
+      "18. Catalog.Items.Attribute.Article: Type has PropertyState Type=MultiState but is not xsi:type='xr:ExtendedProperty'",
+      "18. Catalog.Items.Attribute.Value: Type is xr:ExtendedProperty without PropertyState Type=MultiState",
+      "18. Catalog.Items.Attribute.Value: Type (extend part) includes xs:string already present in the source configuration (String(10),",
+      "18. DefinedType.DT: Type xsi:type='xr:ExtendedProperty' has no xr:ExtendValue"
+    ]
+  }
+}

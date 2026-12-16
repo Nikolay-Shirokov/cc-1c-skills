@@ -1,4 +1,4 @@
-﻿# meta-edit v1.78 — Edit existing 1C metadata object XML
+﻿# meta-edit v1.79 — Edit existing 1C metadata object XML
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -2852,7 +2852,9 @@ function Process-Remove($removeDef) {
 
 function Modify-Properties($propsDef) {
 	$propsDef.PSObject.Properties | ForEach-Object {
-		$propName = Get-CanonicalName $_.Name ($script:knownObjectProps + @($script:complexPropertyMap.Keys))
+		$rawPropName = $_.Name
+		$isTypeAdd = ("$rawPropName" -match '^type\s*\+$')
+		$propName = if ($isTypeAdd) { 'Type' } else { Get-CanonicalName $rawPropName ($script:knownObjectProps + @($script:complexPropertyMap.Keys)) }
 		$propValue = $_.Value
 
 		# Свойство-список: наличие элемента решает Get-ListPropertyElement (тип объекта, заимствование)
@@ -2917,6 +2919,16 @@ function Modify-Properties($propsDef) {
 		# Structural value-type property (корневой <Type> у Константы, ПВХ) —
 		# перестроить дескриптор типа через Build-ValueTypeXml (не расплющивать в скаляр)
 		if ($propName -ceq "Type") {
+			if ($isTypeAdd) {
+				$isAdopted = Test-ObjectAdopted
+				if (Add-TypeToTarget $script:objElement $script:propertiesEl $propValue $isAdopted "Type of $($script:objType).$($script:objName)") {
+					$script:modifyCount++
+				}
+				return
+			}
+			if (Test-ObjectAdopted) {
+				Die "type= replaces the type of an own property only; the type of borrowed $($script:objType).$($script:objName) is inherited from the main configuration — use type+= to add types"
+			}
 			$typeIndent = Get-ChildIndent $script:propertiesEl
 			$newTypeXml = Build-ValueTypeXml $typeIndent $valueStr
 			$newTypeNodes = Import-Fragment $newTypeXml
@@ -3172,7 +3184,16 @@ function Modify-ChildElements($modifyDef, [string]$childType) {
 						$script:modifyCount++
 					}
 				}
+				"type+" {
+					$isAdopted = Test-PropsAdopted $propsEl
+					if (Add-TypeToTarget $el $propsEl $changeValue $isAdopted "$xmlTag '$elemName'") {
+						$script:modifyCount++
+					}
+				}
 				"type" {
+					if (Test-PropsAdopted $propsEl) {
+						Die "type= replaces the type of an own property only; the type of borrowed $xmlTag '$elemName' is inherited from the main configuration — use type+= to add types"
+					}
 					# Change type
 					$typeEl = $null
 					foreach ($gc in $propsEl.ChildNodes) {
@@ -3453,7 +3474,7 @@ $script:knownChildProps = @(
 # Ключи веток modify дочернего элемента в их написании. Стоят перед knownChildProps: при канонизации
 # первый выигрывает, и Name уходит в ветку переименования name, а не в скалярную.
 $script:childModifyKeys = @(
-	'add','remove','modify','name','type','synonym','Format','EditFormat','ToolTip','ChoiceForm','MinValue','MaxValue',
+	'add','remove','modify','name','type','type+','synonym','Format','EditFormat','ToolTip','ChoiceForm','MinValue','MaxValue',
 	'LinkByType','ChoiceParameterLinks','ChoiceParameters','FillValue'
 )
 
@@ -3923,6 +3944,335 @@ function Ensure-PredefinedPropertyState {
 	$fragXml = "$iiIndent<xr:PropertyState>`r`n$iiIndent`t<xr:Property>Predefined</xr:Property>`r`n$iiIndent`t<xr:State>Extended</xr:State>`r`n$iiIndent</xr:PropertyState>"
 	$nodes = Import-Fragment $fragXml
 	Insert-BeforeElement $ii $nodes[0] $firstState $iiIndent
+}
+
+# --- Расширение типа (type+=) -------------------------------------------------------------
+
+function Test-PropsAdopted($propsEl) {
+	foreach ($ch in $propsEl.ChildNodes) {
+		if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'ObjectBelonging') {
+			return ($ch.InnerText.Trim() -ceq 'Adopted')
+		}
+	}
+	return $false
+}
+
+function Get-XmlSig($node) {
+	if ($node -isnot [System.Xml.XmlElement]) {
+		if ($null -eq $node.Value) { return "" }
+		$t = $node.Value.Trim()
+		if ($node.ParentNode -and $node.ParentNode.LocalName -in @('Type', 'TypeSet') -and $t -match '^(?!xs:|v8:)([A-Za-z_][\w.-]*):(.+)$') {
+			return 'cfg:' + $Matches[2]
+		}
+		return $t
+	}
+	$parts = New-Object System.Collections.Generic.List[string]
+	$parts.Add($node.LocalName)
+	foreach ($ch in $node.ChildNodes) {
+		if ($ch.NodeType -eq 'Element') { $parts.Add((Get-XmlSig $ch)) }
+		elseif ($ch.NodeType -eq 'Text' -or $ch.NodeType -eq 'CDATA') {
+			$t = $ch.Value.Trim()
+			if ($t) { $parts.Add($t) }
+		}
+	}
+	return ($parts -join '(') + ')'
+}
+
+function Get-TypeComponentSigsFromNodes($nodes) {
+	$comps = New-Object System.Collections.Generic.List[string]
+	$cur = $null
+	foreach ($n in $nodes) {
+		if (-not $n -or $n.NodeType -ne 'Element') { continue }
+		$ln = $n.LocalName
+		if ($ln -eq 'Type' -or $ln -eq 'TypeSet') {
+			if ($null -ne $cur) { $comps.Add($cur) }
+			$cur = Get-XmlSig $n
+		} elseif (($ln -like '*Qualifiers') -and ($null -ne $cur)) {
+			$cur = $cur + '|' + (Get-XmlSig $n)
+		}
+	}
+	if ($null -ne $cur) { $comps.Add($cur) }
+	return $comps.ToArray()
+}
+
+function Get-TypePartNodes([string]$part, [string]$indent) {
+	$inner = Build-TypeContentXml $indent $part
+	if (-not $inner) { return @() }
+	$nodes = Import-Fragment $inner
+	$out = @()
+	foreach ($n in $nodes) { $out += $n }
+	return $out
+}
+
+function Get-TypePartSig([string]$part) {
+	$nodes = @(Get-TypePartNodes $part "")
+	$sigs = @(Get-TypeComponentSigsFromNodes $nodes)
+	return ($sigs -join '|')
+}
+
+function Split-TypeAddValue($value) {
+	$parts = New-Object System.Collections.Generic.List[string]
+	if ($value -is [System.Collections.IEnumerable] -and -not ($value -is [string])) {
+		foreach ($v in $value) {
+			$s = "$v".Trim()
+			if (-not $s) { continue }
+			foreach ($p in ($s -split '\s*\+\s*')) {
+				$p = $p.Trim()
+				if ($p) { $parts.Add($p) }
+			}
+		}
+	} else {
+		foreach ($p in ("$value" -split '\s*\+\s*')) {
+			$p = $p.Trim()
+			if ($p) { $parts.Add($p) }
+		}
+	}
+	return $parts.ToArray()
+}
+
+function Get-NewTypeParts($parts, $existingSigs, [string]$label, [bool]$allowExistingBase = $false) {
+	$seen = New-Object System.Collections.Generic.List[string]
+	$existingBase = New-Object System.Collections.Generic.List[string]
+	foreach ($s in @($existingSigs)) {
+		$seen.Add($s)
+		$bk = ($s -split '\|', 2)[0]
+		if (-not $existingBase.Contains($bk)) { $existingBase.Add($bk) }
+	}
+	$newBase = New-Object System.Collections.Generic.List[string]
+	$result = New-Object System.Collections.Generic.List[string]
+	foreach ($p in @($parts)) {
+		$sig = Get-TypePartSig $p
+		if ($seen.Contains($sig)) {
+			Warn "Type '$p' is already present in $label, skipping"
+			continue
+		}
+		$bk = ($sig -split '\|', 2)[0]
+		if ((-not $allowExistingBase) -and $existingBase.Contains($bk)) {
+			Die "Type '$p': base type is already present in $label with different qualifiers — a TypeDescription allows one qualifier set per base type"
+		}
+		if ($newBase.Contains($bk)) {
+			Die "Type '$p': base type is listed twice in type+ for $label with different qualifiers — specify it once"
+		}
+		$seen.Add($sig)
+		$newBase.Add($bk)
+		$result.Add($p)
+	}
+	return $result.ToArray()
+}
+
+function Ensure-TypeMultiState($ownerElement) {
+	if ($script:formatRank -lt 219) {
+		Die "Borrowed type extension requires format 2.19+ (file is $($script:formatVersion))"
+	}
+	$ii = $null
+	foreach ($ch in $ownerElement.ChildNodes) {
+		if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'InternalInfo') { $ii = $ch; break }
+	}
+	$ownerIndent = Get-ChildIndent $ownerElement
+	if (-not $ii) {
+		$iiIndent = $ownerIndent
+		$frag = "$iiIndent<InternalInfo>`r`n$iiIndent`t<xr:PropertyState>`r`n$iiIndent`t`t<xr:Property>Type</xr:Property>`r`n$iiIndent`t`t<xr:State>MultiState</xr:State>`r`n$iiIndent`t</xr:PropertyState>`r`n$iiIndent</InternalInfo>"
+		$nodes = Import-Fragment $frag
+		$propsRef = $null
+		foreach ($ch in $ownerElement.ChildNodes) {
+			if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'Properties') { $propsRef = $ch; break }
+		}
+		Insert-BeforeElement $ownerElement $nodes[0] $propsRef $iiIndent
+		return
+	}
+	$existing = $null
+	foreach ($ch in $ii.ChildNodes) {
+		if ($ch.NodeType -ne 'Element' -or $ch.LocalName -ne 'PropertyState') { continue }
+		$pn = $null
+		foreach ($gc in $ch.ChildNodes) {
+			if ($gc.NodeType -eq 'Element' -and $gc.LocalName -eq 'Property') { $pn = $gc.InnerText.Trim(); break }
+		}
+		if ($pn -ceq 'Type') { $existing = $ch; break }
+	}
+	if ($existing) {
+		$state = $null
+		foreach ($gc in $existing.ChildNodes) {
+			if ($gc.NodeType -eq 'Element' -and $gc.LocalName -eq 'State') { $state = $gc; break }
+		}
+		if ($state) {
+			$oldState = $state.InnerText.Trim()
+			if ($oldState -cne 'MultiState') {
+				Warn "PropertyState Type was '$oldState' — changed to MultiState for type extension; review xr:CheckValue/xr:NotifyValue parts"
+			}
+			$state.InnerText = 'MultiState'
+		}
+		else {
+			$stIndent = Get-ChildIndent $existing
+			$stNodes = Import-Fragment "$stIndent<xr:State>MultiState</xr:State>"
+			Insert-BeforeElement $existing $stNodes[0] $null $stIndent
+		}
+		return
+	}
+	$hasElements = $false
+	foreach ($ch in $ii.ChildNodes) {
+		if ($ch.NodeType -eq 'Element') { $hasElements = $true; break }
+	}
+	$iiIndent = if ($hasElements) { Get-ChildIndent $ii } else { "$ownerIndent`t" }
+	$frag = "$iiIndent<xr:PropertyState>`r`n$iiIndent`t<xr:Property>Type</xr:Property>`r`n$iiIndent`t<xr:State>MultiState</xr:State>`r`n$iiIndent</xr:PropertyState>"
+	$nodes = Import-Fragment $frag
+	Insert-BeforeElement $ii $nodes[0] $null $iiIndent
+}
+
+function Test-ExtensionRootDir([string]$dir) {
+	$cfg = Join-Path $dir 'Configuration.xml'
+	if (-not (Test-Path -LiteralPath $cfg)) { return $false }
+	try {
+		$doc = New-Object System.Xml.XmlDocument
+		$doc.Load($cfg)
+		$cfgEl = $null
+		foreach ($ch in $doc.DocumentElement.ChildNodes) {
+			if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'Configuration') { $cfgEl = $ch; break }
+		}
+		if (-not $cfgEl) { return $false }
+		foreach ($ch in $cfgEl.ChildNodes) {
+			if ($ch.NodeType -ne 'Element' -or $ch.LocalName -ne 'Properties') { continue }
+			foreach ($p in $ch.ChildNodes) {
+				if ($p.NodeType -eq 'Element' -and ($p.LocalName -eq 'ObjectBelonging' -or $p.LocalName -eq 'ConfigurationExtensionPurpose')) { return $true }
+			}
+		}
+	} catch { }
+	return $false
+}
+
+function Get-ExtensionRoot([string]$path) {
+	$dir = Split-Path -Parent $path
+	for ($i = 0; $i -lt 12 -and $dir; $i++) {
+		if (Test-ExtensionRootDir $dir) { return $dir }
+		$parent = Split-Path -Parent $dir
+		if (-not $parent -or $parent -eq $dir) { break }
+		$dir = $parent
+	}
+	return $null
+}
+
+function Show-MissingRefTypeHints([string[]]$parts) {
+	$root = Get-ExtensionRoot $resolvedPath
+	if (-not $root) { return }
+	$refMap = @{
+		'CatalogRef' = @('Catalog', 'Catalogs')
+		'DocumentRef' = @('Document', 'Documents')
+		'EnumRef' = @('Enum', 'Enums')
+		'ChartOfAccountsRef' = @('ChartOfAccounts', 'ChartsOfAccounts')
+		'ChartOfCharacteristicTypesRef' = @('ChartOfCharacteristicTypes', 'ChartsOfCharacteristicTypes')
+		'ChartOfCalculationTypesRef' = @('ChartOfCalculationTypes', 'ChartsOfCalculationTypes')
+		'ExchangePlanRef' = @('ExchangePlan', 'ExchangePlans')
+		'BusinessProcessRef' = @('BusinessProcess', 'BusinessProcesses')
+		'BusinessProcessRoutePointRef' = @('BusinessProcess', 'BusinessProcesses')
+		'TaskRef' = @('Task', 'Tasks')
+		'DefinedType' = @('DefinedType', 'DefinedTypes')
+		'Characteristic' = @('ChartOfCharacteristicTypes', 'ChartsOfCharacteristicTypes')
+	}
+	$seen = @{}
+	foreach ($p in @($parts)) {
+		$inner = Build-TypeContentXml "" $p
+		if (-not $inner) { continue }
+		foreach ($m in [regex]::Matches($inner, '<v8:(?:Type|TypeSet)\b[^>]*>(?:\w+:)?([A-Za-z]+)\.([^<\s]+)</v8:(?:Type|TypeSet)>')) {
+			$kindRef = $m.Groups[1].Value
+			$name = $m.Groups[2].Value
+			if (-not $refMap.ContainsKey($kindRef)) { continue }
+			$kind = $refMap[$kindRef][0]
+			$dir = $refMap[$kindRef][1]
+			$key = "$kind.$name"
+			if ($seen.ContainsKey($key)) { continue }
+			$seen[$key] = $true
+			$file = Join-Path (Join-Path $root $dir) "$name.xml"
+			if (-not (Test-Path -LiteralPath $file)) {
+				Warn "Type $kindRef.$name requires $key in the extension — borrow it: cfe-borrow -Object $key -ConfigPath <source config>"
+			}
+		}
+	}
+}
+
+function Add-TypeToTarget($ownerElement, $propsEl, $value, [bool]$isAdopted, [string]$label) {
+	$parts = @(Split-TypeAddValue $value)
+	if ($parts.Count -eq 0) { Die "type+: no types specified for $label" }
+	$typeEl = $null
+	foreach ($ch in $propsEl.ChildNodes) {
+		if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'Type') { $typeEl = $ch; break }
+	}
+	$typeIndent = Get-ChildIndent $propsEl
+
+	if (-not $isAdopted) {
+		$existingSigs = @()
+		if ($typeEl) { $existingSigs = @(Get-TypeComponentSigsFromNodes $typeEl.ChildNodes) }
+		$toAdd = @(Get-NewTypeParts $parts $existingSigs $label)
+		if ($toAdd.Count -eq 0) { return $false }
+		if (-not $typeEl) {
+			$newNodes = Import-Fragment (Build-ValueTypeXml $typeIndent ($toAdd -join ' + '))
+			if ($newNodes.Count -gt 0) { Insert-PropertyInOrder $propsEl $newNodes[0] $script:attrPropOrder 'Type' }
+		} else {
+			$hasChildren = @($typeEl.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }).Count -gt 0
+			$childIndent = if ($hasChildren) { Get-ChildIndent $typeEl } else { "$typeIndent`t" }
+			foreach ($p in $toAdd) {
+				foreach ($node in @(Get-TypePartNodes $p $childIndent)) {
+					Insert-BeforeElement $typeEl $node $null $childIndent
+				}
+			}
+		}
+		Info "Added type(s) to ${label}: $($toAdd -join ', ')"
+		Show-MissingRefTypeHints $toAdd
+		return $true
+	}
+
+	$xsiNs = 'http://www.w3.org/2001/XMLSchema-instance'
+	$isExtended = $typeEl -and ($typeEl.GetAttribute('type', $xsiNs) -match 'ExtendedProperty')
+	if ($isExtended) {
+		$extendEl = $null
+		foreach ($ch in $typeEl.ChildNodes) {
+			if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'ExtendValue') { $extendEl = $ch; break }
+		}
+		$existingSigs = @()
+		if ($extendEl) { $existingSigs = @(Get-TypeComponentSigsFromNodes $extendEl.ChildNodes) }
+		$toAdd = @(Get-NewTypeParts $parts $existingSigs $label)
+		if ($toAdd.Count -eq 0) { return $false }
+		if ($extendEl) {
+			$hasChildren = @($extendEl.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }).Count -gt 0
+			$evChildIndent = if ($hasChildren) { Get-ChildIndent $extendEl } else { "$typeIndent`t`t" }
+			foreach ($p in $toAdd) {
+				foreach ($node in @(Get-TypePartNodes $p $evChildIndent)) {
+					Insert-BeforeElement $extendEl $node $null $evChildIndent
+				}
+			}
+		} else {
+			$hasTypeChildren = @($typeEl.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }).Count -gt 0
+			$evIndent = if ($hasTypeChildren) { Get-ChildIndent $typeEl } else { "$typeIndent`t" }
+			$innerIndent = "$evIndent`t"
+			$innerLines = @()
+			foreach ($p in $toAdd) { $innerLines += (Build-TypeContentXml $innerIndent $p) }
+			$frag = "$evIndent<xr:ExtendValue xsi:type=`"v8:TypeDescription`">`r`n" + ($innerLines -join "`r`n") + "`r`n$evIndent</xr:ExtendValue>"
+			$evNodes = Import-Fragment $frag
+			$ref = $null
+			foreach ($ch in $typeEl.ChildNodes) {
+				if ($ch.NodeType -eq 'Element' -and $ch.LocalName -eq 'NotifyValue') { $ref = $ch; break }
+			}
+			Insert-BeforeElement $typeEl $evNodes[0] $ref $evIndent
+		}
+	} else {
+		$existingSigs = @()
+		if ($typeEl) { $existingSigs = @(Get-TypeComponentSigsFromNodes $typeEl.ChildNodes) }
+		$toAdd = @(Get-NewTypeParts $parts $existingSigs $label $true)
+		if ($toAdd.Count -eq 0) { return $false }
+		$innerIndent = "$typeIndent`t`t"
+		$innerLines = @()
+		foreach ($p in $toAdd) { $innerLines += (Build-TypeContentXml $innerIndent $p) }
+		$frag = "$typeIndent<Type xsi:type=`"xr:ExtendedProperty`">`r`n$typeIndent`t<xr:ExtendValue xsi:type=`"v8:TypeDescription`">`r`n" + ($innerLines -join "`r`n") + "`r`n$typeIndent`t</xr:ExtendValue>`r`n$typeIndent</Type>"
+		$nodes = Import-Fragment $frag
+		if ($typeEl) {
+			$propsEl.InsertBefore($nodes[0], $typeEl) | Out-Null
+			$propsEl.RemoveChild($typeEl) | Out-Null
+		} else {
+			Insert-PropertyInOrder $propsEl $nodes[0] $script:attrPropOrder 'Type'
+		}
+	}
+	Ensure-TypeMultiState $ownerElement
+	Info "Extended type of ${label}: +$($toAdd -join ', ')"
+	Show-MissingRefTypeHints $toAdd
+	return $true
 }
 
 # Элемент свойства-списка. Свойство, которого у типа объекта нет, — ошибка (раньше на справочнике

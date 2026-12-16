@@ -1,0 +1,120 @@
+{
+  "name": "type+=: расширение типа заимствованных реквизитов и ТЧ, дополнение собственного и уже расширенного типа",
+  "setup": "empty-config-220",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": [
+        { "type": "Catalog", "name": "НовыйСправочник" },
+        { "type": "Catalog", "name": "Второй" },
+        { "type": "DefinedType", "name": "ТипТовара", "valueType": "String(10)" },
+        {
+          "type": "Catalog",
+          "name": "Спр",
+          "attributes": ["Цена: String(10)", "ЦенаInline: String(10)"],
+          "tabularSections": { "Товары": ["Кол: Number(10,2)"] }
+        }
+      ],
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Catalog.Спр.Attribute.Цена ;; Catalog.Спр.Attribute.ЦенаInline ;; Catalog.Спр.TabularSection.Товары.Attribute.Кол ;; DefinedType.ТипТовара"
+      }
+    },
+    {
+      "script": "meta-edit/scripts/meta-edit",
+      "args": {
+        "-ObjectPath": "{workDir}/cfe/Catalogs/Спр.xml",
+        "-Operation": "add-attribute",
+        "-Value": "СвойРекв: String(20)",
+        "-NoValidate": true
+      }
+    },
+    {
+      "script": "meta-edit/scripts/meta-edit",
+      "args": {
+        "-ObjectPath": "{workDir}/cfe/Catalogs/Спр.xml",
+        "-Operation": "modify-attribute",
+        "-Value": "ЦенаInline: type+=CatalogRef.НовыйСправочник",
+        "-NoValidate": true
+      }
+    },
+    {
+      "script": "meta-edit/scripts/meta-edit",
+      "args": {
+        "-ObjectPath": "{workDir}/cfe/DefinedTypes/ТипТовара.xml",
+        "-Operation": "modify-property",
+        "-Value": "Type+=CatalogRef.Второй",
+        "-NoValidate": true
+      }
+    },
+    {
+      "editFile": "cfe/Catalogs/Спр.xml",
+      "replace": "<xr:ExtendValue xsi:type=\"v8:TypeDescription\">",
+      "with": "<xr:CheckValue xsi:type=\"v8:TypeDescription\">\n\t\t\t\t\t\t\t<v8:Type>xs:string</v8:Type>\n\t\t\t\t\t\t\t<v8:StringQualifiers>\n\t\t\t\t\t\t\t\t<v8:Length>10</v8:Length>\n\t\t\t\t\t\t\t\t<v8:AllowedLength>Variable</v8:AllowedLength>\n\t\t\t\t\t\t\t</v8:StringQualifiers>\n\t\t\t\t\t\t</xr:CheckValue>\n\t\t\t\t\t\t<xr:ExtendValue xsi:type=\"v8:TypeDescription\">"
+    },
+    {
+      "editFile": "cfe/Catalogs/Спр.xml",
+      "replace": "</xr:ExtendValue>",
+      "with": "</xr:ExtendValue>\n\t\t\t\t\t\t<xr:NotifyValue xsi:type=\"v8:TypeDescription\">\n\t\t\t\t\t\t\t<v8:Type>xs:string</v8:Type>\n\t\t\t\t\t\t\t<v8:StringQualifiers>\n\t\t\t\t\t\t\t\t<v8:Length>10</v8:Length>\n\t\t\t\t\t\t\t\t<v8:AllowedLength>Variable</v8:AllowedLength>\n\t\t\t\t\t\t\t</v8:StringQualifiers>\n\t\t\t\t\t\t</xr:NotifyValue>"
+    }
+  ],
+  "params": { "objectPath": "cfe/Catalogs/Спр.xml", "extensionPath": "cfe" },
+  "input": {
+    "modify": {
+      "attributes": {
+        "Цена": { "type+": ["CatalogRef.НовыйСправочник"] },
+        "ЦенаInline": { "type+": "CatalogRef.Второй" },
+        "СвойРекв": { "type+": "Number(10,2)" }
+      },
+      "tabularSections": {
+        "Товары": {
+          "modify": {
+            "Кол": { "type+": "String(20)" }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "stdoutContains": [
+      "Extended type of Attribute 'Цена': +CatalogRef.НовыйСправочник",
+      "Type CatalogRef.НовыйСправочник requires Catalog.НовыйСправочник in the extension",
+      "Extended type of Attribute 'ЦенаInline': +CatalogRef.Второй",
+      "Type CatalogRef.Второй requires Catalog.Второй in the extension",
+      "Added type(s) to Attribute 'СвойРекв': Number(10,2)",
+      "Extended type of Attribute 'Кол': +String(20)"
+    ],
+    "fileContains": [
+      {
+        "file": "cfe/Catalogs/Спр.xml",
+        "text": [
+          "<xr:Property>Type</xr:Property>",
+          "<xr:State>MultiState</xr:State>",
+          "<Type xsi:type=\"xr:ExtendedProperty\">",
+          "<v8:Type>cfg:CatalogRef.НовыйСправочник</v8:Type>",
+          "<v8:Type>cfg:CatalogRef.Второй</v8:Type>",
+          "<xr:CheckValue xsi:type=\"v8:TypeDescription\">",
+          "<xr:NotifyValue xsi:type=\"v8:TypeDescription\">",
+          "<v8:Type>xs:decimal</v8:Type>"
+        ]
+      },
+      {
+        "file": "cfe/DefinedTypes/ТипТовара.xml",
+        "text": [
+          "<xr:State>MultiState</xr:State>",
+          "<Type xsi:type=\"xr:ExtendedProperty\">",
+          "<v8:Type>cfg:CatalogRef.Второй</v8:Type>"
+        ]
+      }
+    ]
+  }
+}
