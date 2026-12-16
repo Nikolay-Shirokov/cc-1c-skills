@@ -599,7 +599,7 @@ def main():
             print(f"        {ref['File']}")
             print(f"          pattern: {ref['Pattern']}")
             shown += 1
-            if shown >= 20:
+            if not args.DryRun and shown >= 20:
                 remaining = len(references) - shown
                 if remaining > 0:
                     print(f"        ... and {remaining} more")
