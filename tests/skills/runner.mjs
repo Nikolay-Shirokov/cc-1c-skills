@@ -515,9 +515,11 @@ function expand(argv) {
 const args = expand(process.argv.slice(2));
 if (ECHOARGS) console.log('ARGS: ' + args.join(' '));
 let out = '';
+let reportFile = '';
 let kind = 'main';
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '/Out') out = args[i + 1] || '';
+  if (args[i] === '-ReportFile') reportFile = args[i + 1] || '';
   if (args[i] === '/CheckCanApplyConfigurationExtensions' || args[i] === '/CheckConfig') kind = 'check';
 }
 if (LINGER > 0) {
@@ -550,6 +552,7 @@ if (kind === 'check' && existsSync(join(SELF, 'log_check.txt'))) {
   process.exit(CHECKCODE);
 }
 if (out) copyFileSync(join(SELF, 'log.txt'), out);
+if (reportFile && existsSync(join(SELF, 'report.txt'))) copyFileSync(join(SELF, 'report.txt'), reportFile);
 process.exit(EXITCODE);
 `;
 
@@ -606,6 +609,7 @@ function writeFakePlatform(workDir, spec) {
   // Лог пишется как есть — вместе с BOM и CRLF, если кейс их объявил: /Out платформы
   // выглядит именно так, и разбор должен проверяться на настоящей форме.
   writeFileSync(join(workDir, 'log.txt'), spec.log ?? '', 'utf8');
+  if (typeof spec.report === 'string') writeFileSync(join(workDir, 'report.txt'), spec.report, 'utf8');
   if (spec.check) writeFileSync(join(workDir, 'log_check.txt'), spec.check.log ?? '', 'utf8');
   // Заглушка базы: навыки отказываются работать, не найдя 1Cv8.1CD, и это правильно.
   if (spec.baseStub !== false) {

@@ -1,0 +1,9 @@
+{
+  "script": "db-compare-cfg/scripts/db-compare-cfg",
+  "setup": "none",
+  "args": [],
+  "snapshot": {
+    "root": "workDir",
+    "normalizeUuids": false
+  }
+}

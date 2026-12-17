@@ -17,6 +17,7 @@
 | `/db-load-git` | `.ps1` | Загрузка изменений из Git в базу |
 | `/db-repo` | `.ps1` | Хранилище конфигурации: захват, помещение, получение изменений |
 | `/db-cfe-admin` | `.ps1` | Расширения в базе: список и состояние, проверка применимости и модулей, свойства подключения, удаление |
+| `/db-compare-cfg` | `.ps1` | Сравнение двух конфигураций через пакетный режим Конфигуратора `/CompareCfg` |
 
 ## Рабочий цикл
 
@@ -117,6 +118,14 @@ Claude вызовет `/db-dump-xml dev C:\WS\ext_src -Extension МоёРасш�
 
 Claude вызовет `/db-load-xml C:\WS\ext_src dev -Extension МоёРасширение` → предложит `/db-update -Extension МоёРасширение`.
 
+
+### Сравнить конфигурации
+
+```
+> Сравни основную конфигурацию базы dev с файлом поставщика vendor.cf и перечисли изменённые объекты
+```
+
+Claude вызовет `/db-compare-cfg dev -FirstConfigurationType MainConfiguration -SecondConfigurationType File -SecondFile vendor.cf -ReportType Full -ReportFormat txt -Mode Objects`. Навык создаст отчёт, проверит его наличие и прочитает с нужной глубиной.
 ### Запустить предприятие
 
 ```
