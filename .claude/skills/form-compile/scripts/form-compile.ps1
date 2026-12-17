@@ -4071,7 +4071,12 @@ function Emit-CompanionTitle {
 # Возвращает ` DisplayImportance="X"` или "" (для companion-эмиттеров без $el → "" молча).
 function DI-Attr {
 	param($el)
-	if ($null -ne $el -and $el.displayImportance) { return " DisplayImportance=`"$(Esc-Xml "$($el.displayImportance)")`"" }
+	# Массив (shorthand-форма commandBar/children) не может нести displayImportance:
+	# member enumeration вернёт массив $null'ов — truthy, интерполируется в пробелы
+	# → мусорный атрибут `DisplayImportance=" "` ломает XDTO-разбор формы платформой.
+	if ($null -ne $el -and $el -isnot [array] -and $el.displayImportance -and "$($el.displayImportance)" -ne '') {
+		return " DisplayImportance=`"$(Esc-Xml "$($el.displayImportance)")`""
+	}
 	return ""
 }
 
