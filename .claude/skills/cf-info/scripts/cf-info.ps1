@@ -1,4 +1,4 @@
-﻿# cf-info v1.12 — Compact summary of 1C configuration root
+﻿# cf-info v1.13 — Compact summary of 1C configuration root
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -10,6 +10,7 @@ param(
 	[string]$Section,
 	[int]$Limit = 150,
 	[int]$Offset = 0,
+	[string]$After,
 	[string]$OutFile
 )
 
@@ -641,14 +642,109 @@ if ($Mode -eq "full" -and -not $Section) {
 }
 
 # --- Pagination and output ---
+# --- Paging by element name: a cut output ends with the ready command "continue after X", -After X takes it back ---
+function Get-PagingIndent([string]$t) {
+	# a "--- Section ---" heading stands above unindented lines
+	if ($t.Trim() -match '^---.*---$') { return -1 }
+	return $t.Length - $t.TrimStart().Length
+}
+function Get-PagingName([string]$t) {
+	$s = $t.Trim()
+	if ($t -match '^\s') { $s = ($s -split '\s{2,}|\s*\(|:|\s+[—→]\s')[0] } else { $s = ($s -replace '^(=+|-+)\s*', '') -replace '^([^:]+):.*$', '$1' }
+	$s = $s -replace '\s*(=+|-+)$', '' -replace '\s*\(.*$', ''
+	return $s.TrimEnd(':').Trim()
+}
+function Get-PagingParent([object[]]$all, [int]$i) {
+	# nearest line above with a smaller indent, -1 for a top-level line
+	$ind = Get-PagingIndent ([string]$all[$i])
+	if ($ind -lt 0) { return -1 }
+	for ($k = $i - 1; $k -ge 0; $k--) {
+		$p = [string]$all[$k]
+		if ($p.Trim() -ne "" -and (Get-PagingIndent $p) -lt $ind) { return $k }
+	}
+	return -1
+}
+function Get-PagingKey([object[]]$all, [int]$i) {
+	$name = Get-PagingName ([string]$all[$i])
+	$p = Get-PagingParent $all $i
+	if ($p -lt 0) { return $name }
+	return (Get-PagingName ([string]$all[$p])) + "/" + $name
+}
+function Find-PagingStart([object[]]$all, [string]$after) {
+	$el = ($after -split '/')[-1]
+	$fallback = -1
+	for ($k = 0; $k -lt $all.Count; $k++) {
+		$t = [string]$all[$k]
+		if ($t.Trim() -eq "" -or (Get-PagingName $t) -ne $el) { continue }
+		if ((Get-PagingKey $all $k) -eq $after) { return $k + 1 }
+		if ($fallback -lt 0 -and $after -notmatch '/') { $fallback = $k + 1 }
+	}
+	return $fallback
+}
+function Get-PagingFooter([object[]]$all, [int]$from, [int]$shownTo, [string]$command) {
+	# $shownTo: index of the first hidden line
+	$last = $shownTo - 1
+	while ($last -ge $from -and ([string]$all[$last]).Trim() -eq "") { $last-- }
+	$first = $shownTo
+	while ($first -lt $all.Count -and ([string]$all[$first]).Trim() -eq "") { $first++ }
+	$hidden = @()
+	$level = 0
+	foreach ($t in $all) { if (([string]$t).Trim() -ne "" -and (Get-PagingIndent ([string]$t)) -lt $level) { $level = -1; break } }
+	if ($first -lt $all.Count) {
+		$p = Get-PagingParent $all $first
+		if ($p -ge 0) {
+			$hidden += ((Get-PagingName ([string]$all[$p])) + " (продолжение)")
+			$level = Get-PagingIndent ([string]$all[$p])
+		}
+	}
+	# hidden section headings at the level of the interrupted one and above
+	for ($k = $first; $k -lt $all.Count; $k++) {
+		$t = [string]$all[$k]
+		if ($t.Trim() -eq "") { continue }
+		$ind = Get-PagingIndent $t
+		if ($ind -gt $level) { continue }
+		$n = $k + 1
+		while ($n -lt $all.Count -and ([string]$all[$n]).Trim() -eq "") { $n++ }
+		if ($ind -lt 0 -or ($ind -eq 0 -and $level -eq 0) -or ($n -lt $all.Count -and (Get-PagingIndent ([string]$all[$n])) -gt $ind)) { $hidden += (Get-PagingName $t) }
+	}
+	$more = ""
+	if ($hidden.Count -gt 12) { $more = ", и ещё разделов: $($hidden.Count - 12)"; $hidden = $hidden[0..11] }
+	$anchor = if ($last -ge 0) { Get-PagingKey $all $last } else { "" }
+	return @(
+		"",
+		"! ВЫВОД НЕПОЛНЫЙ: показаны строки $($from + 1)-$shownTo из $($all.Count). Не показано: $($hidden -join ', ')$more.",
+		"! Продолжить вывод с элемента «$anchor» - выполни:",
+		"$command -After `"$anchor`""
+	)
+}
+function Get-PagingCommand([string]$script, $bound) {
+	$parts = @("powershell.exe -NoProfile -File `"$script`"")
+	foreach ($k in $bound.Keys) {
+		if ($k -in @('Offset', 'After', 'OutFile')) { continue }
+		$v = $bound[$k]
+		if ($v -is [switch] -or $v -is [bool]) { if ($v) { $parts += "-$k" }; continue }
+		$parts += "-$k `"$v`""
+	}
+	return ($parts -join ' ')
+}
+
+$script:pagingCommand = Get-PagingCommand $PSCommandPath $PSBoundParameters
 $total = $script:lines.Count
+if ($After) {
+	$start = Find-PagingStart $script:lines $After
+	if ($start -lt 0) {
+		Write-Host "[ERROR] '$After' not found in output. Sections: $(($script:lines | Where-Object { ([string]$_).Trim() -ne '' -and ([string]$_) -notmatch '^\s' } | ForEach-Object { Get-PagingName ([string]$_) }) -join ', ')"
+		exit 1
+	}
+	$Offset = $start
+}
 if ($Offset -gt 0 -or $Limit -lt $total) {
 	$start = [Math]::Min($Offset, $total)
 	$end = [Math]::Min($start + $Limit, $total)
 	$page = $script:lines[$start..($end - 1)]
 	$result = ($page -join "`n")
 	if ($end -lt $total) {
-		$result += "`n`n... ($end of $total lines, use -Offset $end to continue)"
+		$result += "`n" + ((Get-PagingFooter $script:lines $start $end $script:pagingCommand) -join "`n")
 	}
 } else {
 	$result = ($script:lines -join "`n")

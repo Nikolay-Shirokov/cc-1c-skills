@@ -1,0 +1,43 @@
+{
+  "name": "Ошибка: -After с элементом, которого нет в выводе",
+  "setup": "empty-config",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Document",
+        "name": "Заказ",
+        "attributes": [
+          "Контрагент: CatalogRef.Контрагенты",
+          "Склад: CatalogRef.Склады"
+        ],
+        "tabularSections": {
+          "Товары": [
+            "Номенклатура: CatalogRef.Номенклатура",
+            "Количество: Number(15,3)",
+            "Цена: Number(15,2)",
+            "Сумма: Number(15,2)"
+          ],
+          "Услуги": [
+            "Содержание: String(150)",
+            "Сумма: Number(15,2)"
+          ]
+        }
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    }
+  ],
+  "params": {
+    "objectPath": "Documents/Заказ"
+  },
+  "args_extra": [
+    "-Mode",
+    "full",
+    "-After",
+    "НетТакого"
+  ],
+  "expectError": true
+}

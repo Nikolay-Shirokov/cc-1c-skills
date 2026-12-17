@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cf-info v1.12 — Compact summary of 1C configuration root
+# cf-info v1.13 — Compact summary of 1C configuration root
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -41,6 +41,7 @@ parser.add_argument("-Mode", choices=["overview", "brief", "full"], default="ove
 parser.add_argument("-Section", "-Name", choices=["home-page"], default=None, help="Drill-down section (alias: -Name)")
 parser.add_argument("-Limit", type=int, default=150, help="Max lines to show")
 parser.add_argument("-Offset", type=int, default=0, help="Lines to skip")
+parser.add_argument("-After", default="", help="Continue after the element named in the hint of a cut output")
 parser.add_argument("-OutFile", default="", help="Write output to file")
 args = ci_parse_args(parser)
 
@@ -643,14 +644,126 @@ if args.Mode == "full" and not args.Section:
                     out(f"    {child.text or ''}")
 
 # --- Pagination and output ---
+# ── Paging by element name: a cut output ends with the ready command "continue after X", -After X takes it back ──
+
+def paging_indent(t):
+    # a "--- Section ---" heading stands above unindented lines
+    if re.match(r'^---.*---$', t.strip()):
+        return -1
+    return len(t) - len(t.lstrip())
+
+
+def paging_name(t):
+    s = t.strip()
+    if t[:1].isspace():
+        s = re.split(r'\s{2,}|\s*\(|:|\s+[—→]\s', s)[0]
+    else:
+        s = re.sub(r'^(=+|-+)\s*', '', s)
+        s = re.sub(r'^([^:]+):.*$', r'\1', s)
+    s = re.sub(r'\s*(=+|-+)$', '', s)
+    s = re.sub(r'\s*\(.*$', '', s)
+    return s.rstrip(':').strip()
+
+
+def paging_parent(all_lines, i):
+    # nearest line above with a smaller indent, -1 for a top-level line
+    ind = paging_indent(all_lines[i])
+    if ind < 0:
+        return -1
+    for k in range(i - 1, -1, -1):
+        p = all_lines[k]
+        if p.strip() and paging_indent(p) < ind:
+            return k
+    return -1
+
+
+def paging_key(all_lines, i):
+    name = paging_name(all_lines[i])
+    p = paging_parent(all_lines, i)
+    return name if p < 0 else paging_name(all_lines[p]) + "/" + name
+
+
+def find_paging_start(all_lines, after):
+    el = after.split('/')[-1]
+    fallback = -1
+    for k, t in enumerate(all_lines):
+        if not t.strip() or paging_name(t) != el:
+            continue
+        if paging_key(all_lines, k) == after:
+            return k + 1
+        if fallback < 0 and '/' not in after:
+            fallback = k + 1
+    return fallback
+
+
+def paging_footer(all_lines, start, shown_to, command):
+    # shown_to: index of the first hidden line
+    last = shown_to - 1
+    while last >= start and not all_lines[last].strip():
+        last -= 1
+    first = shown_to
+    while first < len(all_lines) and not all_lines[first].strip():
+        first += 1
+    hidden = []
+    level = -1 if any(t.strip() and paging_indent(t) < 0 for t in all_lines) else 0
+    if first < len(all_lines):
+        p = paging_parent(all_lines, first)
+        if p >= 0:
+            hidden.append(paging_name(all_lines[p]) + " (продолжение)")
+            level = paging_indent(all_lines[p])
+    # hidden section headings at the level of the interrupted one and above
+    for k in range(first, len(all_lines)):
+        t = all_lines[k]
+        if not t.strip():
+            continue
+        ind = paging_indent(t)
+        if ind > level:
+            continue
+        n = k + 1
+        while n < len(all_lines) and not all_lines[n].strip():
+            n += 1
+        if ind < 0 or (ind == 0 and level == 0) or (n < len(all_lines) and paging_indent(all_lines[n]) > ind):
+            hidden.append(paging_name(t))
+    more = ""
+    if len(hidden) > 12:
+        more = f", и ещё разделов: {len(hidden) - 12}"
+        hidden = hidden[:12]
+    anchor = paging_key(all_lines, last) if last >= 0 else ""
+    return [
+        "",
+        f"! ВЫВОД НЕПОЛНЫЙ: показаны строки {start + 1}-{shown_to} из {len(all_lines)}. Не показано: {', '.join(hidden)}{more}.",
+        f"! Продолжить вывод с элемента «{anchor}» - выполни:",
+        f'{command} -After "{anchor}"',
+    ]
+
+
+def paging_command(script, pairs):
+    parts = [f'python "{os.path.abspath(script)}"']
+    for flag, value in pairs:
+        if value is None or value == "" or value is False:
+            continue
+        parts.append(flag if value is True else f'{flag} "{value}"')
+    return " ".join(parts)
+
+
+paging_cmd = paging_command(__file__, [("-ConfigPath", args.ConfigPath), ("-Mode", args.Mode if args.Mode != "overview" else ""),
+                                      ("-Section", args.Section), ("-Limit", args.Limit if args.Limit != 150 else "")])
+
 total = len(lines_buf)
+if args.After:
+    start_at = find_paging_start(lines_buf, args.After)
+    if start_at < 0:
+        heads = [paging_name(t) for t in lines_buf if t.strip() and not t[:1].isspace()]
+        print(f"[ERROR] '{args.After}' not found in output. Sections: {', '.join(heads)}")
+        sys.exit(1)
+    args.Offset = start_at
 if args.Offset > 0 or args.Limit < total:
     start = min(args.Offset, total)
     end = min(start + args.Limit, total)
     page = lines_buf[start:end]
     result = "\n".join(page)
     if end < total:
-        result += f"\n\n... ({end} of {total} lines, use -Offset {end} to continue)"
+        result += "\n" + "\n".join(paging_footer(lines_buf, start, end, paging_cmd))
 else:
     result = "\n".join(lines_buf)
 

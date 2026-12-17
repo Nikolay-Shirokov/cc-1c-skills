@@ -1,0 +1,52 @@
+{
+  "name": "Обрезанный вывод: подсказка с готовой командой -After",
+  "setup": "empty-config",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Document",
+        "name": "Заказ",
+        "attributes": [
+          "Контрагент: CatalogRef.Контрагенты",
+          "Склад: CatalogRef.Склады"
+        ],
+        "tabularSections": {
+          "Товары": [
+            "Номенклатура: CatalogRef.Номенклатура",
+            "Количество: Number(15,3)",
+            "Цена: Number(15,2)",
+            "Сумма: Number(15,2)"
+          ],
+          "Услуги": [
+            "Содержание: String(150)",
+            "Сумма: Number(15,2)"
+          ]
+        }
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    }
+  ],
+  "params": {
+    "objectPath": "Documents/Заказ"
+  },
+  "args_extra": [
+    "-Mode",
+    "full",
+    "-Limit",
+    "14"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "! ВЫВОД НЕПОЛНЫЙ: показаны строки 1-14 из 25. Не показано: Реквизиты (продолжение), ТЧ Товары, ТЧ Услуги.",
+      "! Продолжить вывод с элемента «Реквизиты/Контрагент» - выполни:",
+      "-Mode \"full\" -Limit \"14\" -After \"Реквизиты/Контрагент\""
+    ],
+    "stdoutNotContains": [
+      "Склад"
+    ]
+  }
+}
