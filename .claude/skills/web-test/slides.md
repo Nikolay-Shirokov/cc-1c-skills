@@ -260,6 +260,7 @@ frame: { number: { at: 'bottom-right' }, logo: { src: 'docs/video/logo.png', at:
 ```bash
 node $RUN preview docs/video/overview-slides.mjs [--out-dir=dir]   # a PNG per step + checks; no TTS, ~seconds
 node $RUN play docs/video/overview-slides.mjs --out=docs/video/overview.mp4 [--no-narration]
+node $RUN deck docs/video/overview-slides.mjs --out=docs/video/overview.html [--no-thumbs]   # a live HTML deck
 ```
 
 The module (its path from the current directory; paths inside the specs — from the project root):
@@ -272,11 +273,15 @@ The module (its path from the current directory; paths inside the specs — from
 - `play` records on a blank page, starting and ending on a slide; `--out` is the final narrated video,
   `<name>.captions.json` is written next to it (re-narrate later with `addNarration`). `--no-narration` —
   a silent video, no TTS calls.
-- Both print JSON; `warnings` is always there (empty when the checks found nothing); `preview` also gives
-  `addresses` — per slide number, what its steps can name.
+- `deck` — the same module as a live presentation: one `.html`, opens offline in a browser (double click),
+  manual steps; `--out` is required, `--no-thumbs` — without overview thumbnails (faster). No voice-over —
+  the step's `speech` is the speaker text. Script slides (three.js) work. Live 1C/site actions are not
+  in the deck — put an ordinary slide (e.g. `statement` «Живая демонстрация») there.
+- All three print JSON; `warnings` is always there (empty when the checks found nothing); `preview` also
+  gives `addresses` — per slide number, what its steps can name.
 
-Run `preview` before recording over 1C: it catches layout problems and wrong `region`/`callout`
-coordinates in a minute instead of a re-recording.
+Run `preview` before `play`, `deck` or recording over 1C: it catches layout problems and wrong
+`region`/`callout` coordinates in a minute instead of a re-recording.
 
 ## One phrase, steps on its words
 

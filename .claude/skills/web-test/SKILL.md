@@ -76,7 +76,7 @@ The bound covers the script, not the 1C startup: `--timeout=<ms>`, `--timeout-mi
 
 ### Slides-only video (no 1C)
 
-`node $RUN play <slides.mjs> --out=<file.mp4>` — a narrated video from a module of slide specs, no 1C connection; `node $RUN preview <slides.mjs>` — a PNG per step first. See [slides.md](slides.md).
+`node $RUN play <slides.mjs> --out=<file.mp4>` — a narrated video from a module of slide specs, no 1C connection; `node $RUN preview <slides.mjs>` — a PNG per step first; `node $RUN deck <slides.mjs> --out=<file.html>` — a live HTML presentation with manual steps. See [slides.md](slides.md).
 
 ### Other web pages
 

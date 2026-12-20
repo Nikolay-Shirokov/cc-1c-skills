@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// web-test run v1.26 — CLI entry-point
+// web-test run v1.27 — CLI entry-point
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 /**
  * CLI runner for 1C web client automation.
@@ -21,6 +21,7 @@
  *   node src/run.mjs test <dir|file>... [--url]  — run regression tests
  *   node src/run.mjs play <slides.mjs> --out=<mp4> [--no-narration] [--music=<preset|file>] — slides video without 1C (record + narrate)
  *   node src/run.mjs preview <slides.mjs> [--out-dir=]  — a PNG per slide step + checks
+ *   node src/run.mjs deck <slides.mjs> --out=<html> [--no-thumbs] — a self-contained HTML deck (manual steps)
  *
  * Внутренности живут в cli/: util, session, exec-context, server,
  * commands/{start,run,exec,shot,stop,status,test,slides}, test-runner/*.
@@ -38,7 +39,7 @@ import { cmdTest } from './cli/commands/test.mjs';
 import {
   resolveCredentials, clearCredentialEnv, USER_ENV, PASSWORD_ENV,
 } from './cli/credentials.mjs';
-import { cmdPlay, cmdPreview } from './cli/commands/slides.mjs';
+import { cmdPlay, cmdPreview, cmdDeck } from './cli/commands/slides.mjs';
 
 const [,, cmd, ...rawArgs] = process.argv;
 // Everything after `--` belongs to `test` hooks and must not be parsed as runner flags.
@@ -167,5 +168,6 @@ switch (cmd) {
   case 'test':     await cmdTest(rawArgs); break;
   case 'play':     await cmdPlay(args[0], flagValue('out'), { narrate: !rawArgs.includes('--no-narration'), music: flagValue('music') ?? undefined }); break;
   case 'preview':  await cmdPreview(args[0], flagValue('out-dir')); break;
+  case 'deck':     await cmdDeck(args[0], flagValue('out'), { thumbs: !rawArgs.includes('--no-thumbs') }); break;
   default:       usage();
 }

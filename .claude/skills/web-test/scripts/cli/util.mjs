@@ -1,4 +1,4 @@
-// web-test cli/util v1.9 — generic helpers for CLI commands
+// web-test cli/util v1.10 — generic helpers for CLI commands
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 // Wall-clock bounds live in the engine (session.mjs needs them too, and the engine must not
@@ -116,6 +116,9 @@ Commands:
                            focus, uplift, uplift-soft or a file)
   preview <slides.mjs> [--out-dir=<dir>]
                            A PNG per slide step + checks (no TTS, no video)
+  deck <slides.mjs> --out=<file.html> [--no-thumbs]
+                           A live HTML presentation: manual steps, opens offline in a browser
+                           (--no-thumbs: no overview thumbnails)
 
 Options for start and run:
   --user=NAME              Log in as this infobase user instead of the publication's one

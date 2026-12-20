@@ -979,4 +979,99 @@ export default async function({
     log(`speed captions: ${JSON.stringify(caps.map((c) => [c.speech, c.speed]))}`);
     assert.deepEqual(caps.map((c) => c.speed), [3, 1.25, 1.5, 1], 'every caption keeps the speed it was timed with, 1 included');
   });
+
+  await step('CLI: deck — a self-contained offline HTML, manual steps, back with instant, overview, notes', async () => {
+    const { createRequire } = await import('module');
+    const req = createRequire(path.resolve('.claude/skills/web-test/scripts/package.json'));
+    const { chromium } = req('playwright');
+    const runRaw = (args) => execFileSync(process.execPath, ['.claude/skills/web-test/scripts/run.mjs', ...args],
+      { encoding: 'utf8', timeout: 180000 });
+    let noOut = '';
+    try { runRaw(['deck', 'tests/web-test/_slides/fixture-deck.mjs']); } catch (e) { noOut = String(e.stdout || '') + String(e.stderr || ''); }
+    assert.match(noOut, /--out=<file\.html> is required/, 'deck: --out is required, like play');
+    const dk = JSON.parse(runRaw(['deck', 'tests/web-test/_slides/fixture-deck.mjs', `--out=${dir}/deck.html`]));
+    log(`deck: ${JSON.stringify(dk)}`);
+    assert.equal(dk.ok, true);
+    assert.equal(dk.slides, 3);
+    assert.equal(dk.steps, 7, 'title 2 + cards 2 + clear + page 2');
+    assert.deepEqual(dk.warnings, []);
+    const html = fs.readFileSync(dk.file, 'utf8');
+    assert.ok(!html.includes('ws-assets.invalid'), 'no service asset addresses left');
+    assert.ok(!/<script[^>]+\bsrc=|<link[^>]+\bhref=/i.test(html), 'self-contained: nothing loaded from outside');
+    assert.ok(html.includes('"thumb":"data:image/jpeg;base64,'), 'overview thumbnails embedded');
+    let bad = '';
+    try { runRaw(['deck', 'tests/web-test/_slides/fixture-deck-bad.mjs', `--out=${dir}/deck-bad.html`, '--no-thumbs']); }
+    catch (e) { bad = String(e.stdout || '') + String(e.stderr || ''); }
+    assert.match(bad, /script has a dynamic import with a computed path/, 'an unbundlable script fails with a clear message');
+
+    const b = await chromium.launch({ headless: true, args: ['--enable-gpu'] });
+    try {
+      const ctx = await b.newContext({ viewport: { width: 1280, height: 720 }, offline: true });
+      const pg = await ctx.newPage();
+      const errs = [];
+      pg.on('pageerror', (e) => errs.push(e.message));
+      await pg.goto(pathToFileURL(dk.file).href);
+      await pg.waitForFunction(() => window.__deck && window.__deck.ready === true, null, { timeout: 30000 });
+      const st = () => pg.evaluate(() => window.__deck.state());
+      const wait = (ms = 150) => pg.waitForTimeout(ms);
+      const nextClick = async () => { await pg.mouse.click(640, 300); await wait(); };
+      assert.deepEqual(await st(), { slide: 0, applied: 0, total: 3, steps: 2 });
+      await nextClick();
+      assert.equal((await st()).applied, 1, 'left click: next step');
+      await nextClick(); await nextClick();
+      assert.deepEqual(await st(), { slide: 1, applied: 0, total: 3, steps: 3 }, 'after the last step: next slide');
+      await pg.mouse.click(640, 300, { button: 'right' }); await wait();
+      assert.deepEqual(await st(), { slide: 0, applied: 2, total: 3, steps: 2 }, 'right click at slide start: previous slide, final state');
+      await pg.keyboard.press('ArrowRight'); await wait();
+      await pg.keyboard.press('ArrowRight'); await wait();
+      assert.deepEqual(await st(), { slide: 1, applied: 1, total: 3, steps: 3 }, '→: step of the next slide');
+      await pg.mouse.move(640, 700); await wait(150);   // hot zone at the bottom edge reveals the panel
+      assert.equal(await pg.evaluate(() => document.body.classList.contains('dk-panel-show')), true, 'panel appears at the bottom edge');
+      await pg.click('[data-act="skip"]'); await wait(250);
+      assert.deepEqual(await st(), { slide: 2, applied: 0, total: 3, steps: 2 }, 'skip: next slide');
+      assert.deepEqual(await pg.evaluate(() => ({ steps: window.__deckProbe.steps, instant: window.__deckProbe.instant })),
+        { steps: [], instant: 0 }, 'script mounted (bundled slide.import), no steps yet');
+      await pg.keyboard.press('Space'); await wait();
+      assert.equal((await st()).applied, 1, 'Space: next step');
+      await pg.keyboard.press('Space'); await wait();
+      assert.equal(await pg.evaluate(() => window.__deckProbe.text), 'step 2', 'script heard the step');
+      await pg.keyboard.press('ArrowLeft'); await wait(250);
+      assert.deepEqual(await st(), { slide: 2, applied: 1, total: 3, steps: 2 });
+      const pr = await pg.evaluate(() => window.__deckProbe);
+      log(`deck back on script slide: ${JSON.stringify(pr)}`);
+      assert.equal(pr.text, 'step 1 instant', 'script hears instant=true on going back');
+      assert.equal(pr.instant, 1, 'instant flag delivered');
+      const cnt = await pg.evaluate(() => document.getElementById('dk-count').textContent);
+      assert.equal(cnt, '3 / 3', `counter: ${cnt}`);
+      await pg.keyboard.press('n'); await wait();
+      assert.equal(await pg.evaluate(() => document.body.classList.contains('dk-notes-open')), true, 'speech text open');
+      assert.ok((await pg.evaluate(() => document.getElementById('dk-notes-body').textContent)).includes('Бокс'), 'speech text from the step');
+      await pg.keyboard.press('n'); await wait();
+      await pg.keyboard.press('?'); await wait();
+      assert.equal(await pg.evaluate(() => document.body.classList.contains('dk-help-open')), true, '?: hotkeys help');
+      await pg.keyboard.press('Escape'); await wait();
+      assert.equal(await pg.evaluate(() => document.body.classList.contains('dk-help-open')), false, 'Esc closes help');
+      await pg.keyboard.press('Escape'); await wait();
+      assert.equal(await pg.evaluate(() => document.body.classList.contains('dk-ov-open')), true, 'Esc: overview');
+      assert.equal(await pg.evaluate(() => document.querySelectorAll('.dk-ov-item img').length), 3, 'overview thumbnails');
+      await pg.keyboard.press('Space'); await wait();
+      assert.deepEqual(await st(), { slide: 2, applied: 1, total: 3, steps: 2 }, 'navigation keys are ignored under the overview');
+      await pg.click('[data-ov="1"]'); await wait(250);
+      assert.deepEqual(await st(), { slide: 1, applied: 0, total: 3, steps: 3 }, 'overview click goes to the slide');
+      assert.equal(await pg.evaluate(() => document.body.classList.contains('dk-ov-open')), false, 'overview closed');
+      await pg.mouse.move(640, 700); await wait(150);
+      await pg.click('[data-dot="2"]'); await wait(250);   // dot i = having applied step i + 1
+      assert.deepEqual(await st(), { slide: 1, applied: 3, total: 3, steps: 3 }, 'a step dot lights that step (last dot — final state)');
+      await pg.setViewportSize({ width: 1000, height: 700 }); await wait(150);
+      const fit = await pg.evaluate(() => {
+        const r = document.getElementById('__ws_slide').shadowRoot.querySelector('.ws-stage').getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height) };
+      });
+      const k = Math.min(1000 / 1920, 700 / 1080);
+      assert.ok(Math.abs(fit.w - 1920 * k) <= 2 && Math.abs(fit.h - 1080 * k) <= 2, `stage refits on window change: ${JSON.stringify(fit)}`);
+      await pg.setViewportSize({ width: 1280, height: 720 }); await wait(150);
+      assert.deepEqual(errs, [], 'no page errors offline');
+    } finally { await b.close(); }
+  });
+
 }

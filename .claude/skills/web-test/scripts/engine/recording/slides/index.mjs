@@ -1,4 +1,4 @@
-// web-test recording/slides v1.11 — animated step slides: showSlide / hideSlide / prepareSlides / setSlideTheme / loadSlides.
+// web-test recording/slides v1.12 — animated step slides: showSlide / hideSlide / prepareSlides / setSlideTheme / loadSlides.
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 //
 // A slide is a template spec ({ layout, ... }) or a custom page ({ html, css, steps }). Each step is a phrase
@@ -32,7 +32,7 @@ export function setSlideTheme(theme) { scenarioTheme = { ...(theme || {}) }; }
 function projectSlidesTheme() {
   return readProjectConfig().slides?.theme || {};
 }
-const themeFor = (spec, opts) => ({ ...projectSlidesTheme(), ...scenarioTheme, ...(opts.theme || {}), ...(spec.theme || {}) });
+export const themeFor = (spec, opts) => ({ ...projectSlidesTheme(), ...scenarioTheme, ...(opts.theme || {}), ...(spec.theme || {}) });
 
 // ── frame ─────────────────────────────────────────────────────────────────
 // theme.frame: { logo, number, footer } — the brand's running elements on every slide, still under the camera.
@@ -57,7 +57,7 @@ function logoUrl(src) {
   return logoCache.get(key);
 }
 
-function frameSpec(spec, theme) {
+export function frameSpec(spec, theme) {
   if (spec.frame === false) return null;
   const own = spec.frame && typeof spec.frame === 'object' ? spec.frame : null;
   if (spec.frame !== undefined && spec.frame !== false && !own) throw new Error('slides frame: spec "frame" must be false or an object');
@@ -92,7 +92,7 @@ function frameSpec(spec, theme) {
 }
 
 /** The frame's html and the fields it keeps (CSS vars); the slide number is counted here, at the mount. */
-function frameFor(spec, items) {
+export function frameFor(spec, items) {
   if (!items) return { html: '', vars: {} };
   if (frameRecorder !== recorder) { frameRecorder = recorder; frameNo = 0; }
   frameNo = Number.isInteger(spec.number) ? spec.number : frameNo + 1;
@@ -118,13 +118,13 @@ function frameFor(spec, items) {
 // per page: a registry on the document says what is there already (a 1C page keeps it across slides).
 // theme.headingWeight: the weight of the big headings (slide titles, hub and plate titles, big values) — a brand
 // that sets its headings in Bold gives 700; default 800
-function checkHeadingWeight(theme) {
+export function checkHeadingWeight(theme) {
   const w = theme?.headingWeight;
   if (w !== undefined && !(Number.isInteger(w) && w >= 100 && w <= 900 && w % 100 === 0)) {
     throw new Error(`slides theme: "headingWeight" must be 100..900 in steps of 100 (700 — Bold), got ${JSON.stringify(w)}`);
   }
 }
-function fontList(fonts) {
+export function fontList(fonts) {
   if (fonts === undefined) return [];
   if (!Array.isArray(fonts)) throw new Error('slides theme: "fonts" must be an array of { family, src, weight?, style? }');
   return fonts.map((f, i) => {
