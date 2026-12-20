@@ -993,7 +993,7 @@ export default async function({
     log(`deck: ${JSON.stringify(dk)}`);
     assert.equal(dk.ok, true);
     assert.equal(dk.slides, 3);
-    assert.equal(dk.steps, 7, 'title 2 + cards 2 + clear + page 2');
+    assert.equal(dk.steps, 6, 'title 1 (no dead outro step) + cards 2 + clear + page 2');
     assert.deepEqual(dk.warnings, []);
     const html = fs.readFileSync(dk.file, 'utf8');
     assert.ok(!html.includes('ws-assets.invalid'), 'no service asset addresses left');
@@ -1015,13 +1015,13 @@ export default async function({
       const st = () => pg.evaluate(() => window.__deck.state());
       const wait = (ms = 150) => pg.waitForTimeout(ms);
       const nextClick = async () => { await pg.mouse.click(640, 300); await wait(); };
-      assert.deepEqual(await st(), { slide: 0, applied: 0, total: 3, steps: 2 });
+      assert.deepEqual(await st(), { slide: 0, applied: 0, total: 3, steps: 1 });
       await nextClick();
       assert.equal((await st()).applied, 1, 'left click: next step');
-      await nextClick(); await nextClick();
-      assert.deepEqual(await st(), { slide: 1, applied: 0, total: 3, steps: 3 }, 'after the last step: next slide');
+      await nextClick();
+      assert.deepEqual(await st(), { slide: 1, applied: 0, total: 3, steps: 3 }, 'after the last step: next slide (the title has no dead outro step)');
       await pg.mouse.click(640, 300, { button: 'right' }); await wait();
-      assert.deepEqual(await st(), { slide: 0, applied: 2, total: 3, steps: 2 }, 'right click at slide start: previous slide, final state');
+      assert.deepEqual(await st(), { slide: 0, applied: 1, total: 3, steps: 1 }, 'right click at slide start: previous slide, final state');
       await pg.keyboard.press('ArrowRight'); await wait();
       await pg.keyboard.press('ArrowRight'); await wait();
       assert.deepEqual(await st(), { slide: 1, applied: 1, total: 3, steps: 3 }, '→: step of the next slide');

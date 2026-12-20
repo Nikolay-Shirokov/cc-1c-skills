@@ -56,12 +56,31 @@ function fontsCss(fonts) {
 }
 
 // ── script slides: collect what the body references, bundle with esbuild ─────
+const REGEX_KEYWORDS = new Set(['return', 'typeof', 'case', 'in', 'of', 'new', 'delete', 'void', 'instanceof', 'do', 'else', 'yield', 'await']);
+const regexStart = (prev, word) => prev === '' || /[(,=:[!&|?{};+\-*%^~<>]/.test(prev) || REGEX_KEYWORDS.has(word);
+
+// Copy JS source without comments (strings, templates and regex literals are kept as they are).
 function stripComments(src) {
-  let out = '', i = 0, n = src.length;
+  let out = '', i = 0, n = src.length, prev = '', word = '';
+  const note = (ch) => { if (!/\s/.test(ch)) { prev = ch; word = /[\w$]/.test(ch) ? word + ch : ''; } };
   while (i < n) {
     const c = src[i], d = src[i + 1];
-    if (c === '/' && d === '/') { while (i < n && src[i] !== '\n') i++; continue; }
-    if (c === '/' && d === '*') { i += 2; while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; continue; }
+    if (c === '/' && d === '/') { while (i < n && src[i] !== '\n') i++; out += '\n'; continue; }
+    if (c === '/' && d === '*') { i += 2; while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; out += ' '; continue; }
+    if (c === '/' && regexStart(prev, word)) {
+      out += c; i++;
+      let cls = false;
+      while (i < n) {
+        const ch = src[i]; out += ch;
+        if (ch === '\\') { i++; if (i < n) { out += src[i]; i++; } continue; }
+        if (ch === '[') cls = true;
+        else if (ch === ']') cls = false;
+        else if (ch === '/' && !cls) { i++; break; }
+        else if (ch === '\n') break;
+        i++;
+      }
+      prev = '/'; word = ''; continue;
+    }
     if (c === "'" || c === '"' || c === '`') {
       const q = c; out += c; i++;
       while (i < n) {
@@ -70,16 +89,17 @@ function stripComments(src) {
         if (src[i] === q) { i++; break; }
         i++;
       }
-      continue;
+      prev = q; word = ''; continue;
     }
-    out += c; i++;
+    out += c; note(c); i++;
   }
   return out;
 }
 
-// Does the bundled code still contain a real `import(...)` call (outside strings, comments, regexes)?
+// Does the bundled code still contain a real `import(...)` call (outside strings, comments, regexes; not a method named `import`)?
 function hasDynamicImportCall(code) {
-  let i = 0, n = code.length, prev = '';
+  let i = 0, n = code.length, prev = '', word = '';
+  const note = (ch) => { if (!/\s/.test(ch)) { prev = ch; word = /[\w$]/.test(ch) ? word + ch : ''; } };
   while (i < n) {
     const c = code[i], d = code[i + 1];
     if (c === '/' && d === '/') { while (i < n && code[i] !== '\n') i++; continue; }
@@ -87,7 +107,7 @@ function hasDynamicImportCall(code) {
     if (c === "'" || c === '"') {
       const q = c; i++;
       while (i < n) { if (code[i] === '\\') { i += 2; continue; } if (code[i] === q) { i++; break; } i++; }
-      prev = q; continue;
+      prev = q; word = ''; continue;
     }
     if (c === '`') {
       i++; let depth = 0;
@@ -98,9 +118,9 @@ function hasDynamicImportCall(code) {
         if (code[i] === '}' && depth > 0) { depth--; i++; continue; }
         i++;
       }
-      prev = '`'; continue;
+      prev = '`'; word = ''; continue;
     }
-    if (c === '/' && !/[)\]}\w$]/.test(prev)) {
+    if (c === '/' && regexStart(prev, word)) {
       i++; let cls = false;
       while (i < n) {
         if (code[i] === '\\') { i += 2; continue; }
@@ -110,14 +130,26 @@ function hasDynamicImportCall(code) {
         else if (code[i] === '\n') break;
         i++;
       }
-      prev = '/'; continue;
+      prev = '/'; word = ''; continue;
     }
     if (c === 'i' && code.startsWith('import', i) && !/[\w$.]/.test(code[i - 1] || '')) {
       let j = i + 6; while (j < n && /\s/.test(code[j])) j++;
-      if (code[j] === '(') return true;
-      i += 6; prev = 't'; continue;
+      if (code[j] === '(') {
+        // a method definition `import(x) { … }` is not a dynamic import
+        let depth = 0, k = j, q = '';
+        for (; k < n; k++) {
+          const ch = code[k];
+          if (q) { if (ch === '\\') { k++; continue; } if (ch === q) q = ''; continue; }
+          if (ch === "'" || ch === '"' || ch === '`') { q = ch; continue; }
+          if (ch === '(') depth++;
+          else if (ch === ')') { depth--; if (depth === 0) { k++; break; } }
+        }
+        let m = k; while (m < n && /\s/.test(code[m])) m++;
+        if (code[m] !== '{') return true;
+      }
+      i += 6; prev = 't'; word = ''; continue;
     }
-    prev = c; i++;
+    note(c); i++;
   }
   return false;
 }
@@ -211,6 +243,16 @@ async function bundleScript(idx, builtScript, srcText, info) {
   return code;
 }
 
+// A template's trailing { hold } outro changes nothing on screen: in a manual deck it would be a dead click.
+const visualStep = (st) => !!st && (st.clear === true || st.focus !== undefined || st.camera !== undefined
+  || ['show', 'hide', 'dim', 'undim', 'status', 'spot'].some((k) => st[k] !== undefined && st[k] !== null && st[k] !== false && st[k] !== ''));
+function deckSteps(spec, built) {
+  const steps = built.steps || [];
+  if (spec.layout === undefined) return steps;   // own pages: script and viewer depend on the step indexes
+  return steps.filter((st) => visualStep(st) || (typeof st.speech === 'string' && st.speech.trim())
+    || (typeof st.text === 'string' && st.text.trim()));
+}
+
 function slideTitle(spec, i) {
   const t = spec.title || spec.text || (Array.isArray(spec.items) ? spec.items[0] : '');
   return String(t || spec.layout || `Слайд ${i + 1}`).replace(/\s+/g, ' ').trim();
@@ -257,7 +299,15 @@ async function addThumbnails(outFile, model, warnings) {
     await page.evaluate(() => document.fonts.ready.then(() => window.__deck.hideChrome(true)));
     for (let i = 0; i < model.slides.length; i++) {
       await page.evaluate(([i, last]) => window.__deck.goto(i, last), [i, model.slides[i].steps.length]);
-      await page.waitForTimeout(120);
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        const root = document.getElementById('__ws_slide')?.shadowRoot;
+        const anims = [document, root].filter(Boolean).flatMap((r) => { try { return r.getAnimations(); } catch { return []; } });
+        await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+        const imgs = [...document.images, ...(root?.querySelectorAll('img') || [])];
+        await Promise.all(imgs.map((im) => (im.decode ? im.decode().catch(() => {}) : Promise.resolve())));
+        await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+      });
       const buf = await page.screenshot({ type: 'jpeg', quality: 70 });
       model.slides[i].thumb = `data:image/jpeg;base64,${buf.toString('base64')}`;
     }
@@ -322,7 +372,7 @@ export async function buildDeck({ slides: rawSlides, theme, outFile, title, thum
       }
       slides.push({
         title: slideTitle(spec, i), html, css, bg, vars, frame: frame.html || '',
-        steps: built.steps || [], speech: typeof spec.speech === 'string' ? spec.speech : '',
+        steps: deckSteps(spec, built), speech: typeof spec.speech === 'string' ? spec.speech : '',
         script, maxZoom: built.maxZoom ?? 2,
       });
       if (spec.layout === 'title' && spec.title && !firstTitle) firstTitle = String(spec.title).replace(/\n/g, ' ');

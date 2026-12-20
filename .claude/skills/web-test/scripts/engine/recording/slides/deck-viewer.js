@@ -160,6 +160,7 @@ body.dk-thumbs .dk-panel,body.dk-thumbs .dk-handle,body.dk-thumbs .dk-notes,body
   }
   const raf = (n) => new Promise((ok) => { const f = () => (--n <= 0 ? ok() : requestAnimationFrame(f)); requestAnimationFrame(f); });
 
+  const loadedScripts = (window.__deckLoadedScripts = window.__deckLoadedScripts || {});
   function runScript(idx) {
     return new Promise((resolve) => {
       const fn = window.__deckScripts && window.__deckScripts[idx];
@@ -174,7 +175,6 @@ body.dk-thumbs .dk-panel,body.dk-thumbs .dk-handle,body.dk-thumbs .dk-notes,body
       stage.addEventListener('ws-dispose', dispose, { once: true });
       const css = getComputedStyle(root.querySelector('.ws-slide'));
       const theme = Object.fromEntries(['primary', 'accent', 'ground', 'ink'].map((k) => [k, css.getPropertyValue('--' + k).trim()]));
-      const loads = {};
       const slide = {
         stage, root, theme,
         $: (sel) => root.querySelector(sel),
@@ -195,14 +195,14 @@ body.dk-thumbs .dk-panel,body.dk-thumbs .dk-handle,body.dk-thumbs .dk-notes,body
         },
         importMap() { /* bundled at build time */ },
         load: (p) => {
-          if (!loads[p]) {
-            loads[p] = new Promise((ok, fail) => {
+          if (!loadedScripts[p]) {
+            loadedScripts[p] = new Promise((ok, fail) => {
               const code = (D.loads || {})[p];
-              if (code == null) { delete loads[p]; fail(new Error('deck: script not embedded: ' + p)); return; }
-              try { (0, eval)(code); ok(); } catch (e) { delete loads[p]; fail(e); }
+              if (code == null) { delete loadedScripts[p]; fail(new Error('deck: script not embedded: ' + p)); return; }
+              try { (0, eval)(code); ok(); } catch (e) { delete loadedScripts[p]; fail(e); }
             });
           }
-          return loads[p];
+          return loadedScripts[p];
         },
       };
       let done = false;
@@ -242,7 +242,11 @@ body.dk-thumbs .dk-panel,body.dk-thumbs .dk-handle,body.dk-thumbs .dk-notes,body
       const sl = root?.querySelector('.ws-slide');
       if (sl) void sl.offsetHeight;   // settle the state while transitions are off (no delayed reveal later)
       await raf(2);                   // let a script's first frame / ready class land with transitions still off
-      if (seq === mountSeq) root?.querySelector('.ws-slide')?.classList.remove('ws-static');
+      if (seq === mountSeq) {
+        root?.querySelector('.ws-slide')?.classList.remove('ws-static');
+        // mount-time CSS animations (title fade, pulses) must not replay after the static shield comes off
+        try { for (const a of root.getAnimations ? root.getAnimations() : []) { try { a.finish(); } catch { /* infinite */ } } } catch { /* no animation API */ }
+      }
     }
     await raf(1);
     if (seq !== mountSeq) return;
@@ -367,14 +371,18 @@ body.dk-thumbs .dk-panel,body.dk-thumbs .dk-handle,body.dk-thumbs .dk-notes,body
   }
   ui.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
-    if (b) { e.stopPropagation(); action(b.dataset.act); return; }
     const dot = e.target.closest('[data-dot]');
-    if (dot) { e.stopPropagation(); act(() => jumpStep(+dot.dataset.dot + 1)); return; }
     const ov = e.target.closest('[data-ov]');
-    if (ov) {
+    if (b) { e.stopPropagation(); action(b.dataset.act); }
+    else if (dot) { e.stopPropagation(); act(() => jumpStep(+dot.dataset.dot + 1)); }
+    else if (ov) {
       e.stopPropagation();
       setOverview(false);
       act(() => goTo(+ov.dataset.ov, 0, { instant: false, staticMode: false }));
+    } else return;
+    if (e.detail > 0) {   // a pointer click drops focus, so the panel hides after the pointer leaves
+      const ae = document.activeElement;
+      if (ae && ae.blur) ae.blur();
     }
   });
   ovEl.addEventListener('click', (e) => { if (e.target === ovEl) setOverview(false); });
@@ -419,6 +427,8 @@ body.dk-thumbs .dk-panel,body.dk-thumbs .dk-handle,body.dk-thumbs .dk-notes,body
       if (k === 'Escape') { e.preventDefault(); setOverview(false); }
       return;
     }
+    const ae = document.activeElement;
+    if (ae && ae.tagName === 'BUTTON' && ae.closest && ae.closest('#deck-ui') && (k === ' ' || k === 'Enter')) return;
     if (k === '?' || k === 'F1') { e.preventDefault(); setHelp(true); return; }
     if (k === 'ArrowRight' && e.shiftKey) { e.preventDefault(); act(skipSlide); return; }
     if (k === 'ArrowRight' || k === ' ' || k === 'PageDown' || k === 'Enter') { e.preventDefault(); next(); }
