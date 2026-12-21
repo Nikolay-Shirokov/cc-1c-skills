@@ -34,7 +34,7 @@ const SKILLS = join(ROOT, '.claude', 'skills');
 const SECRET_CONSUMERS = [
   'db-cfe-admin', 'db-dump-xml', 'db-load-git', 'db-load-xml', 'db-update',
   'db-run', 'db-dump-cf', 'db-dump-dt', 'db-load-cf', 'db-load-dt',
-  'epf-build', 'epf-dump', 'web-publish',
+  'epf-build', 'epf-dump', 'web-publish', 'epf-bsp-export', 'epf-bsp-import',
 ];
 
 const FAMILIES = [
@@ -912,7 +912,7 @@ const FAMILIES = [
         consumers: [
           'cf-edit', 'cf-info', 'cf-init', 'cf-validate', 'cfe-borrow', 'cfe-diff', 'cfe-init',
           'cfe-patch-method', 'cfe-transfer', 'cfe-validate', 'db-cfe-admin', 'db-create', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml',
-          'db-load-cf', 'db-load-dt', 'db-load-git', 'db-load-xml', 'db-repo', 'db-run', 'db-update', 'epf-build',
+          'db-load-cf', 'db-load-dt', 'db-load-git', 'db-load-xml', 'db-repo', 'db-run', 'db-update', 'epf-bsp-export', 'epf-bsp-import', 'epf-build',
           'epf-dump', 'epf-init', 'epf-validate', 'erf-init', 'form-add', 'form-compile',
           'form-decompile', 'form-edit', 'form-info', 'form-remove', 'form-validate', 'help-add',
           'img-grid', 'interface-edit', 'interface-validate', 'meta-decompile', 'meta-edit', 'meta-info',
