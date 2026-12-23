@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# skd-info v1.16 — Analyze 1C DCS structure
+# skd-info v1.17 — Analyze 1C DCS structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -417,6 +417,7 @@ def main():
     parser.add_argument("-Raw", action="store_true")
     args = ci_parse_args(parser)
     args.Offset = max(0, args.Offset)
+    raw_flags = [a.lower() for a in sys.argv[1:]]
 
     # --- Resolve path ---
     original_path = args.TemplatePath
@@ -1855,9 +1856,12 @@ def main():
 
     result = lines
     total_lines = len(result)
+    if args.Raw:
+        if ("-limit" in raw_flags and args.Limit != 0) or ("-offset" in raw_flags and args.Offset != 0):
+            print("[WARN] -Limit/-Offset ignored with -Raw: full raw output is written.", file=sys.stderr)
 
     # Pagination
-    if args.Offset > 0:
+    if not args.Raw and args.Offset > 0:
         if args.Offset >= total_lines:
             print(f"[INFO] Offset {args.Offset} exceeds total lines ({total_lines}). Nothing to show.")
             sys.exit(0)

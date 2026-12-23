@@ -1,4 +1,4 @@
-﻿# skd-info v1.16 — Analyze 1C DCS structure
+﻿# skd-info v1.17 — Analyze 1C DCS structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -1966,6 +1966,11 @@ elseif ($Mode -eq "templates") {
 
 $result = $lines.ToArray()
 $totalLines = $result.Count
+if ($Raw) {
+	if (($PSBoundParameters.ContainsKey('Limit') -and $Limit -ne 0) -or ($PSBoundParameters.ContainsKey('Offset') -and $Offset -ne 0)) {
+		[Console]::Error.WriteLine("[WARN] -Limit/-Offset ignored with -Raw: full raw output is written.")
+	}
+}
 
 # Pagination
 # --- Paging footer: line range + ready next-page command ---
@@ -1994,7 +1999,7 @@ function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command
 	)
 }
 
-if ($Offset -gt 0) {
+if (-not $Raw -and $Offset -gt 0) {
 	if ($Offset -ge $totalLines) {
 		Write-Host "[INFO] Offset $Offset exceeds total lines ($totalLines). Nothing to show."
 		exit 0

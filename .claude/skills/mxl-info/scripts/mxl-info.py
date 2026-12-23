@@ -47,6 +47,7 @@ parser.add_argument("-Limit", type=int, default=150, help="Max lines to show")
 parser.add_argument("-Offset", type=int, default=0, help="Lines to skip")
 args = ci_parse_args(parser)
 args.Offset = max(0, args.Offset)
+raw_tokens = [a.lower() for a in sys.argv[1:]]
 
 # --- Resolve template path ---
 template_path = args.TemplatePath
@@ -339,8 +340,15 @@ def truncate_list(items, max_count):
 template_name = os.path.basename(os.path.dirname(os.path.dirname(template_path)))
 
 if args.Format == "json":
-    if (args.Limit > 0 and args.Limit != 150) or args.Offset != 0:
-        print("[WARN] -Limit/-Offset ignored with -Format json: full JSON is output.", file=sys.stderr)
+    ignored = []
+    if "-limit" in raw_tokens and args.Limit != 0:
+        ignored.append("-Limit")
+    if "-offset" in raw_tokens and args.Offset != 0:
+        ignored.append("-Offset")
+    if "-maxparams" in raw_tokens and args.MaxParams != 10:
+        ignored.append("-MaxParams")
+    if ignored:
+        print(f"[WARN] {'/'.join(ignored)} ignored with -Format json: full JSON is output.", file=sys.stderr)
     result = {
         "name": template_name,
         "rows": doc_height,

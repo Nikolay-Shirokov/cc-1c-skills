@@ -14,9 +14,10 @@
     }
   ],
   "params": { "templatePath": "Template.xml" },
-  "args_extra": ["-Mode", "query", "-Name", "Основной", "-Raw"],
+  "args_extra": ["-Mode", "query", "-Name", "Основной", "-Raw", "-Limit", "20", "-Offset", "10"],
   "expect": {
     "stdoutContains": ["ПОМЕСТИТЬ ВТ_Первая", "////", "ВЫБРАТЬ Поле ИЗ ВТ_Первая"],
-    "stdoutNotContains": ["=== Query", "--- Batch", "Batch 1: lines"]
+    "stdoutNotContains": ["=== Query", "--- Batch", "Batch 1: lines"],
+    "stderrContains": ["[WARN] -Limit/-Offset ignored with -Raw: full raw output is written."]
   }
 }

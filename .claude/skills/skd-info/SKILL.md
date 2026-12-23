@@ -20,9 +20,9 @@ allowed-tools:
 | `Mode` | Режим анализа (по умолчанию `overview`) |
 | `Name` | Имя набора (query), поля (fields/calculated/resources/trace), варианта (variant) или группировки/поля (templates) |
 | `Batch` | Номер пакета запроса, 0 = все (только query) |
-| `Raw` | (только query) сырой текст запроса целиком, без заголовков/оглавления/разделителей пакетов. Для выгрузки в `.sql` и возврата через `skd-edit set-query @file` |
+| `Raw` | (только query) сырой текст запроса целиком, без заголовков/оглавления/разделителей пакетов. Для выгрузки в `.sql` и возврата через `skd-edit set-query @file`; `Limit`/`Offset` при `-Raw` игнорируются |
 | `Limit` / `Offset` | Пагинация (по умолчанию 150 строк; `-Raw` не усекается) |
-| `OutFile` | Записать результат в файл (UTF-8 BOM) |
+| `OutFile` | Записать результат в файл (UTF-8 BOM); действует тот же `Limit`/`Offset` — для полного файла `-Limit 0` или `-Raw` |
 
 ```powershell
 powershell.exe -NoProfile -File "${CLAUDE_SKILL_DIR}/scripts/skd-info.ps1" -TemplatePath "<путь>"

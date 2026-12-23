@@ -334,8 +334,12 @@ function Truncate-List {
 $templateName = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($TemplatePath)))
 
 if ($Format -eq "json") {
-	if (($Limit -gt 0 -and $Limit -ne 150) -or $Offset -ne 0) {
-		[Console]::Error.WriteLine("[WARN] -Limit/-Offset ignored with -Format json: full JSON is output.")
+	$jsonIgnored = @()
+	if ($PSBoundParameters.ContainsKey('Limit') -and $Limit -ne 0) { $jsonIgnored += '-Limit' }
+	if ($PSBoundParameters.ContainsKey('Offset') -and $Offset -ne 0) { $jsonIgnored += '-Offset' }
+	if ($PSBoundParameters.ContainsKey('MaxParams') -and $MaxParams -ne 10) { $jsonIgnored += '-MaxParams' }
+	if ($jsonIgnored.Count -gt 0) {
+		[Console]::Error.WriteLine("[WARN] $($jsonIgnored -join '/') ignored with -Format json: full JSON is output.")
 	}
 	$result = @{
 		name        = $templateName

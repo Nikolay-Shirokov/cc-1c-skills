@@ -25,7 +25,7 @@
   "args_extra": ["-Format", "json", "-Limit", "5"],
   "expect": {
     "stdoutContains": ["\"areas\""],
-    "stderrContains": ["[WARN] -Limit/-Offset ignored with -Format json: full JSON is output."]
+    "stderrContains": ["[WARN] -Limit ignored with -Format json: full JSON is output."]
   },
   "noSnapshot": "навык только читает — проверяется вывод и stderr"
 }
