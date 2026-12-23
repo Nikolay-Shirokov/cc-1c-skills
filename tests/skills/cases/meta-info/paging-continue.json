@@ -1,0 +1,36 @@
+{
+  "name": "Продолжение по -Offset из NEXT PAGE: остаток без футера",
+  "setup": "empty-config",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Document",
+        "name": "Заказ",
+        "attributes": [
+          "Контрагент: CatalogRef.Контрагенты",
+          "Склад: CatalogRef.Склады"
+        ],
+        "tabularSections": {
+          "Товары": [
+            "Номенклатура: CatalogRef.Номенклатура",
+            "Количество: Number(15,3)",
+            "Сумма: Number(15,2)"
+          ],
+          "Услуги": [
+            "Содержание: String(150)",
+            "Сумма: Number(15,2)"
+          ]
+        }
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    }
+  ],
+  "params": { "objectPath": "Documents/Заказ" },
+  "args_extra": ["-Mode", "full", "-Limit", "14", "-Offset", "14"],
+  "expect": {
+    "stdoutContains": ["Склад", "ТЧ Товары", "ТЧ Услуги"],
+    "stdoutNotContains": ["[TRUNCATED]", "Стандартные реквизиты"]
+  },
+  "noSnapshot": "навык только читает — проверяется вывод"
+}

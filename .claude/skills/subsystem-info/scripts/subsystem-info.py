@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# subsystem-info v1.7 — Compact summary of 1C subsystem structure
+# subsystem-info v1.8 — Compact summary of 1C subsystem structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -605,6 +605,34 @@ else:
         show_ci(sub_name, subsystem_path)
 
 # --- Pagination and output ---
+# ── Paging footer: line range + ready next-page command ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value == "" or value is False:
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if any(c.isspace() for c in s) or '"' in s:
+            s = '"' + s.replace('"', '\\"') + '"'
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
+    return [
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
+    ]
+
+
 total_lines = len(lines_buf)
 out_lines = lines_buf[:]
 
@@ -616,9 +644,12 @@ if args.Offset > 0:
 
 if args.Limit > 0 and len(out_lines) > args.Limit:
     shown = out_lines[:args.Limit]
-    remaining = total_lines - args.Offset - args.Limit
-    shown.append("")
-    shown.append(f"[ОБРЕЗАНО] Показано {args.Limit} из {total_lines} строк. Используйте -Offset {args.Offset + args.Limit} для продолжения.")
+    end = args.Offset + args.Limit
+    paging_cmd = "/subsystem-info " + format_paging_command([
+        "-SubsystemPath", args.SubsystemPath, "-Mode", args.Mode, "-Name", args.Name,
+        "-Limit", args.Limit, "-Offset", end, "-OutFile", args.OutFile,
+    ])
+    shown.extend(paging_footer(total_lines, args.Offset, end, paging_cmd))
     out_lines = shown
 
 if args.OutFile:

@@ -1,0 +1,21 @@
+{
+  "name": "Продолжение по -Offset из NEXT PAGE: остаток без футера",
+  "caseFiles": ["common.xsd", "uses-common.xsd"],
+  "preRun": [
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/common.xsd", "-OutputDir": "{workDir}" } },
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/uses-common.xsd", "-OutputDir": "{workDir}" } }
+  ],
+  "params": { "packagePath": ".", "outFile": "paging-continue.txt" },
+  "args_extra": ["-Limit", "1", "-Offset", "1"],
+  "expect": {
+    "fileContains": {
+      "file": "paging-continue.txt",
+      "text": ["uses_common"]
+    },
+    "fileNotContains": {
+      "file": "paging-continue.txt",
+      "text": ["[TRUNCATED]"]
+    }
+  },
+  "noSnapshot": "навык только читает — проверяется вывод в файле"
+}

@@ -1,0 +1,24 @@
+{
+  "name": "Обрезка при -Offset > 0: диапазон строк и рассчитанный Offset в NEXT PAGE",
+  "setup": "fixture:multiple-types-fx",
+  "params": {
+    "rightsPath": "Roles/Комплексная/Ext/Rights.xml"
+  },
+  "args_extra": [
+    "-Offset",
+    "5",
+    "-Limit",
+    "5"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "[TRUNCATED] Showing lines 6-10 of 19 (9 more).",
+      "NEXT PAGE (lines 11-15): /role-info",
+      "-Limit 5 -Offset 10"
+    ],
+    "stdoutNotContains": [
+      "Total:"
+    ]
+  },
+  "noSnapshot": "навык только читает — проверяется вывод"
+}

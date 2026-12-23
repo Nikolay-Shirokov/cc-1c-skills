@@ -1,0 +1,22 @@
+{
+  "name": "Обрезка списка: диапазон и готовая команда NEXT PAGE",
+  "caseFiles": ["common.xsd", "uses-common.xsd"],
+  "preRun": [
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/common.xsd", "-OutputDir": "{workDir}" } },
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/uses-common.xsd", "-OutputDir": "{workDir}" } }
+  ],
+  "params": { "packagePath": ".", "outFile": "paging-truncated.txt" },
+  "args_extra": ["-Limit", "1"],
+  "expect": {
+    "fileContains": {
+      "file": "paging-truncated.txt",
+      "text": [
+        "[TRUNCATED] Showing packages 1-1 of 2 (1 more).",
+        "NEXT PAGE (packages 2-2): /xdto-info",
+        "-Limit 1 -Offset 1",
+        "-OutFile"
+      ]
+    }
+  },
+  "noSnapshot": "навык только читает — проверяется вывод в файле"
+}

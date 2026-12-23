@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# skd-info v1.15 — Analyze 1C DCS structure
+# skd-info v1.16 — Analyze 1C DCS structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -371,6 +371,34 @@ def get_support_status_for_path(target_path):
         }.get(best, "не на поддержке")
     except Exception:
         return "не на поддержке"
+
+
+# ── Paging footer: line range + ready next-page command ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value == "" or value is False:
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if any(c.isspace() for c in s) or '"' in s:
+            s = '"' + s.replace('"', '\\"') + '"'
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
+    return [
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
+    ]
 
 
 def main():
@@ -1851,8 +1879,14 @@ def main():
         shown = result[:args.Limit]
         for line in shown:
             print(line)
-        print("")
-        print(f"[TRUNCATED] Shown {args.Limit} of {total_lines} lines. Use -Offset {args.Offset + args.Limit} to continue.")
+        end = args.Offset + args.Limit
+        paging_cmd = "/skd-info " + format_paging_command([
+            "-TemplatePath", args.TemplatePath, "-Mode", args.Mode, "-Name", args.Name,
+            "-Batch", args.Batch if args.Batch > 0 else "", "-Limit", args.Limit,
+            "-Offset", end, "-Raw", bool(args.Raw),
+        ])
+        for fl in paging_footer(total_lines, args.Offset, end, paging_cmd):
+            print(fl)
     else:
         for line in result:
             print(line)

@@ -11,7 +11,9 @@
   "noSnapshot": "read-only навык на внешней выгрузке — проверяется stdout",
   "expect": {
     "stdoutContains": [
-      "[TRUNCATED]",
+      "[TRUNCATED] Showing lines 1-40 of ",
+      "NEXT PAGE (lines 41-80): /form-info",
+      "-Limit 40 -Offset 40",
       "Hint: use -Expand"
     ]
   }

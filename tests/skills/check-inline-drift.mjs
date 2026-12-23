@@ -165,6 +165,22 @@ const FAMILIES = [
     ],
   },
 
+  // ─── Футер обрезки info-навыков: диапазон строк + готовый NEXT PAGE ───────
+  {
+    name: 'paging: footer', py: 'paging_footer', ps1: 'Get-PagingFooter',
+    variants: [
+      { id: 'base', authority: 'meta-info',
+        consumers: ['cf-info', 'subsystem-info', 'form-info', 'mxl-info', 'role-info', 'skd-info'] },
+    ],
+  },
+  {
+    name: 'paging: command', py: 'format_paging_command', ps1: 'Format-PagingCommand',
+    variants: [
+      { id: 'base', authority: 'meta-info',
+        consumers: ['cf-info', 'subsystem-info', 'form-info', 'mxl-info', 'role-info', 'skd-info', 'xdto-info'] },
+    ],
+  },
+
   // ─── Версия формата выгрузки ─────────────────────────────────────────────
   {
     name: 'detect_format_version', py: 'detect_format_version', ps1: 'Detect-FormatVersion',

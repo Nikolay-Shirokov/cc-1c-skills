@@ -1,0 +1,48 @@
+{
+  "name": "Обрезка при -Offset > 0: диапазон строк и рассчитанный Offset в NEXT PAGE",
+  "preRun": [
+    {
+      "script": "mxl-compile/scripts/mxl-compile",
+      "input": {
+        "columns": 3,
+        "areas": [
+          {
+            "name": "Заголовок",
+            "rows": [
+              [
+                "A",
+                "B",
+                "C"
+              ]
+            ]
+          }
+        ]
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputPath": "Template.xml"
+      },
+      "cwd": "{workDir}"
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml"
+  },
+  "args_extra": [
+    "-Offset",
+    "2",
+    "-Limit",
+    "3"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "[TRUNCATED] Showing lines 3-5 of 11 (6 more).",
+      "NEXT PAGE (lines 6-8): /mxl-info",
+      "-Limit 3 -Offset 5"
+    ],
+    "stdoutNotContains": [
+      "Named areas"
+    ]
+  },
+  "noSnapshot": "навык только читает — проверяется вывод"
+}

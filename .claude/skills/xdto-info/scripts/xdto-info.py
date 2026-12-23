@@ -1,4 +1,4 @@
-# xdto-info v1.3 — Analyze 1C XDTO package structure (Python port)
+# xdto-info v1.4 — Analyze 1C XDTO package structure (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import os
@@ -75,6 +75,40 @@ def die(msg):
     # без трассировки
     print(msg)
     sys.exit(1)
+
+
+# ── Paging command + list footer ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value == "" or value is False:
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if any(c.isspace() for c in s) or '"' in s:
+            s = '"' + s.replace('"', '\\"') + '"'
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def xdto_paging_footer(total, offset, end, unit, command):
+    next_end = min(end + LIMIT, total)
+    return [
+        f"  [TRUNCATED] Showing {unit} {offset + 1}-{end} of {total} ({total - end} more).",
+        f"  NEXT PAGE ({unit} {end + 1}-{next_end}): {command}",
+    ]
+
+
+def xdto_paging_command(end):
+    return "/xdto-info " + format_paging_command([
+        "-PackagePath", args.PackagePath, "-Package", args.Package, "-Namespace", args.Namespace,
+        "-Name", args.Name, "-Mode", args.Mode, "-Depth", DEPTH,
+        "-RequiredOnly", bool(args.RequiredOnly), "-Limit", LIMIT, "-Offset", end, "-OutFile", args.OutFile,
+    ])
 
 
 def _parse_xml(source, from_string=False):
@@ -472,8 +506,10 @@ def write_rows(rows):
         if r["Notes"]:
             line += ", ".join(r["Notes"])
         O(line.rstrip())
-    if len(rows) > len(shown):
-        O(f"  … показано {len(shown)} из {len(rows)}; листать через -Offset/-Limit")
+    if OFFSET + len(shown) < len(rows):
+        end = OFFSET + len(shown)
+        for fl in xdto_paging_footer(len(rows), OFFSET, end, "rows", xdto_paging_command(end)):
+            O(fl)
 
 
 # ── modes ────────────────────────────────────────────────────
@@ -487,9 +523,11 @@ def show_package_list():
     wn = max((len(p.Name) for p in shown), default=0)
     for p in shown:
         O("  " + p.Name.ljust(wn + 2) + str(len(p.Types)).rjust(4) + "  " + p.Namespace)
-    if len(packages) > len(shown):
+    if OFFSET + len(shown) < len(packages):
         O("")
-        O(f"  … показано {len(shown)} из {len(packages)}; листать через -Offset/-Limit")
+        end = OFFSET + len(shown)
+        for fl in xdto_paging_footer(len(packages), OFFSET, end, "packages", xdto_paging_command(end)):
+            O(fl)
     O("")
     O("Колонки: имя пакета, число типов, namespace.")
     O("Следующий шаг: -Package <имя> или -Namespace <URI> — состав пакета; "

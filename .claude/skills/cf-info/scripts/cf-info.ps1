@@ -1,4 +1,4 @@
-﻿# cf-info v1.12 — Compact summary of 1C configuration root
+﻿# cf-info v1.13 — Compact summary of 1C configuration root
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -21,6 +21,7 @@ $script:lines = @()
 function Out([string]$text) { $script:lines += $text }
 
 # --- Resolve path ---
+$rawConfigPath = $ConfigPath
 if (-not [System.IO.Path]::IsPathRooted($ConfigPath)) {
 	$ConfigPath = Join-Path (Get-Location).ProviderPath $ConfigPath
 }
@@ -641,6 +642,30 @@ if ($Mode -eq "full" -and -not $Section) {
 }
 
 # --- Pagination and output ---
+# --- Paging footer: line range + ready next-page command ---
+function Format-PagingCommand([object[]]$pairs) {
+	$parts = @()
+	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
+		$name = [string]$pairs[$i]
+		$value = $pairs[$i + 1]
+		if ($null -eq $value -or $value -eq '') { continue }
+		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
+		$s = [string]$value
+		if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+		$parts += "$name $s"
+	}
+	return ($parts -join ' ')
+}
+function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command) {
+	$limit = $end - $offset
+	$nextEnd = [Math]::Min($end + $limit, $total)
+	return @(
+		"",
+		"[TRUNCATED] Showing lines $($offset + 1)-$end of $total ($($total - $end) more).",
+		"NEXT PAGE (lines $($end + 1)-$nextEnd): $command"
+	)
+}
+
 $total = $script:lines.Count
 if ($Offset -gt 0 -or $Limit -lt $total) {
 	$start = [Math]::Min($Offset, $total)
@@ -648,7 +673,8 @@ if ($Offset -gt 0 -or $Limit -lt $total) {
 	$page = $script:lines[$start..($end - 1)]
 	$result = ($page -join "`n")
 	if ($end -lt $total) {
-		$result += "`n`n... ($end of $total lines, use -Offset $end to continue)"
+		$pagingCmd = '/cf-info ' + (Format-PagingCommand @('-ConfigPath', $rawConfigPath, '-Mode', $Mode, '-Section', $Section, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
+		$result += "`n" + ((Get-PagingFooter $total $start $end $pagingCmd) -join "`n")
 	}
 } else {
 	$result = ($script:lines -join "`n")

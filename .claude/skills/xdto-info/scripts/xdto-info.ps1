@@ -1,4 +1,4 @@
-﻿# xdto-info v1.3 — Analyze 1C XDTO package structure
+﻿# xdto-info v1.4 — Analyze 1C XDTO package structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -52,6 +52,7 @@ function Flush-Output {
 # Путь может указывать на корень конфигурации (тогда работаем со всеми пакетами)
 # либо на конкретный пакет.
 
+$rawPackagePath = $PackagePath
 if (-not [System.IO.Path]::IsPathRooted($PackagePath)) {
 	$PackagePath = Join-Path (Get-Location).ProviderPath $PackagePath
 }
@@ -420,6 +421,28 @@ function Select-Required($rows) {
 	return ,$res
 }
 
+# --- Paging command + list footer ---
+function Format-PagingCommand([object[]]$pairs) {
+	$parts = @()
+	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
+		$name = [string]$pairs[$i]
+		$value = $pairs[$i + 1]
+		if ($null -eq $value -or $value -eq '') { continue }
+		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
+		$s = [string]$value
+		if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+		$parts += "$name $s"
+	}
+	return ($parts -join ' ')
+}
+function Get-XdtoPagingFooter([int]$total, [int]$offset, [int]$end, [string]$unit, [string]$command) {
+	$nextEnd = [Math]::Min($end + $Limit, $total)
+	return @(
+		"  [TRUNCATED] Showing $unit $($offset + 1)-$end of $total ($($total - $end) more).",
+		"  NEXT PAGE ($unit $($end + 1)-$nextEnd): $command"
+	)
+}
+
 function Write-Rows($rows) {
 	if ($rows.Count -eq 0) { O "  (нет свойств)"; return }
 	$shown = $rows
@@ -440,8 +463,10 @@ function Write-Rows($rows) {
 		if ($r.Notes.Count -gt 0) { $line += ($r.Notes -join ", ") }
 		O $line.TrimEnd()
 	}
-	if ($rows.Count -gt $shown.Count) {
-		O "  … показано $($shown.Count) из $($rows.Count); листать через -Offset/-Limit"
+	if ($Offset + $shown.Count -lt $rows.Count) {
+		$end = $Offset + $shown.Count
+		$cmd = '/xdto-info ' + (Format-PagingCommand @('-PackagePath', $rawPackagePath, '-Package', $Package, '-Namespace', $Namespace, '-Name', $Name, '-Mode', $Mode, '-Depth', $Depth, '-RequiredOnly', [bool]$RequiredOnly, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
+		foreach ($fl in (Get-XdtoPagingFooter $rows.Count $Offset $end 'rows' $cmd)) { O $fl }
 	}
 }
 
@@ -461,9 +486,11 @@ function Show-PackageList {
 		$cnt = $p.Types.Count
 		O ("  " + $p.Name.PadRight($wn + 2) + "$cnt".PadLeft(4) + "  " + $p.Namespace)
 	}
-	if ($packages.Count -gt $shown.Count) {
+	if ($Offset + $shown.Count -lt $packages.Count) {
 		O ""
-		O "  … показано $($shown.Count) из $($packages.Count); листать через -Offset/-Limit"
+		$end = $Offset + $shown.Count
+		$cmd = '/xdto-info ' + (Format-PagingCommand @('-PackagePath', $rawPackagePath, '-Package', $Package, '-Namespace', $Namespace, '-Name', $Name, '-Mode', $Mode, '-Depth', $Depth, '-RequiredOnly', [bool]$RequiredOnly, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
+		foreach ($fl in (Get-XdtoPagingFooter $packages.Count $Offset $end 'packages' $cmd)) { O $fl }
 	}
 	O ""
 	O "Колонки: имя пакета, число типов, namespace."
