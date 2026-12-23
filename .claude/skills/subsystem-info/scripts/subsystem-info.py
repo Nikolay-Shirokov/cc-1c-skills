@@ -43,6 +43,7 @@ parser.add_argument("-Limit", type=int, default=150, help="Max lines to show")
 parser.add_argument("-Offset", type=int, default=0, help="Lines to skip")
 parser.add_argument("-OutFile", default="", help="Write output to file")
 args = ci_parse_args(parser)
+args.Offset = max(0, args.Offset)
 
 # --- Output helper ---
 lines_buf = []

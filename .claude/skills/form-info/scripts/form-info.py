@@ -689,7 +689,7 @@ def main():
 
     form_path = args.FormPath
     limit = args.Limit
-    offset = args.Offset
+    offset = max(0, args.Offset)
     expand = args.Expand
 
     # --- Resolve FormPath ---

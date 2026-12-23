@@ -46,6 +46,7 @@ parser.add_argument("-MaxParams", type=int, default=10, help="Max parameters to 
 parser.add_argument("-Limit", type=int, default=150, help="Max lines to show")
 parser.add_argument("-Offset", type=int, default=0, help="Lines to skip")
 args = ci_parse_args(parser)
+args.Offset = max(0, args.Offset)
 
 # --- Resolve template path ---
 template_path = args.TemplatePath

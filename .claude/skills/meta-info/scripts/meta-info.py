@@ -47,7 +47,7 @@ object_path = args.ObjectPath
 mode = args.Mode
 drill_name = args.Name
 limit = args.Limit
-offset = args.Offset
+offset = max(0, args.Offset)
 out_file = args.OutFile
 
 # ── output helper ────────────────────────────────────────────

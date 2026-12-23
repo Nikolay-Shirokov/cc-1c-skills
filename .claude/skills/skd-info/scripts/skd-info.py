@@ -419,6 +419,7 @@ def main():
     parser.add_argument("-OutFile", default=None)
     parser.add_argument("-Raw", action="store_true")
     args = ci_parse_args(parser)
+    args.Offset = max(0, args.Offset)
 
     # --- Resolve path ---
     original_path = args.TemplatePath
