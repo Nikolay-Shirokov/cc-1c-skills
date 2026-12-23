@@ -170,7 +170,7 @@ const FAMILIES = [
     name: 'paging: footer', py: 'paging_footer', ps1: 'Get-PagingFooter',
     variants: [
       { id: 'base', authority: 'meta-info',
-        consumers: ['cf-info', 'subsystem-info', 'form-info', 'mxl-info', 'role-info', 'skd-info'] },
+        consumers: ['cf-info', 'subsystem-info', 'form-info', 'mxl-info', 'role-info', 'skd-info', 'xdto-info'] },
     ],
   },
   {

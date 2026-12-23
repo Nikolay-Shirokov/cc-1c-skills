@@ -1,4 +1,4 @@
-﻿# xdto-info v1.4 — Analyze 1C XDTO package structure
+﻿# xdto-info v1.5 — Analyze 1C XDTO package structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -26,8 +26,8 @@ $MD_NS  = "http://v8.1c.ru/8.3/MDClasses"
 
 # --- Output ---
 
-$sb = New-Object System.Text.StringBuilder
-function O([string]$line = "") { [void]$sb.AppendLine($line) }
+$script:xdtoLines = New-Object System.Collections.Generic.List[string]
+function O([string]$line = "") { [void]$script:xdtoLines.Add($line) }
 
 function Fail([string]$msg) {
 	# Отрицательный результат поиска — не исключение: печатаем сообщение
@@ -36,8 +36,51 @@ function Fail([string]$msg) {
 	exit 1
 }
 
+# --- Paging footer: line range + ready next-page command ---
+function Format-PagingCommand([object[]]$pairs) {
+	$parts = @()
+	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
+		$name = [string]$pairs[$i]
+		$value = $pairs[$i + 1]
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
+		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
+		$s = [string]$value
+		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
+			if ($s -notmatch "'") { $s = "'" + $s + "'" }
+			else { $s = '"' + ($s -replace '"', '\"') + '"' }
+		}
+		$parts += "$name $s"
+	}
+	return ($parts -join ' ')
+}
+function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command) {
+	$limit = $end - $offset
+	$nextEnd = [Math]::Min($end + $limit, $total)
+	return @(
+		"",
+		"[TRUNCATED] Showing lines $($offset + 1)-$end of $total ($($total - $end) more).",
+		"NEXT PAGE (lines $($end + 1)-$nextEnd): $command"
+	)
+}
+
 function Flush-Output {
-	$text = $sb.ToString().TrimEnd()
+	$allLines = $script:xdtoLines.ToArray()
+	$totalLines = $allLines.Count
+	$page = $allLines
+	if ($Offset -gt 0) {
+		if ($Offset -ge $totalLines) {
+			Write-Host "[INFO] Offset $Offset exceeds total lines ($totalLines). Nothing to show."
+			exit 0
+		}
+		$page = $allLines[$Offset..($totalLines - 1)]
+	}
+	if ($Limit -gt 0 -and $page.Count -gt $Limit) {
+		$shown = $page[0..($Limit - 1)]
+		$end = $Offset + $Limit
+		$cmd = '/xdto-info ' + (Format-PagingCommand @('-PackagePath', $rawPackagePath, '-Package', $Package, '-Namespace', $Namespace, '-Name', $Name, '-Mode', $Mode, '-Depth', $Depth, '-RequiredOnly', [bool]$RequiredOnly, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
+		$page = $shown + (Get-PagingFooter $totalLines $Offset $end $cmd)
+	}
+	$text = ($page -join [Environment]::NewLine).TrimEnd()
 	if ($OutFile) {
 		$dir = [System.IO.Path]::GetDirectoryName($OutFile)
 		if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
@@ -422,104 +465,37 @@ function Select-Required($rows) {
 	return ,$res
 }
 
-# --- Paging command + list footer ---
-function Format-PagingCommand([object[]]$pairs) {
-	$parts = @()
-	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
-		$name = [string]$pairs[$i]
-		$value = $pairs[$i + 1]
-		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
-		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
-		$s = [string]$value
-		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
-			if ($s -notmatch "'") { $s = "'" + $s + "'" }
-			else { $s = '"' + ($s -replace '"', '\"') + '"' }
-		}
-		$parts += "$name $s"
-	}
-	return ($parts -join ' ')
-}
-function Get-XdtoPagingFooter([int]$total, [int]$offset, [int]$end, [string]$unit, [string]$command) {
-	$nextEnd = [Math]::Min($end + $Limit, $total)
-	return @(
-		"  [TRUNCATED] Showing $unit $($offset + 1)-$end of $total ($($total - $end) more).",
-		"  NEXT PAGE ($unit $($end + 1)-$nextEnd): $command"
-	)
-}
+# --- Modes ----------------------------------------------------------------------
 
 function Write-Rows($rows) {
-	$script:xdtoFooter = @()
-	if ($Offset -gt 0 -and $Offset -ge $rows.Count) {
-		O "  [INFO] Offset $Offset exceeds rows count ($($rows.Count)). Nothing to show."
-		return
-	}
 	if ($rows.Count -eq 0) { O "  (нет свойств)"; return }
-	$shown = $rows
-	if ($Offset -gt 0 -or ($Limit -gt 0 -and $rows.Count -gt $Limit)) {
-		if ($Limit -gt 0) {
-			$end = [Math]::Min($Offset + $Limit, $rows.Count) - 1
-			if ($Offset -le $end) { $shown = $rows[$Offset..$end] } else { $shown = @() }
-		} else {
-			$shown = $rows[$Offset..($rows.Count - 1)]
-		}
-	}
 	$wName = 0; $wType = 0
-	foreach ($r in $shown) {
+	foreach ($r in $rows) {
 		$n = ("  " * $r.Indent) + $r.Name
 		if ($n.Length -gt $wName) { $wName = $n.Length }
 		if ($r.Type.Length -gt $wType) { $wType = $r.Type.Length }
 	}
-	foreach ($r in $shown) {
+	foreach ($r in $rows) {
 		$n = ("  " * $r.Indent) + $r.Name
 		$line = "  " + $n.PadRight($wName + 2) + $r.Type.PadRight($wType + 2)
 		if ($r.Flags.Count -gt 0) { $line += "[" + ($r.Flags -join ", ") + "]  " }
 		if ($r.Notes.Count -gt 0) { $line += ($r.Notes -join ", ") }
 		O $line.TrimEnd()
 	}
-	if ($Limit -gt 0 -and $Offset + $shown.Count -lt $rows.Count) {
-		$end = $Offset + $shown.Count
-		$cmd = '/xdto-info ' + (Format-PagingCommand @('-PackagePath', $rawPackagePath, '-Package', $Package, '-Namespace', $Namespace, '-Name', $Name, '-Mode', $Mode, '-Depth', $Depth, '-RequiredOnly', [bool]$RequiredOnly, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
-		$script:xdtoFooter = Get-XdtoPagingFooter $rows.Count $Offset $end 'rows' $cmd
-	}
 }
 
-# --- Modes ----------------------------------------------------------------------
-
 function Show-PackageList {
-	if ($Offset -gt 0 -and $Offset -ge $packages.Count) {
-		O "  [INFO] Offset $Offset exceeds packages count ($($packages.Count)). Nothing to show."
-		return
-	}
 	O "=== Пакеты XDTO: $($packages.Count) ==="
 	O ""
-	$shown = $packages
-	if ($Offset -gt 0 -or ($Limit -gt 0 -and $packages.Count -gt $Limit)) {
-		if ($Limit -gt 0) {
-			$end = [Math]::Min($Offset + $Limit, $packages.Count) - 1
-			if ($Offset -le $end) { $shown = $packages[$Offset..$end] } else { $shown = @() }
-		} else {
-			$shown = $packages[$Offset..($packages.Count - 1)]
-		}
-	}
 	$wn = 0
-	foreach ($p in $shown) { if ($p.Name.Length -gt $wn) { $wn = $p.Name.Length } }
-	foreach ($p in $shown) {
+	foreach ($p in $packages) { if ($p.Name.Length -gt $wn) { $wn = $p.Name.Length } }
+	foreach ($p in $packages) {
 		$cnt = $p.Types.Count
 		O ("  " + $p.Name.PadRight($wn + 2) + "$cnt".PadLeft(4) + "  " + $p.Namespace)
-	}
-	$footerLines = @()
-	if ($Limit -gt 0 -and $Offset + $shown.Count -lt $packages.Count) {
-		$end = $Offset + $shown.Count
-		$cmd = '/xdto-info ' + (Format-PagingCommand @('-PackagePath', $rawPackagePath, '-Package', $Package, '-Namespace', $Namespace, '-Name', $Name, '-Mode', $Mode, '-Depth', $Depth, '-RequiredOnly', [bool]$RequiredOnly, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
-		$footerLines = Get-XdtoPagingFooter $packages.Count $Offset $end 'packages' $cmd
 	}
 	O ""
 	O "Колонки: имя пакета, число типов, namespace."
 	O "Следующий шаг: -Package <имя> или -Namespace <URI> — состав пакета; -Name <Тип> — поиск типа по всем пакетам"
-	if ($footerLines.Count -gt 0) {
-		O ""
-		foreach ($fl in $footerLines) { O $fl }
-	}
 }
 
 function Show-PackageOverview($pkg) {
@@ -595,7 +571,6 @@ function Write-Legend($rows) {
 }
 
 function Show-Type($pkg, [string]$typeName) {
-	$script:xdtoFooter = @()
 	$el = $pkg.Types[$typeName]
 	$kind = $el.get_LocalName()
 	if ($kind -eq "valueType") {
@@ -662,10 +637,6 @@ function Show-Type($pkg, [string]$typeName) {
 	$textRow = @($rows | Where-Object { $_.Flags -contains "значение элемента" } | Select-Object -First 1)
 	if ($textRow.Count -gt 0) {
 		O "  // собственное значение узла лежит в свойстве $($textRow[0].Name)"
-	}
-	if ($script:xdtoFooter.Count -gt 0) {
-		O ""
-		foreach ($fl in $script:xdtoFooter) { O $fl }
 	}
 }
 

@@ -1,5 +1,5 @@
 {
-  "name": "-Limit 0 с -Offset > 0: начало списка со смещения, без футера",
+  "name": "-Limit 0 с -Offset > 0: остаток со смещения, без футера",
   "caseFiles": ["common.xsd", "uses-common.xsd"],
   "preRun": [
     { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/common.xsd", "-OutputDir": "{workDir}" } },
@@ -10,11 +10,11 @@
   "expect": {
     "fileContains": {
       "file": "paging-continue.txt",
-      "text": ["uses_common"]
+      "text": ["common", "uses_common"]
     },
     "fileNotContains": {
       "file": "paging-continue.txt",
-      "text": ["[TRUNCATED]"]
+      "text": ["[TRUNCATED]", "=== Пакеты XDTO"]
     }
   },
   "noSnapshot": "навык только читает — проверяется вывод в файле"

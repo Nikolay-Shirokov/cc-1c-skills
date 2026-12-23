@@ -1,4 +1,4 @@
-# xdto-info v1.4 — Analyze 1C XDTO package structure (Python port)
+# xdto-info v1.5 — Analyze 1C XDTO package structure (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import os
@@ -58,7 +58,23 @@ def O(line=""):
 
 
 def flush_output():
-    text = "\n".join(lines).rstrip()
+    total = len(lines)
+    page = lines
+    if OFFSET > 0:
+        if OFFSET >= total:
+            print(f"[INFO] Offset {OFFSET} exceeds total lines ({total}). Nothing to show.")
+            sys.exit(0)
+        page = lines[OFFSET:]
+    if LIMIT > 0 and len(page) > LIMIT:
+        shown = page[:LIMIT]
+        end = OFFSET + LIMIT
+        cmd = "/xdto-info " + format_paging_command([
+            "-PackagePath", args.PackagePath, "-Package", args.Package, "-Namespace", args.Namespace,
+            "-Name", args.Name, "-Mode", args.Mode, "-Depth", DEPTH,
+            "-RequiredOnly", bool(args.RequiredOnly), "-Limit", LIMIT, "-Offset", end, "-OutFile", args.OutFile,
+        ])
+        page = shown + paging_footer(total, OFFSET, end, cmd)
+    text = "\n".join(page).rstrip()
     if args.OutFile:
         d = os.path.dirname(args.OutFile)
         if d and not os.path.isdir(d):
@@ -98,20 +114,14 @@ def format_paging_command(pairs):
     return " ".join(parts)
 
 
-def xdto_paging_footer(total, offset, end, unit, command):
-    next_end = min(end + LIMIT, total)
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
     return [
-        f"  [TRUNCATED] Showing {unit} {offset + 1}-{end} of {total} ({total - end} more).",
-        f"  NEXT PAGE ({unit} {end + 1}-{next_end}): {command}",
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
     ]
-
-
-def xdto_paging_command(end):
-    return "/xdto-info " + format_paging_command([
-        "-PackagePath", args.PackagePath, "-Package", args.Package, "-Namespace", args.Namespace,
-        "-Name", args.Name, "-Mode", args.Mode, "-Depth", DEPTH,
-        "-RequiredOnly", bool(args.RequiredOnly), "-Limit", LIMIT, "-Offset", end, "-OutFile", args.OutFile,
-    ])
 
 
 def _parse_xml(source, from_string=False):
@@ -492,24 +502,13 @@ def select_required(rows):
     return res
 
 
-_xdto_footer = []
-
-
 def write_rows(rows):
-    global _xdto_footer
-    _xdto_footer = []
-    if OFFSET > 0 and OFFSET >= len(rows):
-        O(f"  [INFO] Offset {OFFSET} exceeds rows count ({len(rows)}). Nothing to show.")
-        return
     if not rows:
         O("  (нет свойств)")
         return
-    shown = rows
-    if OFFSET > 0 or (LIMIT > 0 and len(rows) > LIMIT):
-        shown = rows[OFFSET:OFFSET + LIMIT] if LIMIT > 0 else rows[OFFSET:]
-    w_name = max((len("  " * r["Indent"] + r["Name"]) for r in shown), default=0)
-    w_type = max((len(r["Type"]) for r in shown), default=0)
-    for r in shown:
+    w_name = max((len("  " * r["Indent"] + r["Name"]) for r in rows), default=0)
+    w_type = max((len(r["Type"]) for r in rows), default=0)
+    for r in rows:
         n = "  " * r["Indent"] + r["Name"]
         line = "  " + n.ljust(w_name + 2) + r["Type"].ljust(w_type + 2)
         if r["Flags"]:
@@ -517,37 +516,20 @@ def write_rows(rows):
         if r["Notes"]:
             line += ", ".join(r["Notes"])
         O(line.rstrip())
-    if LIMIT > 0 and OFFSET + len(shown) < len(rows):
-        end = OFFSET + len(shown)
-        _xdto_footer = xdto_paging_footer(len(rows), OFFSET, end, "rows", xdto_paging_command(end))
 
 
 # ── modes ────────────────────────────────────────────────────
 
 def show_package_list():
-    if OFFSET > 0 and OFFSET >= len(packages):
-        O(f"  [INFO] Offset {OFFSET} exceeds packages count ({len(packages)}). Nothing to show.")
-        return
     O(f"=== Пакеты XDTO: {len(packages)} ===")
     O("")
-    shown = packages
-    if OFFSET > 0 or (LIMIT > 0 and len(packages) > LIMIT):
-        shown = packages[OFFSET:OFFSET + LIMIT] if LIMIT > 0 else packages[OFFSET:]
-    wn = max((len(p.Name) for p in shown), default=0)
-    for p in shown:
+    wn = max((len(p.Name) for p in packages), default=0)
+    for p in packages:
         O("  " + p.Name.ljust(wn + 2) + str(len(p.Types)).rjust(4) + "  " + p.Namespace)
-    footer = []
-    if LIMIT > 0 and OFFSET + len(shown) < len(packages):
-        end = OFFSET + len(shown)
-        footer = xdto_paging_footer(len(packages), OFFSET, end, "packages", xdto_paging_command(end))
     O("")
     O("Колонки: имя пакета, число типов, namespace.")
     O("Следующий шаг: -Package <имя> или -Namespace <URI> — состав пакета; "
       "-Name <Тип> — поиск типа по всем пакетам")
-    if footer:
-        O("")
-        for fl in footer:
-            O(fl)
 
 
 def show_package_overview(pkg):
@@ -619,8 +601,6 @@ def write_legend(rows):
 
 
 def show_type(pkg, type_name):
-    global _xdto_footer
-    _xdto_footer = []
     el = pkg.Types[type_name]
     if local(el) == "valueType":
         res = resolve_scalar(el, pkg)
@@ -687,10 +667,6 @@ def show_type(pkg, type_name):
     text_row = next((r for r in rows if "значение элемента" in r["Flags"]), None)
     if text_row:
         O(f'  // собственное значение узла лежит в свойстве {text_row["Name"]}')
-    if _xdto_footer:
-        O("")
-        for fl in _xdto_footer:
-            O(fl)
 
 
 def show_used_by(type_name, owner_pkg):
