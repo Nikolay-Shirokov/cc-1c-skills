@@ -35,8 +35,6 @@ allowed-tools:
 
 Укажите либо `-TemplatePath`, либо оба `-ProcessorName` и `-TemplateName`.
 
-В режиме `-Format json` параметры `Limit`, `Offset` и `MaxParams` не применяются: JSON выводится целиком, а при их указании в stderr печатается `[WARN]`.
-
 ## Команда
 
 ```powershell
