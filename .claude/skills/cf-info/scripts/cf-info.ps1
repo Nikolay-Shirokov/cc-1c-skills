@@ -648,10 +648,13 @@ function Format-PagingCommand([object[]]$pairs) {
 	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
 		$name = [string]$pairs[$i]
 		$value = $pairs[$i + 1]
-		if ($null -eq $value -or $value -eq '') { continue }
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
-		if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+		if ($s -notmatch '^[\w./\\:-]+$') {
+			if ($s -notmatch "'") { $s = "'" + $s + "'" }
+			else { $s = '"' + ($s -replace '"', '\"') + '"' }
+		}
 		$parts += "$name $s"
 	}
 	return ($parts -join ' ')
@@ -667,9 +670,15 @@ function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command
 }
 
 $total = $script:lines.Count
-if ($Offset -gt 0 -or $Limit -lt $total) {
+if ($Offset -gt 0) {
+	if ($Offset -ge $total) {
+		Write-Host "[INFO] Offset $Offset exceeds total lines ($total). Nothing to show."
+		exit 0
+	}
+}
+if ($Offset -gt 0 -or ($Limit -gt 0 -and $Limit -lt $total)) {
 	$start = [Math]::Min($Offset, $total)
-	$end = [Math]::Min($start + $Limit, $total)
+	$end = if ($Limit -gt 0) { [Math]::Min($start + $Limit, $total) } else { $total }
 	$page = $script:lines[$start..($end - 1)]
 	$result = ($page -join "`n")
 	if ($end -lt $total) {

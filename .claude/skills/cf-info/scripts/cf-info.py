@@ -649,14 +649,17 @@ def format_paging_command(pairs):
     parts = []
     for i in range(0, len(pairs), 2):
         name, value = pairs[i], pairs[i + 1]
-        if value is None or value == "" or value is False:
+        if value is None or value is False or (isinstance(value, str) and value == ""):
             continue
         if value is True:
             parts.append(name)
             continue
         s = str(value)
-        if any(c.isspace() for c in s) or '"' in s:
-            s = '"' + s.replace('"', '\\"') + '"'
+        if not all(c.isalnum() or c in "._/:-\\" for c in s):
+            if "'" not in s:
+                s = "'" + s + "'"
+            else:
+                s = '"' + s.replace('"', '\\"') + '"'
         parts.append(f"{name} {s}")
     return " ".join(parts)
 
@@ -672,9 +675,13 @@ def paging_footer(total, offset, end, command):
 
 
 total = len(lines_buf)
-if args.Offset > 0 or args.Limit < total:
+if args.Offset > 0:
+    if args.Offset >= total:
+        print(f"[INFO] Offset {args.Offset} exceeds total lines ({total}). Nothing to show.")
+        sys.exit(0)
+if args.Offset > 0 or (args.Limit > 0 and args.Limit < total):
     start = min(args.Offset, total)
-    end = min(start + args.Limit, total)
+    end = min(start + args.Limit, total) if args.Limit > 0 else total
     page = lines_buf[start:end]
     result = "\n".join(page)
     if end < total:

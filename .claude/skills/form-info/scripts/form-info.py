@@ -649,14 +649,17 @@ def format_paging_command(pairs):
     parts = []
     for i in range(0, len(pairs), 2):
         name, value = pairs[i], pairs[i + 1]
-        if value is None or value == "" or value is False:
+        if value is None or value is False or (isinstance(value, str) and value == ""):
             continue
         if value is True:
             parts.append(name)
             continue
         s = str(value)
-        if any(c.isspace() for c in s) or '"' in s:
-            s = '"' + s.replace('"', '\\"') + '"'
+        if not all(c.isalnum() or c in "._/:-\\" for c in s):
+            if "'" not in s:
+                s = "'" + s + "'"
+            else:
+                s = '"' + s.replace('"', '\\"') + '"'
         parts.append(f"{name} {s}")
     return " ".join(parts)
 
@@ -1017,10 +1020,7 @@ def main():
         hints.append("Hint: use -Expand <name> to expand a collapsed section, -Expand * for all")
     if not args.Handlers and root.xpath(".//d:Events/d:Event | d:Commands/d:Command/d:Action", namespaces=NSMAP):
         hints.append("Hint: use -Handlers to show handler names with their line ranges in Form/Module.bsl")
-    if hints:
-        lines.append("")
-        lines.extend(hints)
-
+    # Подсказки не входят в страницу: печатаются после неё и после футера.
     # --- Truncation protection ---
     total_lines = len(lines)
 
@@ -1030,7 +1030,7 @@ def main():
             sys.exit(0)
         lines = lines[offset:]
 
-    if len(lines) > limit:
+    if limit > 0 and len(lines) > limit:
         shown = lines[:limit]
         for l in shown:
             print(l)
@@ -1041,12 +1041,13 @@ def main():
         ])
         for fl in paging_footer(total_lines, offset, end, paging_cmd):
             print(fl)
-        # Подсказки стоят в конце вывода — при обрезке повторяем их здесь
-        for h in hints:
-            print(h)
     else:
         for l in lines:
             print(l)
+    if hints:
+        print("")
+        for h in hints:
+            print(h)
 
 
 if __name__ == "__main__":

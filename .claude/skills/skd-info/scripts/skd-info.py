@@ -379,14 +379,17 @@ def format_paging_command(pairs):
     parts = []
     for i in range(0, len(pairs), 2):
         name, value = pairs[i], pairs[i + 1]
-        if value is None or value == "" or value is False:
+        if value is None or value is False or (isinstance(value, str) and value == ""):
             continue
         if value is True:
             parts.append(name)
             continue
         s = str(value)
-        if any(c.isspace() for c in s) or '"' in s:
-            s = '"' + s.replace('"', '\\"') + '"'
+        if not all(c.isalnum() or c in "._/:-\\" for c in s):
+            if "'" not in s:
+                s = "'" + s + "'"
+            else:
+                s = '"' + s.replace('"', '\\"') + '"'
         parts.append(f"{name} {s}")
     return " ".join(parts)
 
@@ -1875,7 +1878,7 @@ def main():
             sys.exit(0)
         result = result[args.Offset:]
 
-    if not args.Raw and len(result) > args.Limit:
+    if not args.Raw and args.Limit > 0 and len(result) > args.Limit:
         shown = result[:args.Limit]
         for line in shown:
             print(line)

@@ -32,13 +32,15 @@
     "-Offset",
     "2",
     "-Limit",
-    "3"
+    "3",
+    "-MaxParams",
+    "0"
   ],
   "expect": {
     "stdoutContains": [
       "[TRUNCATED] Showing lines 3-5 of 11 (6 more).",
       "NEXT PAGE (lines 6-8): /mxl-info",
-      "-Limit 3 -Offset 5"
+      "-MaxParams 0 -Limit 3 -Offset 5"
     ],
     "stdoutNotContains": [
       "Named areas"

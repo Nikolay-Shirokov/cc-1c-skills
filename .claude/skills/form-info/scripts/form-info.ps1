@@ -894,11 +894,7 @@ if ($script:hasCollapsed) { $hints += "Hint: use -Expand <name> to expand a coll
 if (-not $Handlers -and $null -ne $root.SelectSingleNode(".//d:Events/d:Event | d:Commands/d:Command/d:Action", $ns)) {
 	$hints += "Hint: use -Handlers to show handler names with their line ranges in Form/Module.bsl"
 }
-if ($hints.Count -gt 0) {
-	$lines += ""
-	$lines += $hints
-}
-
+# Подсказки не входят в страницу: печатаются после неё и после футера.
 # --- Truncation protection ---
 # --- Paging footer: line range + ready next-page command ---
 function Format-PagingCommand([object[]]$pairs) {
@@ -906,10 +902,13 @@ function Format-PagingCommand([object[]]$pairs) {
 	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
 		$name = [string]$pairs[$i]
 		$value = $pairs[$i + 1]
-		if ($null -eq $value -or $value -eq '') { continue }
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
-		if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+		if ($s -notmatch '^[\w./\\:-]+$') {
+			if ($s -notmatch "'") { $s = "'" + $s + "'" }
+			else { $s = '"' + ($s -replace '"', '\"') + '"' }
+		}
 		$parts += "$name $s"
 	}
 	return ($parts -join ' ')
@@ -934,14 +933,16 @@ if ($Offset -gt 0) {
 	$lines = $lines[$Offset..($totalLines - 1)]
 }
 
-if ($lines.Count -gt $Limit) {
+if ($Limit -gt 0 -and $lines.Count -gt $Limit) {
 	$shown = $lines[0..($Limit - 1)]
 	foreach ($l in $shown) { Write-Host $l }
 	$end = $Offset + $Limit
 	$pagingCmd = '/form-info ' + (Format-PagingCommand @('-FormPath', $rawFormPath, '-Expand', $Expand, '-Handlers', [bool]$Handlers, '-Limit', $Limit, '-Offset', $end))
 	foreach ($fl in (Get-PagingFooter $totalLines $Offset $end $pagingCmd)) { Write-Host $fl }
-	# Подсказки стоят в конце вывода — при обрезке повторяем их здесь
-	foreach ($h in $hints) { Write-Host $h }
 } else {
 	foreach ($l in $lines) { Write-Host $l }
+}
+if ($hints.Count -gt 0) {
+	Write-Host ""
+	foreach ($h in $hints) { Write-Host $h }
 }

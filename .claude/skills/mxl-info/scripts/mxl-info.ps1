@@ -599,10 +599,13 @@ function Format-PagingCommand([object[]]$pairs) {
 	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
 		$name = [string]$pairs[$i]
 		$value = $pairs[$i + 1]
-		if ($null -eq $value -or $value -eq '') { continue }
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
-		if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+		if ($s -notmatch '^[\w./\\:-]+$') {
+			if ($s -notmatch "'") { $s = "'" + $s + "'" }
+			else { $s = '"' + ($s -replace '"', '\"') + '"' }
+		}
 		$parts += "$name $s"
 	}
 	return ($parts -join ' ')
@@ -627,7 +630,7 @@ if ($Offset -gt 0) {
 	$lines = $lines[$Offset..($totalLines - 1)]
 }
 
-if ($lines.Count -gt $Limit) {
+if ($Limit -gt 0 -and $lines.Count -gt $Limit) {
 	$shown = $lines[0..($Limit - 1)]
 	foreach ($l in $shown) { Write-Host $l }
 	$end = $Offset + $Limit

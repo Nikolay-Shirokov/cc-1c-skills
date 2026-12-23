@@ -1749,10 +1749,13 @@ function Format-PagingCommand([object[]]$pairs) {
 	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
 		$name = [string]$pairs[$i]
 		$value = $pairs[$i + 1]
-		if ($null -eq $value -or $value -eq '') { continue }
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
-		if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+		if ($s -notmatch '^[\w./\\:-]+$') {
+			if ($s -notmatch "'") { $s = "'" + $s + "'" }
+			else { $s = '"' + ($s -replace '"', '\"') + '"' }
+		}
 		$parts += "$name $s"
 	}
 	return ($parts -join ' ')

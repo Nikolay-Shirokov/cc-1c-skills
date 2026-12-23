@@ -427,10 +427,13 @@ function Format-PagingCommand([object[]]$pairs) {
 	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
 		$name = [string]$pairs[$i]
 		$value = $pairs[$i + 1]
-		if ($null -eq $value -or $value -eq '') { continue }
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
-		if ($s -match '[\s"]') { $s = '"' + ($s -replace '"', '\"') + '"' }
+		if ($s -notmatch '^[\w./\\:-]+$') {
+			if ($s -notmatch "'") { $s = "'" + $s + "'" }
+			else { $s = '"' + ($s -replace '"', '\"') + '"' }
+		}
 		$parts += "$name $s"
 	}
 	return ($parts -join ' ')
@@ -444,9 +447,14 @@ function Get-XdtoPagingFooter([int]$total, [int]$offset, [int]$end, [string]$uni
 }
 
 function Write-Rows($rows) {
+	$script:xdtoFooter = @()
 	if ($rows.Count -eq 0) { O "  (нет свойств)"; return }
+	if ($Offset -ge $rows.Count) {
+		O "  [INFO] Offset $Offset exceeds rows count ($($rows.Count)). Nothing to show."
+		return
+	}
 	$shown = $rows
-	if ($Offset -gt 0 -or $rows.Count -gt $Limit) {
+	if ($Limit -gt 0 -and ($Offset -gt 0 -or $rows.Count -gt $Limit)) {
 		$end = [Math]::Min($Offset + $Limit, $rows.Count) - 1
 		if ($Offset -le $end) { $shown = $rows[$Offset..$end] } else { $shown = @() }
 	}
@@ -463,20 +471,24 @@ function Write-Rows($rows) {
 		if ($r.Notes.Count -gt 0) { $line += ($r.Notes -join ", ") }
 		O $line.TrimEnd()
 	}
-	if ($Offset + $shown.Count -lt $rows.Count) {
+	if ($Limit -gt 0 -and $Offset + $shown.Count -lt $rows.Count) {
 		$end = $Offset + $shown.Count
 		$cmd = '/xdto-info ' + (Format-PagingCommand @('-PackagePath', $rawPackagePath, '-Package', $Package, '-Namespace', $Namespace, '-Name', $Name, '-Mode', $Mode, '-Depth', $Depth, '-RequiredOnly', [bool]$RequiredOnly, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
-		foreach ($fl in (Get-XdtoPagingFooter $rows.Count $Offset $end 'rows' $cmd)) { O $fl }
+		$script:xdtoFooter = Get-XdtoPagingFooter $rows.Count $Offset $end 'rows' $cmd
 	}
 }
 
 # --- Modes ----------------------------------------------------------------------
 
 function Show-PackageList {
+	if ($packages.Count -gt 0 -and $Offset -ge $packages.Count) {
+		O "  [INFO] Offset $Offset exceeds packages count ($($packages.Count)). Nothing to show."
+		return
+	}
 	O "=== Пакеты XDTO: $($packages.Count) ==="
 	O ""
 	$shown = $packages
-	if ($Offset -gt 0 -or $packages.Count -gt $Limit) {
+	if ($Limit -gt 0 -and ($Offset -gt 0 -or $packages.Count -gt $Limit)) {
 		$end = [Math]::Min($Offset + $Limit, $packages.Count) - 1
 		if ($Offset -le $end) { $shown = $packages[$Offset..$end] } else { $shown = @() }
 	}
@@ -486,15 +498,19 @@ function Show-PackageList {
 		$cnt = $p.Types.Count
 		O ("  " + $p.Name.PadRight($wn + 2) + "$cnt".PadLeft(4) + "  " + $p.Namespace)
 	}
-	if ($Offset + $shown.Count -lt $packages.Count) {
-		O ""
+	$footerLines = @()
+	if ($Limit -gt 0 -and $Offset + $shown.Count -lt $packages.Count) {
 		$end = $Offset + $shown.Count
 		$cmd = '/xdto-info ' + (Format-PagingCommand @('-PackagePath', $rawPackagePath, '-Package', $Package, '-Namespace', $Namespace, '-Name', $Name, '-Mode', $Mode, '-Depth', $Depth, '-RequiredOnly', [bool]$RequiredOnly, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
-		foreach ($fl in (Get-XdtoPagingFooter $packages.Count $Offset $end 'packages' $cmd)) { O $fl }
+		$footerLines = Get-XdtoPagingFooter $packages.Count $Offset $end 'packages' $cmd
 	}
 	O ""
 	O "Колонки: имя пакета, число типов, namespace."
 	O "Следующий шаг: -Package <имя> или -Namespace <URI> — состав пакета; -Name <Тип> — поиск типа по всем пакетам"
+	if ($footerLines.Count -gt 0) {
+		O ""
+		foreach ($fl in $footerLines) { O $fl }
+	}
 }
 
 function Show-PackageOverview($pkg) {
@@ -570,6 +586,7 @@ function Write-Legend($rows) {
 }
 
 function Show-Type($pkg, [string]$typeName) {
+	$script:xdtoFooter = @()
 	$el = $pkg.Types[$typeName]
 	$kind = $el.get_LocalName()
 	if ($kind -eq "valueType") {
@@ -636,6 +653,10 @@ function Show-Type($pkg, [string]$typeName) {
 	$textRow = @($rows | Where-Object { $_.Flags -contains "значение элемента" } | Select-Object -First 1)
 	if ($textRow.Count -gt 0) {
 		O "  // собственное значение узла лежит в свойстве $($textRow[0].Name)"
+	}
+	if ($script:xdtoFooter.Count -gt 0) {
+		O ""
+		foreach ($fl in $script:xdtoFooter) { O $fl }
 	}
 }
 

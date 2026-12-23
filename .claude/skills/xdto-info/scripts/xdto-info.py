@@ -83,14 +83,17 @@ def format_paging_command(pairs):
     parts = []
     for i in range(0, len(pairs), 2):
         name, value = pairs[i], pairs[i + 1]
-        if value is None or value == "" or value is False:
+        if value is None or value is False or (isinstance(value, str) and value == ""):
             continue
         if value is True:
             parts.append(name)
             continue
         s = str(value)
-        if any(c.isspace() for c in s) or '"' in s:
-            s = '"' + s.replace('"', '\\"') + '"'
+        if not all(c.isalnum() or c in "._/:-\\" for c in s):
+            if "'" not in s:
+                s = "'" + s + "'"
+            else:
+                s = '"' + s.replace('"', '\\"') + '"'
         parts.append(f"{name} {s}")
     return " ".join(parts)
 
@@ -489,12 +492,20 @@ def select_required(rows):
     return res
 
 
+_xdto_footer = []
+
+
 def write_rows(rows):
+    global _xdto_footer
+    _xdto_footer = []
     if not rows:
         O("  (нет свойств)")
         return
+    if OFFSET >= len(rows):
+        O(f"  [INFO] Offset {OFFSET} exceeds rows count ({len(rows)}). Nothing to show.")
+        return
     shown = rows
-    if OFFSET > 0 or len(rows) > LIMIT:
+    if LIMIT > 0 and (OFFSET > 0 or len(rows) > LIMIT):
         shown = rows[OFFSET:OFFSET + LIMIT]
     w_name = max((len("  " * r["Indent"] + r["Name"]) for r in shown), default=0)
     w_type = max((len(r["Type"]) for r in shown), default=0)
@@ -506,32 +517,37 @@ def write_rows(rows):
         if r["Notes"]:
             line += ", ".join(r["Notes"])
         O(line.rstrip())
-    if OFFSET + len(shown) < len(rows):
+    if LIMIT > 0 and OFFSET + len(shown) < len(rows):
         end = OFFSET + len(shown)
-        for fl in xdto_paging_footer(len(rows), OFFSET, end, "rows", xdto_paging_command(end)):
-            O(fl)
+        _xdto_footer = xdto_paging_footer(len(rows), OFFSET, end, "rows", xdto_paging_command(end))
 
 
 # ── modes ────────────────────────────────────────────────────
 
 def show_package_list():
+    if packages and OFFSET >= len(packages):
+        O(f"  [INFO] Offset {OFFSET} exceeds packages count ({len(packages)}). Nothing to show.")
+        return
     O(f"=== Пакеты XDTO: {len(packages)} ===")
     O("")
     shown = packages
-    if OFFSET > 0 or len(packages) > LIMIT:
+    if LIMIT > 0 and (OFFSET > 0 or len(packages) > LIMIT):
         shown = packages[OFFSET:OFFSET + LIMIT]
     wn = max((len(p.Name) for p in shown), default=0)
     for p in shown:
         O("  " + p.Name.ljust(wn + 2) + str(len(p.Types)).rjust(4) + "  " + p.Namespace)
-    if OFFSET + len(shown) < len(packages):
-        O("")
+    footer = []
+    if LIMIT > 0 and OFFSET + len(shown) < len(packages):
         end = OFFSET + len(shown)
-        for fl in xdto_paging_footer(len(packages), OFFSET, end, "packages", xdto_paging_command(end)):
-            O(fl)
+        footer = xdto_paging_footer(len(packages), OFFSET, end, "packages", xdto_paging_command(end))
     O("")
     O("Колонки: имя пакета, число типов, namespace.")
     O("Следующий шаг: -Package <имя> или -Namespace <URI> — состав пакета; "
       "-Name <Тип> — поиск типа по всем пакетам")
+    if footer:
+        O("")
+        for fl in footer:
+            O(fl)
 
 
 def show_package_overview(pkg):
@@ -603,6 +619,8 @@ def write_legend(rows):
 
 
 def show_type(pkg, type_name):
+    global _xdto_footer
+    _xdto_footer = []
     el = pkg.Types[type_name]
     if local(el) == "valueType":
         res = resolve_scalar(el, pkg)
@@ -669,6 +687,10 @@ def show_type(pkg, type_name):
     text_row = next((r for r in rows if "значение элемента" in r["Flags"]), None)
     if text_row:
         O(f'  // собственное значение узла лежит в свойстве {text_row["Name"]}')
+    if _xdto_footer:
+        O("")
+        for fl in _xdto_footer:
+            O(fl)
 
 
 def show_used_by(type_name, owner_pkg):
