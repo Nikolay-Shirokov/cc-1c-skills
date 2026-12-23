@@ -1,4 +1,4 @@
-﻿# mxl-info v1.8 — Analyze 1C spreadsheet structure
+﻿# mxl-info v1.9 — Analyze 1C spreadsheet structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -334,6 +334,9 @@ function Truncate-List {
 $templateName = [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($TemplatePath)))
 
 if ($Format -eq "json") {
+	if (($Limit -gt 0 -and $Limit -ne 150) -or $Offset -ne 0) {
+		[Console]::Error.WriteLine("[WARN] -Limit/-Offset ignored with -Format json: full JSON is output.")
+	}
 	$result = @{
 		name        = $templateName
 		rows        = $docHeight

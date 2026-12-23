@@ -1,0 +1,31 @@
+{
+  "name": "-Format json с -Limit: предупреждение в stderr, JSON полный и валидный",
+  "preRun": [
+    {
+      "script": "mxl-compile/scripts/mxl-compile",
+      "input": {
+        "columns": 2,
+        "areas": [
+          {
+            "name": "Данные",
+            "rows": [
+              { "cells": [
+                { "col": 1, "param": "Ключ" },
+                { "col": 2, "param": "Значение" }
+              ]}
+            ]
+          }
+        ]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputPath": "Template.xml" },
+      "cwd": "{workDir}"
+    }
+  ],
+  "params": { "templatePath": "Template.xml" },
+  "args_extra": ["-Format", "json", "-Limit", "5"],
+  "expect": {
+    "stdoutContains": ["\"areas\""],
+    "stderrContains": ["[WARN] -Limit/-Offset ignored with -Format json: full JSON is output."]
+  },
+  "noSnapshot": "навык только читает — проверяется вывод и stderr"
+}

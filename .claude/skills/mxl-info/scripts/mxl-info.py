@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# mxl-info v1.8 — Analyze 1C spreadsheet structure
+# mxl-info v1.9 — Analyze 1C spreadsheet structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -339,6 +339,8 @@ def truncate_list(items, max_count):
 template_name = os.path.basename(os.path.dirname(os.path.dirname(template_path)))
 
 if args.Format == "json":
+    if (args.Limit > 0 and args.Limit != 150) or args.Offset != 0:
+        print("[WARN] -Limit/-Offset ignored with -Format json: full JSON is output.", file=sys.stderr)
     result = {
         "name": template_name,
         "rows": doc_height,
