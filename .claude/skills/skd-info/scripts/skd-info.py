@@ -386,10 +386,7 @@ def format_paging_command(pairs):
             continue
         s = str(value)
         if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
-            if "'" not in s:
-                s = "'" + s + "'"
-            else:
-                s = '"' + s.replace('"', '\\"') + '"'
+            s = "'" + s.replace("'", "'\\''") + "'"
         parts.append(f"{name} {s}")
     return " ".join(parts)
 
@@ -1859,7 +1856,24 @@ def main():
     result = lines
     total_lines = len(result)
 
-    # OutFile
+    # Pagination
+    if args.Offset > 0:
+        if args.Offset >= total_lines:
+            print(f"[INFO] Offset {args.Offset} exceeds total lines ({total_lines}). Nothing to show.")
+            sys.exit(0)
+        result = result[args.Offset:]
+
+    page = result
+    if not args.Raw and args.Limit > 0 and len(page) > args.Limit:
+        shown = page[:args.Limit]
+        end = args.Offset + args.Limit
+        paging_cmd = "/skd-info " + format_paging_command([
+            "-TemplatePath", args.TemplatePath, "-Mode", args.Mode, "-Name", args.Name,
+            "-Batch", args.Batch if args.Batch > 0 else "", "-Limit", args.Limit,
+            "-Offset", end, "-Raw", bool(args.Raw), "-OutFile", args.OutFile,
+        ])
+        page = shown + paging_footer(total_lines, args.Offset, end, paging_cmd)
+
     if args.OutFile:
         out_path = args.OutFile
         if not os.path.isabs(out_path):
@@ -1868,31 +1882,10 @@ def main():
             # Хвостовой перевод строки — как у PS-порта (WriteAllLines его добавляет).
             # Это текстовый отчёт, а не XML метаданных: канон Конфигуратора сюда не
             # относится, важен лишь паритет портов.
-            fh.write("\n".join(result) + "\n")
-        print(f"Written {total_lines} lines to {args.OutFile}")
-        sys.exit(0)
-
-    # Pagination
-    if args.Offset > 0:
-        if args.Offset >= total_lines:
-            print(f"[INFO] Offset {args.Offset} exceeds total lines ({total_lines}). Nothing to show.")
-            sys.exit(0)
-        result = result[args.Offset:]
-
-    if not args.Raw and args.Limit > 0 and len(result) > args.Limit:
-        shown = result[:args.Limit]
-        for line in shown:
-            print(line)
-        end = args.Offset + args.Limit
-        paging_cmd = "/skd-info " + format_paging_command([
-            "-TemplatePath", args.TemplatePath, "-Mode", args.Mode, "-Name", args.Name,
-            "-Batch", args.Batch if args.Batch > 0 else "", "-Limit", args.Limit,
-            "-Offset", end, "-Raw", bool(args.Raw),
-        ])
-        for fl in paging_footer(total_lines, args.Offset, end, paging_cmd):
-            print(fl)
+            fh.write("\n".join(page) + "\n")
+        print(f"Written {len(page)} lines to {args.OutFile}")
     else:
-        for line in result:
+        for line in page:
             print(line)
 
 

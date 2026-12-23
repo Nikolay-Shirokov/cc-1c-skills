@@ -1754,8 +1754,7 @@ function Format-PagingCommand([object[]]$pairs) {
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
 		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
-			if ($s -notmatch "'") { $s = "'" + $s + "'" }
-			else { $s = '"' + ($s -replace '"', '\"') + '"' }
+			$s = "'" + ($s -replace "'", "''") + "'"
 		}
 		$parts += "$name $s"
 	}
