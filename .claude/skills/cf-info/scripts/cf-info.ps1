@@ -21,6 +21,7 @@ $script:lines = @()
 function Out([string]$text) { $script:lines += $text }
 
 # --- Resolve path ---
+if ($Offset -lt 0) { $Offset = 0 }
 $rawConfigPath = $ConfigPath
 if (-not [System.IO.Path]::IsPathRooted($ConfigPath)) {
 	$ConfigPath = Join-Path (Get-Location).ProviderPath $ConfigPath
@@ -651,7 +652,7 @@ function Format-PagingCommand([object[]]$pairs) {
 		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
-		if ($s -notmatch '^[\w./\\:-]+$') {
+		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
 			if ($s -notmatch "'") { $s = "'" + $s + "'" }
 			else { $s = '"' + ($s -replace '"', '\"') + '"' }
 		}

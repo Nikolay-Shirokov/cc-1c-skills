@@ -52,6 +52,7 @@ function Flush-Output {
 # Путь может указывать на корень конфигурации (тогда работаем со всеми пакетами)
 # либо на конкретный пакет.
 
+if ($Offset -lt 0) { $Offset = 0 }
 $rawPackagePath = $PackagePath
 if (-not [System.IO.Path]::IsPathRooted($PackagePath)) {
 	$PackagePath = Join-Path (Get-Location).ProviderPath $PackagePath
@@ -430,7 +431,7 @@ function Format-PagingCommand([object[]]$pairs) {
 		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
 		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
 		$s = [string]$value
-		if ($s -notmatch '^[\w./\\:-]+$') {
+		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
 			if ($s -notmatch "'") { $s = "'" + $s + "'" }
 			else { $s = '"' + ($s -replace '"', '\"') + '"' }
 		}
@@ -448,15 +449,19 @@ function Get-XdtoPagingFooter([int]$total, [int]$offset, [int]$end, [string]$uni
 
 function Write-Rows($rows) {
 	$script:xdtoFooter = @()
-	if ($rows.Count -eq 0) { O "  (нет свойств)"; return }
-	if ($Offset -ge $rows.Count) {
+	if ($Offset -gt 0 -and $Offset -ge $rows.Count) {
 		O "  [INFO] Offset $Offset exceeds rows count ($($rows.Count)). Nothing to show."
 		return
 	}
+	if ($rows.Count -eq 0) { O "  (нет свойств)"; return }
 	$shown = $rows
-	if ($Limit -gt 0 -and ($Offset -gt 0 -or $rows.Count -gt $Limit)) {
-		$end = [Math]::Min($Offset + $Limit, $rows.Count) - 1
-		if ($Offset -le $end) { $shown = $rows[$Offset..$end] } else { $shown = @() }
+	if ($Offset -gt 0 -or ($Limit -gt 0 -and $rows.Count -gt $Limit)) {
+		if ($Limit -gt 0) {
+			$end = [Math]::Min($Offset + $Limit, $rows.Count) - 1
+			if ($Offset -le $end) { $shown = $rows[$Offset..$end] } else { $shown = @() }
+		} else {
+			$shown = $rows[$Offset..($rows.Count - 1)]
+		}
 	}
 	$wName = 0; $wType = 0
 	foreach ($r in $shown) {
@@ -481,16 +486,20 @@ function Write-Rows($rows) {
 # --- Modes ----------------------------------------------------------------------
 
 function Show-PackageList {
-	if ($packages.Count -gt 0 -and $Offset -ge $packages.Count) {
+	if ($Offset -gt 0 -and $Offset -ge $packages.Count) {
 		O "  [INFO] Offset $Offset exceeds packages count ($($packages.Count)). Nothing to show."
 		return
 	}
 	O "=== Пакеты XDTO: $($packages.Count) ==="
 	O ""
 	$shown = $packages
-	if ($Limit -gt 0 -and ($Offset -gt 0 -or $packages.Count -gt $Limit)) {
-		$end = [Math]::Min($Offset + $Limit, $packages.Count) - 1
-		if ($Offset -le $end) { $shown = $packages[$Offset..$end] } else { $shown = @() }
+	if ($Offset -gt 0 -or ($Limit -gt 0 -and $packages.Count -gt $Limit)) {
+		if ($Limit -gt 0) {
+			$end = [Math]::Min($Offset + $Limit, $packages.Count) - 1
+			if ($Offset -le $end) { $shown = $packages[$Offset..$end] } else { $shown = @() }
+		} else {
+			$shown = $packages[$Offset..($packages.Count - 1)]
+		}
 	}
 	$wn = 0
 	foreach ($p in $shown) { if ($p.Name.Length -gt $wn) { $wn = $p.Name.Length } }

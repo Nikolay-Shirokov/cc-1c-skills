@@ -1761,7 +1761,7 @@ def format_paging_command(pairs):
             parts.append(name)
             continue
         s = str(value)
-        if not all(c.isalnum() or c in "._/:-\\" for c in s):
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
             if "'" not in s:
                 s = "'" + s + "'"
             else:

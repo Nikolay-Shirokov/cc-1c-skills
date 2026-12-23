@@ -48,7 +48,7 @@ parser.add_argument("-Offset", type=int, default=0)
 parser.add_argument("-OutFile", default="")
 args = ci_parse_args(parser)
 
-LIMIT, OFFSET, DEPTH = args.Limit, args.Offset, args.Depth
+LIMIT, OFFSET, DEPTH = args.Limit, max(args.Offset, 0), args.Depth
 
 lines = []
 
@@ -89,7 +89,7 @@ def format_paging_command(pairs):
             parts.append(name)
             continue
         s = str(value)
-        if not all(c.isalnum() or c in "._/:-\\" for c in s):
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
             if "'" not in s:
                 s = "'" + s + "'"
             else:
@@ -498,15 +498,15 @@ _xdto_footer = []
 def write_rows(rows):
     global _xdto_footer
     _xdto_footer = []
+    if OFFSET > 0 and OFFSET >= len(rows):
+        O(f"  [INFO] Offset {OFFSET} exceeds rows count ({len(rows)}). Nothing to show.")
+        return
     if not rows:
         O("  (нет свойств)")
         return
-    if OFFSET >= len(rows):
-        O(f"  [INFO] Offset {OFFSET} exceeds rows count ({len(rows)}). Nothing to show.")
-        return
     shown = rows
-    if LIMIT > 0 and (OFFSET > 0 or len(rows) > LIMIT):
-        shown = rows[OFFSET:OFFSET + LIMIT]
+    if OFFSET > 0 or (LIMIT > 0 and len(rows) > LIMIT):
+        shown = rows[OFFSET:OFFSET + LIMIT] if LIMIT > 0 else rows[OFFSET:]
     w_name = max((len("  " * r["Indent"] + r["Name"]) for r in shown), default=0)
     w_type = max((len(r["Type"]) for r in shown), default=0)
     for r in shown:
@@ -525,14 +525,14 @@ def write_rows(rows):
 # ── modes ────────────────────────────────────────────────────
 
 def show_package_list():
-    if packages and OFFSET >= len(packages):
+    if OFFSET > 0 and OFFSET >= len(packages):
         O(f"  [INFO] Offset {OFFSET} exceeds packages count ({len(packages)}). Nothing to show.")
         return
     O(f"=== Пакеты XDTO: {len(packages)} ===")
     O("")
     shown = packages
-    if LIMIT > 0 and (OFFSET > 0 or len(packages) > LIMIT):
-        shown = packages[OFFSET:OFFSET + LIMIT]
+    if OFFSET > 0 or (LIMIT > 0 and len(packages) > LIMIT):
+        shown = packages[OFFSET:OFFSET + LIMIT] if LIMIT > 0 else packages[OFFSET:]
     wn = max((len(p.Name) for p in shown), default=0)
     for p in shown:
         O("  " + p.Name.ljust(wn + 2) + str(len(p.Types)).rjust(4) + "  " + p.Namespace)

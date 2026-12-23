@@ -1,12 +1,12 @@
 {
-  "name": "Продолжение по -Offset из NEXT PAGE: остаток без футера",
+  "name": "-Limit 0 с -Offset > 0: начало списка со смещения, без футера",
   "caseFiles": ["common.xsd", "uses-common.xsd"],
   "preRun": [
     { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/common.xsd", "-OutputDir": "{workDir}" } },
     { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/uses-common.xsd", "-OutputDir": "{workDir}" } }
   ],
   "params": { "packagePath": ".", "outFile": "paging-continue.txt" },
-  "args_extra": ["-Limit", "1", "-Offset", "1"],
+  "args_extra": ["-Limit", "0", "-Offset", "1"],
   "expect": {
     "fileContains": {
       "file": "paging-continue.txt",

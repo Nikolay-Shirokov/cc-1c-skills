@@ -43,6 +43,8 @@ parser.add_argument("-Limit", type=int, default=150, help="Max lines to show")
 parser.add_argument("-Offset", type=int, default=0, help="Lines to skip")
 parser.add_argument("-OutFile", default="", help="Write output to file")
 args = ci_parse_args(parser)
+if args.Offset < 0:
+    args.Offset = 0
 
 # --- Output helper (collect all, paginate at the end) ---
 lines_buf = []
@@ -655,7 +657,7 @@ def format_paging_command(pairs):
             parts.append(name)
             continue
         s = str(value)
-        if not all(c.isalnum() or c in "._/:-\\" for c in s):
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
             if "'" not in s:
                 s = "'" + s + "'"
             else:
