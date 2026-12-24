@@ -34,7 +34,7 @@
           { "button": "Кнопка1", "stdCommand": "Close" },
           { "button": "Кнопка2", "stdCommand": "Help" }
         ],
-        "extendedTooltip": { "ru": "Подсказка поля 2", "en": "Field 2 tooltip", "displayImportance": "High" }
+        "extendedTooltip": { "ru": "Текст с <b>жирным</b>", "en": "Bold text", "formatted": false, "displayImportance": "High" }
       },
       { "input": "Поле3", "path": "Поле3", "title": "Поле 3",
         "contextMenu": { "displayImportance": "Low" },

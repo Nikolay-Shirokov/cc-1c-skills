@@ -1,4 +1,4 @@
-﻿# form-compile v1.246 — Compile 1C managed form from JSON or object metadata
+﻿# form-compile v1.247 — Compile 1C managed form from JSON or object metadata
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -4087,6 +4087,14 @@ function Emit-Companion {
 		return
 	}
 	$inner = "$indent`t"
+	# DI-only объект ({ displayImportance }) — self-closing, как у платформы.
+	if (($content -is [System.Collections.IDictionary]) -or ($content -is [System.Management.Automation.PSCustomObject])) {
+		$keys = @(if ($content -is [System.Collections.IDictionary]) { $content.Keys } else { $content.PSObject.Properties.Name })
+		if ($keys.Count -eq 1 -and "$($keys[0])" -ieq 'displayImportance') {
+			X "$indent<$tag name=`"$name`" id=`"$id`"$(DI-Attr $content)/>"
+			return
+		}
+	}
 	# DI-Attr берём от СОБСТВЕННОГО объекта компаньона ($content), НЕ от ambient $el родителя
 	# (PowerShell dynamic scope — иначе companion наследует DisplayImportance владельца: баг).
 	X "$indent<$tag name=`"$name`" id=`"$id`"$(DI-Attr $content)>"
@@ -4100,14 +4108,23 @@ function Emit-Companion {
 		Emit-Appearance -el $content -indent $inner -profile 'decoration'
 		if ($txtPresent) { Emit-CompanionTitle -content $content -indent $inner }
 		else {
-			# Многоязычная текст-форма + own-content метаданные (displayImportance): Title без metadata-ключей
+			# Многоязычная текст-форма + own-content метаданные (displayImportance): Title только из языковых ключей
 			$langMap = [ordered]@{}
+			$langRe = '^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$'
 			if ($content -is [System.Collections.IDictionary]) {
-				foreach ($k in $content.Keys) { if ($script:companionStructKeys -notcontains $k -and $k -ne 'formatted' -and $k -ne 'text') { $langMap["$k"] = $content[$k] } }
+				foreach ($k in $content.Keys) { if ("$k" -match $langRe) { $langMap["$k"] = $content[$k] } }
 			} else {
-				foreach ($p in $content.PSObject.Properties) { if ($script:companionStructKeys -notcontains $p.Name -and $p.Name -ne 'formatted' -and $p.Name -ne 'text') { $langMap[$p.Name] = $p.Value } }
+				foreach ($p in $content.PSObject.Properties) { if ($p.Name -match $langRe) { $langMap[$p.Name] = $p.Value } }
 			}
-			if ($langMap.Count -gt 0) { Emit-CompanionTitle -content $langMap -indent $inner }
+			if ($langMap.Count -gt 0) {
+				$hasFmt = if ($content -is [System.Collections.IDictionary]) { $content.Contains('formatted') } else { [bool]$content.PSObject.Properties['formatted'] }
+				if ($hasFmt) {
+					$fmtVal = if ($content -is [System.Collections.IDictionary]) { $content['formatted'] } else { $content.formatted }
+					Emit-CompanionTitle -content ([ordered]@{ text = $langMap; formatted = $fmtVal }) -indent $inner
+				} else {
+					Emit-CompanionTitle -content $langMap -indent $inner
+				}
+			}
 		}
 		# ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
 		if ($content.tooltip) { Emit-MLText -tag "ToolTip" -text $content.tooltip -indent $inner }

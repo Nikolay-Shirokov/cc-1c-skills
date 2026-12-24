@@ -10,7 +10,7 @@
         "autoCmdBar": true,
         "autofill": false,
         "horizontalAlign": "Right",
-        "displayImportance": "High",
+        "displayImportance": "high",
         "children": [
           {
             "button": "КнЗакрыть",

@@ -1,4 +1,4 @@
-# form-edit v1.62 — Edit 1C managed form elements (Python port)
+# form-edit v1.63 — Edit 1C managed form elements (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import bisect
@@ -1594,6 +1594,7 @@ COMPANION_STRUCT_KEYS = {
     'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip', 'displayImportance',
     'textColor', 'backColor', 'borderColor', 'font', 'border', 'цветтекста', 'цветфона', 'цветрамки', 'шрифт', 'рамка',
 }
+_LANG_CODE_RE = re.compile(r'^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$')
 
 ADDITION_TYPE_MAP = {
     'searchString':  {'tag': 'SearchStringAddition',  'type': 'SearchStringRepresentation', 'suffix': 'СтрокаПоиска'},
@@ -3795,6 +3796,12 @@ def emit_companion(lines, tag, name, indent, content=None):
         lines.append(f'{indent}<{tag} name="{name}" id="{cid}"/>')
         return
     inner = f'{indent}\t'
+    # DI-only объект ({ displayImportance }) — self-closing, как у платформы.
+    if isinstance(content, dict) and len(content) == 1:
+        k0 = next(iter(content))
+        if isinstance(k0, str) and k0.lower() == 'displayimportance':
+            lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(content)}/>')
+            return
     # DI-Attr от собственного объекта компаньона (не от владельца) — зеркало ps1
     lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(content if isinstance(content, dict) else None)}>')
     if isinstance(content, dict) and any(k in content for k in COMPANION_STRUCT_KEYS):
@@ -3807,11 +3814,14 @@ def emit_companion(lines, tag, name, indent, content=None):
         if 'text' in content:
             emit_companion_title(lines, content, inner)
         else:
-            # Многоязычная текст-форма + own-content метаданные (displayImportance): Title без metadata-ключей
+            # Многоязычная текст-форма + own-content метаданные (displayImportance): Title только из языковых ключей
             lang_map = {k: v for k, v in content.items()
-                        if k not in COMPANION_STRUCT_KEYS and k not in ('formatted', 'text')}
+                        if isinstance(k, str) and _LANG_CODE_RE.match(k)}
             if lang_map:
-                emit_companion_title(lines, lang_map, inner)
+                if 'formatted' in content:
+                    emit_companion_title(lines, {'text': lang_map, 'formatted': content.get('formatted')}, inner)
+                else:
+                    emit_companion_title(lines, lang_map, inner)
         # ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
         if content.get('tooltip'):
             emit_mltext(lines, inner, 'ToolTip', content['tooltip'])
@@ -7733,7 +7743,7 @@ def invoke_add(op, type_key, idx):
 
 # Кнопки из children — в командную панель формы (в конец, по порядку); autofill и horizontalAlign — её свойства.
 def invoke_auto_cmd_bar(op, idx):
-    global changed_count
+    global changed_count, obj_type
     ctx = f"elements[{idx}] autoCmdBar"
     acb_node = root.find("f:AutoCommandBar", NS)
     if acb_node is None:
@@ -7756,8 +7766,10 @@ def invoke_auto_cmd_bar(op, idx):
             acb_node.attrib.pop('DisplayImportance', None)
             op_log.append(f"  * {acb_node.get('name')}: displayImportance сброшено")
         else:
-            acb_node.set('DisplayImportance', str(di_v))
-            op_log.append(f"  * {acb_node.get('name')}: displayImportance={di_v} → DisplayImportance")
+            obj_type = 'AutoCommandBar'
+            di_norm = normalize_enum_value('DisplayImportance', resolve_enum_input_synonym('AutoCommandBar', 'DisplayImportance', str(di_v)))
+            acb_node.set('DisplayImportance', di_norm)
+            op_log.append(f"  * {acb_node.get('name')}: displayImportance={di_norm} → DisplayImportance")
         changed_count += 1
     children = op.get('children')
     for child in (children if isinstance(children, list) else [children]):

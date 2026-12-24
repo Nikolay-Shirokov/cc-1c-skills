@@ -18,8 +18,7 @@
 				</v8:item>
 			</Title>
 			<ContextMenu name="Поле1КонтекстноеМеню" id="2" DisplayImportance="Low"/>
-			<ExtendedTooltip name="Поле1РасширеннаяПодсказка" id="3" DisplayImportance="High">
-			</ExtendedTooltip>
+			<ExtendedTooltip name="Поле1РасширеннаяПодсказка" id="3" DisplayImportance="High"/>
 		</InputField>
 		<InputField name="Поле2" id="4">
 			<DataPath>Поле2</DataPath>

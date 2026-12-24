@@ -46,11 +46,11 @@
 				<Title formatted="false">
 					<v8:item>
 						<v8:lang>ru</v8:lang>
-						<v8:content>Подсказка поля 2</v8:content>
+						<v8:content>Текст с &lt;b&gt;жирным&lt;/b&gt;</v8:content>
 					</v8:item>
 					<v8:item>
 						<v8:lang>en</v8:lang>
-						<v8:content>Field 2 tooltip</v8:content>
+						<v8:content>Bold text</v8:content>
 					</v8:item>
 				</Title>
 			</ExtendedTooltip>
@@ -64,8 +64,7 @@
 				</v8:item>
 			</Title>
 			<ContextMenu name="Поле3КонтекстноеМеню" id="12" DisplayImportance="Low"/>
-			<ExtendedTooltip name="Поле3РасширеннаяПодсказка" id="13" DisplayImportance="VeryLow">
-			</ExtendedTooltip>
+			<ExtendedTooltip name="Поле3РасширеннаяПодсказка" id="13" DisplayImportance="VeryLow"/>
 		</InputField>
 	</ChildItems>
 	<Attributes>
