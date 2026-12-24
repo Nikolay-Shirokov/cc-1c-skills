@@ -29,7 +29,7 @@
         "elements": [
           { "input": "Поле1", "path": "Поле1", "title": "Поле 1",
             "contextMenu": { "displayImportance": "Low" },
-            "extendedTooltip": { "displayImportance": "High" }
+            "extendedTooltip": { "displayImportance": "High", "userVisible": true }
           },
           { "input": "Поле2", "path": "Поле2", "title": "Поле 2",
             "contextMenu": {

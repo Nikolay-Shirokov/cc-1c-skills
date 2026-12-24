@@ -5,7 +5,7 @@
       "input": "Поле1",
       "path": "Поле1",
       "title": "Поле 1",
-      "extendedTooltip": { "displayImportance": "High" },
+      "extendedTooltip": { "userVisible": true, "displayImportance": "High" },
       "contextMenu": { "displayImportance": "Low" }
     },
     {

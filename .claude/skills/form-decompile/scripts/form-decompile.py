@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# form-decompile v0.161 — Decompile 1C managed Form.xml to JSON DSL (draft)
+# form-decompile v0.162 — Decompile 1C managed Form.xml to JSON DSL (draft)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # ВНИМАНИЕ: раундтрип не гарантируется. Навык исключён из авто-использования моделью.
 #
@@ -2794,6 +2794,9 @@ def decompile_element(node):
         et_ev = get_events(et_node, name)
         if et_ev:
             et_obj['events'] = et_ev
+        et_uv = decompile_xr_flag(et_node, 'UserVisible')
+        if et_uv is not None:
+            et_obj['userVisible'] = et_uv
         et_di = _attr(et_node, 'DisplayImportance')
         if et_di:
             et_obj['displayImportance'] = et_di

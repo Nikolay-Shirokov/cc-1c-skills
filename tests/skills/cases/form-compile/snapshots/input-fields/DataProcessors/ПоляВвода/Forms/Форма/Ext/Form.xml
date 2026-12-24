@@ -404,7 +404,6 @@
 				<UserVisible>
 					<xr:Common>true</xr:Common>
 				</UserVisible>
-				<Width>45</Width>
 			</ExtendedTooltip>
 		</CheckBoxField>
 		<CheckBoxField name="ФлагПлатформенный" id="34">
@@ -460,7 +459,18 @@
 			</Format>
 			<CheckBoxType>Switcher</CheckBoxType>
 			<ContextMenu name="ФлагТумблерКонтекстноеМеню" id="41"/>
-			<ExtendedTooltip name="ФлагТумблерРасширеннаяПодсказка" id="42"/>
+			<ExtendedTooltip name="ФлагТумблерРасширеннаяПодсказка" id="42">
+				<Title formatted="false">
+					<v8:item>
+						<v8:lang>ru</v8:lang>
+						<v8:content>Текст с &lt;b&gt;жирным&lt;/b&gt;</v8:content>
+					</v8:item>
+					<v8:item>
+						<v8:lang>en</v8:lang>
+						<v8:content>Bold text</v8:content>
+					</v8:item>
+				</Title>
+			</ExtendedTooltip>
 		</CheckBoxField>
 		<InputField name="ПолеСоставное" id="43">
 			<DataPath>ПолеСоставное</DataPath>

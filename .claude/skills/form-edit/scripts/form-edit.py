@@ -1,4 +1,4 @@
-# form-edit v1.63 — Edit 1C managed form elements (Python port)
+# form-edit v1.64 — Edit 1C managed form elements (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import bisect
@@ -1592,9 +1592,10 @@ COMPANION_STRUCT_KEYS = {
     'width', 'autoMaxWidth', 'maxWidth', 'height', 'autoMaxHeight', 'maxHeight', 'verticalAlign', 'titleHeight',
     'horizontalStretch', 'verticalStretch', 'horizontalAlign', 'groupHorizontalAlign', 'groupVerticalAlign',
     'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip', 'displayImportance',
+    'userVisible', 'skipOnInput', 'shortcut',
     'textColor', 'backColor', 'borderColor', 'font', 'border', 'цветтекста', 'цветфона', 'цветрамки', 'шрифт', 'рамка',
 }
-_LANG_CODE_RE = re.compile(r'^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$')
+_LANG_CODE_RE = re.compile(r'^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$')
 
 ADDITION_TYPE_MAP = {
     'searchString':  {'tag': 'SearchStringAddition',  'type': 'SearchStringRepresentation', 'suffix': 'СтрокаПоиска'},
@@ -2639,7 +2640,8 @@ def esc_xml_text(s):
 def di_attr(el):
     # DisplayImportance — атрибут открывающего тега элемента (адаптивная важность). "" если нет.
     if isinstance(el, dict) and el.get('displayImportance'):
-        return f' DisplayImportance="{esc_xml(str(el["displayImportance"]))}"'
+        di = normalize_enum_value('DisplayImportance', str(el["displayImportance"]))
+        return f' DisplayImportance="{esc_xml(di)}"'
     return ''
 
 
@@ -3804,31 +3806,47 @@ def emit_companion(lines, tag, name, indent, content=None):
             return
     # DI-Attr от собственного объекта компаньона (не от владельца) — зеркало ps1
     lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(content if isinstance(content, dict) else None)}>')
-    if isinstance(content, dict) and any(k in content for k in COMPANION_STRUCT_KEYS):
+    is_obj = isinstance(content, dict)
+    txt_present = is_obj and 'text' in content
+    lang_map = {}
+    fmt_present = False
+    fmt_val = None
+    if is_obj:
+        lang_map = {k: v for k, v in content.items()
+                    if isinstance(k, str) and _LANG_CODE_RE.match(k)}
+        if 'formatted' in content:
+            fmt_val = content.get('formatted')
+        fmt_present = fmt_val is not None and str(fmt_val) != ''
+    if is_obj and any(k in content for k in COMPANION_STRUCT_KEYS):
         # own-content ПЕРЕД Title (в корпусе layout-first 582 vs 10).
         emit_common_flags(lines, content, inner)
         if get_dsl_bool(content, ['hyperlink'], False):
             lines.append(f'{inner}<Hyperlink>true</Hyperlink>')
         emit_layout(lines, content, inner)
         emit_appearance(lines, content, inner, 'decoration')
-        if 'text' in content:
+        if txt_present:
             emit_companion_title(lines, content, inner)
-        else:
-            # Многоязычная текст-форма + own-content метаданные (displayImportance): Title только из языковых ключей
-            lang_map = {k: v for k, v in content.items()
-                        if isinstance(k, str) and _LANG_CODE_RE.match(k)}
-            if lang_map:
-                if 'formatted' in content:
-                    emit_companion_title(lines, {'text': lang_map, 'formatted': content.get('formatted')}, inner)
-                else:
-                    emit_companion_title(lines, lang_map, inner)
+        elif lang_map:
+            if fmt_present:
+                emit_companion_title(lines, {'text': lang_map, 'formatted': fmt_val}, inner)
+            else:
+                emit_companion_title(lines, lang_map, inner)
         # ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
         if content.get('tooltip'):
             emit_mltext(lines, inner, 'ToolTip', content['tooltip'])
         # События компаньона (ExtendedTooltip = LabelDecoration: напр. URLProcessing у hyperlink-подсказки)
         emit_events(lines, content, name, inner, 'ExtendedTooltip')
     else:
-        emit_companion_title(lines, content, inner)
+        if is_obj and not txt_present:
+            if lang_map:
+                if fmt_present:
+                    emit_companion_title(lines, {'text': lang_map, 'formatted': fmt_val}, inner)
+                else:
+                    emit_companion_title(lines, lang_map, inner)
+            elif not fmt_present:
+                emit_companion_title(lines, content, inner)
+        else:
+            emit_companion_title(lines, content, inner)
     lines.append(f'{indent}</{tag}>')
 
 
@@ -7763,14 +7781,18 @@ def invoke_auto_cmd_bar(op, idx):
     if 'displayImportance' in op:
         di_v = op.get('displayImportance')
         if di_v is None or str(di_v) == '':
-            acb_node.attrib.pop('DisplayImportance', None)
-            op_log.append(f"  * {acb_node.get('name')}: displayImportance сброшено")
+            if 'DisplayImportance' in acb_node.attrib:
+                del acb_node.attrib['DisplayImportance']
+                op_log.append(f"  * {acb_node.get('name')}: displayImportance сброшено")
+                changed_count += 1
+            else:
+                op_log.append(f"  = {acb_node.get('name')}: displayImportance — уже по умолчанию")
         else:
             obj_type = 'AutoCommandBar'
             di_norm = normalize_enum_value('DisplayImportance', resolve_enum_input_synonym('AutoCommandBar', 'DisplayImportance', str(di_v)))
             acb_node.set('DisplayImportance', di_norm)
             op_log.append(f"  * {acb_node.get('name')}: displayImportance={di_norm} → DisplayImportance")
-        changed_count += 1
+            changed_count += 1
     children = op.get('children')
     for child in (children if isinstance(children, list) else [children]):
         if child is None:
@@ -8257,8 +8279,17 @@ def invoke_set_probe(node, props):
     xml_lines.clear()
     X(f"<_F {ALL_NS_DECL}>")
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-        emit_element(xml_lines, el, get_node_indent(node), in_bar)
+    probe_failed = False
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            emit_element(xml_lines, el, get_node_indent(node), in_bar)
+    except SystemExit:
+        probe_failed = True
+    if probe_failed:
+        msg = buf.getvalue().strip()
+        if msg:
+            print(msg, file=sys.stderr)
+        sys.exit(1)
     X("</_F>")
     next_elem_id = save_id
     frag = parse_fragment(sort_element_tag_order(normalize_enum_tags("\n".join(xml_lines), '', True)))
@@ -8427,7 +8458,8 @@ def invoke_set_by_emitter(node, props, context, op, c):
             owned = get_probe_owner_tags(k)
             d = {'Tags': owned, 'Attrs': [], 'Comps': [], 'Items': False}
             if not owned:
-                for alt in (True, False):
+                alts = ('Low',) if k.lower() == 'displayimportance' else (True, False)
+                for alt in alts:
                     wa = dict(rest)
                     wa[k] = alt
                     pa = invoke_set_probe(node, wa)

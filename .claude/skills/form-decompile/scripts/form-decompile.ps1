@@ -1,4 +1,4 @@
-﻿# form-decompile v0.161 — Decompile 1C managed Form.xml to JSON DSL (draft)
+﻿# form-decompile v0.162 — Decompile 1C managed Form.xml to JSON DSL (draft)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # ВНИМАНИЕ: раундтрип не гарантируется. Навык исключён из авто-использования моделью.
 [CmdletBinding(PositionalBinding=$false)]
@@ -2322,6 +2322,7 @@ function Decompile-Element {
 		if ((Get-Child $etNode 'Hyperlink') -eq 'true') { $etObj['hyperlink'] = $true }
 		# События компаньона (напр. URLProcessing у hyperlink-подсказки) — переиспользуем механизм событий элемента
 		$etEv = Get-Events $etNode $name; if ($etEv) { $etObj['events'] = $etEv }
+		$etUV = Decompile-XrFlag $etNode 'UserVisible'; if ($null -ne $etUV) { $etObj['userVisible'] = $etUV }
 		$etDI = $etNode.GetAttribute("DisplayImportance"); if ($etDI) { $etObj['displayImportance'] = $etDI }
 		if ($etObj.Count -gt 0) {
 			if ($null -ne $textVal) {

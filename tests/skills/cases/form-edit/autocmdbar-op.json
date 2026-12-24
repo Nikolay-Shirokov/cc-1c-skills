@@ -18,6 +18,10 @@
             "title": "Закрыть"
           }
         ]
+      },
+      {
+        "autoCmdBar": true,
+        "displayImportance": null
       }
     ]
   }
