@@ -1,4 +1,4 @@
-﻿# form-compile v1.245 — Compile 1C managed form from JSON or object metadata
+﻿# form-compile v1.246 — Compile 1C managed form from JSON or object metadata
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -4045,7 +4045,7 @@ function Emit-Events {
 $script:companionStructKeys = @(
 	'width','autoMaxWidth','maxWidth','height','autoMaxHeight','maxHeight','verticalAlign','titleHeight',
 	'horizontalStretch','verticalStretch','horizontalAlign','groupHorizontalAlign','groupVerticalAlign',
-	'visible','hidden','enabled','disabled','hyperlink','events','tooltip',
+	'visible','hidden','enabled','disabled','hyperlink','events','tooltip','displayImportance',
 	'textColor','backColor','borderColor','font','border','цветтекста','цветфона','цветрамки','шрифт','рамка'
 )
 function Test-CompanionStructured {
@@ -4099,6 +4099,16 @@ function Emit-Companion {
 		Emit-Layout -el $content -indent $inner
 		Emit-Appearance -el $content -indent $inner -profile 'decoration'
 		if ($txtPresent) { Emit-CompanionTitle -content $content -indent $inner }
+		else {
+			# Многоязычная текст-форма + own-content метаданные (displayImportance): Title без metadata-ключей
+			$langMap = [ordered]@{}
+			if ($content -is [System.Collections.IDictionary]) {
+				foreach ($k in $content.Keys) { if ($script:companionStructKeys -notcontains $k -and $k -ne 'formatted' -and $k -ne 'text') { $langMap["$k"] = $content[$k] } }
+			} else {
+				foreach ($p in $content.PSObject.Properties) { if ($script:companionStructKeys -notcontains $p.Name -and $p.Name -ne 'formatted' -and $p.Name -ne 'text') { $langMap[$p.Name] = $p.Value } }
+			}
+			if ($langMap.Count -gt 0) { Emit-CompanionTitle -content $langMap -indent $inner }
+		}
 		# ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
 		if ($content.tooltip) { Emit-MLText -tag "ToolTip" -text $content.tooltip -indent $inner }
 		# События компаньона (ExtendedTooltip = LabelDecoration: напр. URLProcessing у hyperlink-подсказки)
@@ -4128,11 +4138,12 @@ function Emit-CompanionPanel {
 	$hasChildren = $children -and @($children).Count -gt 0
 	# Платформа пишет <Autofill> только при false; true = дефолт (тег опускается).
 	$emitAfFalse = ($autofill -eq $false)
+	$di = DI-Attr $panel
 	if (-not $emitAfFalse -and -not $hasChildren -and -not $halign) {
-		X "$indent<$tag name=`"$name`" id=`"$id`"/>"
+		X "$indent<$tag name=`"$name`" id=`"$id`"$di/>"
 		return
 	}
-	X "$indent<$tag name=`"$name`" id=`"$id`"$(DI-Attr $panel)>"
+	X "$indent<$tag name=`"$name`" id=`"$id`"$di>"
 	if ($halign) { X "$indent`t<HorizontalAlign>$halign</HorizontalAlign>" }
 	if ($emitAfFalse) { X "$indent`t<Autofill>false</Autofill>" }
 	if ($hasChildren) {
@@ -4209,7 +4220,7 @@ function Emit-TableAddition {
 	$map = $script:additionTypeMap[$typeKey]
 	$addName = "$tableName$($map.Suffix)"
 	$id = New-Id
-	X "$indent<$($map.Tag) name=`"$addName`" id=`"$id`">"
+	X "$indent<$($map.Tag) name=`"$addName`" id=`"$id`"$(DI-Attr $override)>"
 	Emit-AdditionBody -props $override -source $tableName -srcType $map.Type -addName $addName -indent $indent
 	X "$indent</$($map.Tag)>"
 }

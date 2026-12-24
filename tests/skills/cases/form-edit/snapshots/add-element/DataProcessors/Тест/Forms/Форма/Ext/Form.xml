@@ -42,7 +42,30 @@
 					</Button>
 				</ChildItems>
 			</ContextMenu>
-			<ExtendedTooltip name="Поле2РасширеннаяПодсказка" id="10"/>
+			<ExtendedTooltip name="Поле2РасширеннаяПодсказка" id="10" DisplayImportance="High">
+				<Title formatted="false">
+					<v8:item>
+						<v8:lang>ru</v8:lang>
+						<v8:content>Подсказка поля 2</v8:content>
+					</v8:item>
+					<v8:item>
+						<v8:lang>en</v8:lang>
+						<v8:content>Field 2 tooltip</v8:content>
+					</v8:item>
+				</Title>
+			</ExtendedTooltip>
+		</InputField>
+		<InputField name="Поле3" id="11">
+			<DataPath>Поле3</DataPath>
+			<Title>
+				<v8:item>
+					<v8:lang>ru</v8:lang>
+					<v8:content>Поле 3</v8:content>
+				</v8:item>
+			</Title>
+			<ContextMenu name="Поле3КонтекстноеМеню" id="12" DisplayImportance="Low"/>
+			<ExtendedTooltip name="Поле3РасширеннаяПодсказка" id="13" DisplayImportance="VeryLow">
+			</ExtendedTooltip>
 		</InputField>
 	</ChildItems>
 	<Attributes>
@@ -72,6 +95,21 @@
 				<v8:item>
 					<v8:lang>ru</v8:lang>
 					<v8:content>Поле2</v8:content>
+				</v8:item>
+			</Title>
+			<Type>
+				<v8:Type>xs:string</v8:Type>
+				<v8:StringQualifiers>
+					<v8:Length>100</v8:Length>
+					<v8:AllowedLength>Variable</v8:AllowedLength>
+				</v8:StringQualifiers>
+			</Type>
+		</Attribute>
+		<Attribute name="Поле3" id="7">
+			<Title>
+				<v8:item>
+					<v8:lang>ru</v8:lang>
+					<v8:content>Поле3</v8:content>
 				</v8:item>
 			</Title>
 			<Type>

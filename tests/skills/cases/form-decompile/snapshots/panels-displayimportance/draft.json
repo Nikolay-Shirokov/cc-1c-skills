@@ -1,0 +1,46 @@
+{
+  "title": "Панели с DisplayImportance",
+  "elements": [
+    {
+      "input": "Поле1",
+      "path": "Поле1",
+      "title": "Поле 1",
+      "extendedTooltip": { "displayImportance": "High" },
+      "contextMenu": { "displayImportance": "Low" }
+    },
+    {
+      "input": "Поле2",
+      "path": "Поле2",
+      "title": "Поле 2",
+      "extendedTooltip": { "displayImportance": "VeryLow", "text": "Подсказка" },
+      "contextMenu": {
+        "displayImportance": "VeryHigh",
+        "children": [{ "button": "Кнопка1", "stdCommand": "Close", "type": "commandBar" }]
+      }
+    },
+    {
+      "table": "Таблица",
+      "path": "Таблица",
+      "columns": [{ "input": "Колонка", "path": "Таблица.Колонка" }],
+      "additions": { "viewStatus": { "displayImportance": "Low" } },
+      "commandBar": { "displayImportance": "High" }
+    },
+    {
+      "table": "СписокДин",
+      "path": "СписокДин",
+      "columns": [{ "input": "Поле", "path": "СписокДин.Поле" }],
+      "commandBar": { "autofill": false, "displayImportance": "High" }
+    }
+  ],
+  "attributes": [
+    { "name": "Объект", "type": "DataProcessorObject.ПанелиДИ", "main": true },
+    { "name": "Поле1", "type": "string(100)" },
+    { "name": "Поле2", "type": "string(100)" },
+    { "name": "Таблица", "type": "ValueTable", "columns": [{ "name": "Колонка", "type": "string" }] },
+    {
+      "name": "СписокДин",
+      "type": "DynamicList",
+      "settings": { "keyType": "RowNumber", "query": "ВЫБРАТЬ 1 КАК Поле" }
+    }
+  ]
+}

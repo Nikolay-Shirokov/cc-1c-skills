@@ -1,0 +1,71 @@
+{
+  "name": "DisplayImportance у companion-панелей и ExtendedTooltip — захват в драфт",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": { "type": "DataProcessor", "name": "ПанелиДИ" },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "form-add/scripts/form-add",
+      "args": { "-ObjectPath": "{workDir}/DataProcessors/ПанелиДИ.xml", "-FormName": "Форма" }
+    },
+    {
+      "script": "form-compile/scripts/form-compile",
+      "input": {
+        "title": "Панели с DisplayImportance",
+        "attributes": [
+          { "name": "Объект", "type": "DataProcessorObject.ПанелиДИ", "main": true },
+          { "name": "Поле1", "type": "string(100)" },
+          { "name": "Поле2", "type": "string(100)" },
+          { "name": "Таблица", "type": "ValueTable", "columns": [
+            { "name": "Колонка", "type": "string" }
+          ] },
+          { "name": "СписокДин", "type": "DynamicList", "settings": {
+            "query": "ВЫБРАТЬ 1 КАК Поле",
+            "keyType": "RowNumber"
+          } }
+        ],
+        "elements": [
+          { "input": "Поле1", "path": "Поле1", "title": "Поле 1",
+            "contextMenu": { "displayImportance": "Low" },
+            "extendedTooltip": { "displayImportance": "High" }
+          },
+          { "input": "Поле2", "path": "Поле2", "title": "Поле 2",
+            "contextMenu": {
+              "displayImportance": "VeryHigh",
+              "children": [
+                { "button": "Кнопка1", "stdCommand": "Close" }
+              ]
+            },
+            "extendedTooltip": { "text": "Подсказка", "displayImportance": "VeryLow" }
+          },
+          { "table": "Таблица", "path": "Таблица",
+            "commandBar": { "displayImportance": "High" },
+            "additions": { "viewStatus": { "displayImportance": "Low" } },
+            "columns": [
+              { "input": "Колонка", "path": "Таблица.Колонка" }
+            ]
+          },
+          { "table": "СписокДин", "path": "СписокДин",
+            "commandBar": { "displayImportance": "High", "autofill": false },
+            "columns": [
+              { "input": "Поле", "path": "СписокДин.Поле" }
+            ]
+          }
+        ]
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputPath": "{workDir}/DataProcessors/ПанелиДИ/Forms/Форма/Ext/Form.xml"
+      }
+    }
+  ],
+  "params": {
+    "formPath": "DataProcessors/ПанелиДИ/Forms/Форма/Ext/Form.xml",
+    "outputPath": "draft.json"
+  },
+  "expect": {
+    "files": ["draft.json"]
+  }
+}

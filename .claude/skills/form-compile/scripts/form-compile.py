@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# form-compile v1.245 — Compile 1C managed form from JSON or object metadata
+# form-compile v1.246 — Compile 1C managed form from JSON or object metadata
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import copy
@@ -4222,7 +4222,7 @@ def resolve_ml_formatted(val):
 COMPANION_STRUCT_KEYS = {
     'width', 'autoMaxWidth', 'maxWidth', 'height', 'autoMaxHeight', 'maxHeight', 'verticalAlign', 'titleHeight',
     'horizontalStretch', 'verticalStretch', 'horizontalAlign', 'groupHorizontalAlign', 'groupVerticalAlign',
-    'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip',
+    'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip', 'displayImportance',
     'textColor', 'backColor', 'borderColor', 'font', 'border', 'цветтекста', 'цветфона', 'цветрамки', 'шрифт', 'рамка',
 }
 
@@ -4252,6 +4252,12 @@ def emit_companion(lines, tag, name, indent, content=None):
         emit_appearance(lines, content, inner, 'decoration')
         if 'text' in content:
             emit_companion_title(lines, content, inner)
+        else:
+            # Многоязычная текст-форма + own-content метаданные (displayImportance): Title без metadata-ключей
+            lang_map = {k: v for k, v in content.items()
+                        if k not in COMPANION_STRUCT_KEYS and k not in ('formatted', 'text')}
+            if lang_map:
+                emit_companion_title(lines, lang_map, inner)
         # ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
         if content.get('tooltip'):
             emit_mltext(lines, inner, 'ToolTip', content['tooltip'])
@@ -4280,10 +4286,11 @@ def emit_companion_panel(lines, tag, name, indent, panel):
     has_children = bool(children) and len(children) > 0
     # Платформа пишет <Autofill> только при false; true = дефолт (тег опускается).
     emit_af_false = (autofill is False)
+    di = di_attr(panel)
     if not emit_af_false and not has_children and not halign:
-        lines.append(f'{indent}<{tag} name="{name}" id="{cid}"/>')
+        lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di}/>')
         return
-    lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(panel if isinstance(panel, dict) else None)}>')
+    lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di}>')
     if halign:
         lines.append(f'{indent}\t<HorizontalAlign>{halign}</HorizontalAlign>')
     if emit_af_false:
@@ -4368,7 +4375,7 @@ def emit_table_addition(lines, type_key, table_name, indent, override=None):
     m = ADDITION_TYPE_MAP[type_key]
     add_name = f'{table_name}{m["suffix"]}'
     aid = new_id()
-    lines.append(f'{indent}<{m["tag"]} name="{add_name}" id="{aid}">')
+    lines.append(f'{indent}<{m["tag"]} name="{add_name}" id="{aid}"{di_attr(override)}>')
     emit_addition_body(lines, override, table_name, m['type'], add_name, indent)
     lines.append(f'{indent}</{m["tag"]}>')
 

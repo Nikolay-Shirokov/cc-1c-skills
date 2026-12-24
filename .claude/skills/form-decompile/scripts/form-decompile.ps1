@@ -1,4 +1,4 @@
-﻿# form-decompile v0.160 — Decompile 1C managed Form.xml to JSON DSL (draft)
+﻿# form-decompile v0.161 — Decompile 1C managed Form.xml to JSON DSL (draft)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # ВНИМАНИЕ: раундтрип не гарантируется. Навык исключён из авто-использования моделью.
 [CmdletBinding(PositionalBinding=$false)]
@@ -1713,27 +1713,36 @@ function Decompile-Children {
 }
 
 # Инверсия Emit-CompanionPanel: companion-командная-панель (ContextMenu/AutoCommandBar) с контентом
-# → { autofill?, horizontalAlign?, children?[] } либо $null, если companion пустой (self-closing).
+# → { autofill?, horizontalAlign?, displayImportance?, children?[] } либо $null, если companion пустой
+# (self-closing, без DisplayImportance).
 # Дин-список-таблица: компилятор-эвристика додумывает Autofill=false. Выражаем только ОТКЛОНЕНИЕ:
-#   autofill=false (нет детей) → совпадает с дефолтом → молчим;
+#   autofill=false (нет детей) → совпадает с дефолтом → молчим (если нет DisplayImportance);
 #   голый <AutoCommandBar/> (autofill=true по умолчанию) → маркер { autofill: true } (панель не скрыта).
+# При DisplayImportance панель перестаёт быть «пустой»: autofill пишем явно, чтобы не потерять false.
 function Decompile-CompanionPanel {
 	param($node, [string]$tag, [bool]$isDynListTable = $false)
 	$p = $node.SelectSingleNode("lf:$tag", $ns)
 	if (-not $p) { return $null }
 	$autofillRaw = Get-Child $p 'Autofill'
 	$halign = Get-Child $p 'HorizontalAlign'
+	$di = $p.GetAttribute("DisplayImportance")
 	$kids = Decompile-Children $p
 	$hasKids = $kids -and @($kids).Count -gt 0
-	if ($isDynListTable -and $tag -eq 'AutoCommandBar' -and -not $hasKids -and -not $halign) {
-		if ($autofillRaw -eq 'false') { return $null }            # = дефолт эвристики → молчим
-		return [ordered]@{ autofill = $true }                      # голая панель → отклонение
+	$isDynAcb = $isDynListTable -and $tag -eq 'AutoCommandBar'
+	if ($isDynAcb -and -not $hasKids -and -not $halign) {
+		if ($autofillRaw -eq 'false' -and -not $di) { return $null }  # = дефолт эвристики → молчим
+		$o = [ordered]@{}
+		if ($autofillRaw -eq 'false') { $o['autofill'] = $false }
+		else { $o['autofill'] = $true }                              # голая панель → отклонение
+		if ($di) { $o['displayImportance'] = $di }
+		return $o
 	}
-	if (-not $hasKids -and $null -eq $autofillRaw -and -not $halign) { return $null }
+	if (-not $hasKids -and $null -eq $autofillRaw -and -not $halign -and -not $di) { return $null }
 	$o = [ordered]@{}
 	if ($halign) { $o['horizontalAlign'] = $halign }
 	if ($autofillRaw -eq 'false') { $o['autofill'] = $false }
 	elseif ($autofillRaw -eq 'true') { $o['autofill'] = $true }
+	if ($di) { $o['displayImportance'] = $di }
 	if ($hasKids) { $o['children'] = $kids }
 	return $o
 }
@@ -1856,6 +1865,7 @@ function Add-AdditionCore {
 	$src = $node.SelectSingleNode("lf:AdditionSource/lf:Item", $ns); if ($src) { $obj['source'] = $src.InnerText }
 	Add-CommonProps $obj $node $elName
 	$hl = Get-Child $node 'HorizontalLocation'; if ($hl) { $obj['horizontalLocation'] = $hl.ToLower() }
+	$di = $node.GetAttribute("DisplayImportance"); if ($di) { $obj['displayImportance'] = $di }
 }
 
 # Стандартные дополнения уровня таблицы (прямые дети <Table>): извлечь ТОЛЬКО отклонения в карту
@@ -2312,6 +2322,7 @@ function Decompile-Element {
 		if ((Get-Child $etNode 'Hyperlink') -eq 'true') { $etObj['hyperlink'] = $true }
 		# События компаньона (напр. URLProcessing у hyperlink-подсказки) — переиспользуем механизм событий элемента
 		$etEv = Get-Events $etNode $name; if ($etEv) { $etObj['events'] = $etEv }
+		$etDI = $etNode.GetAttribute("DisplayImportance"); if ($etDI) { $etObj['displayImportance'] = $etDI }
 		if ($etObj.Count -gt 0) {
 			if ($null -ne $textVal) {
 				if ($textVal -is [System.Collections.IDictionary] -and $textVal.Contains('text')) { $etObj['text'] = $textVal['text']; if ($textVal['formatted']) { $etObj['formatted'] = $true } }

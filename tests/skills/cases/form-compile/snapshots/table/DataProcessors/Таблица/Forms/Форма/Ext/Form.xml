@@ -68,7 +68,7 @@
 				<ContextMenu name="ДанныеСтрокаПоискаКонтекстноеМеню" id="12"/>
 				<ExtendedTooltip name="ДанныеСтрокаПоискаРасширеннаяПодсказка" id="13"/>
 			</SearchStringAddition>
-			<ViewStatusAddition name="ДанныеСостояниеПросмотра" id="14">
+			<ViewStatusAddition name="ДанныеСостояниеПросмотра" id="14" DisplayImportance="Low">
 				<AdditionSource>
 					<Item>Данные</Item>
 					<Type>ViewStatusRepresentation</Type>

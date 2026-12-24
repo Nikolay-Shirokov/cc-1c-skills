@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# form-decompile v0.160 — Decompile 1C managed Form.xml to JSON DSL (draft)
+# form-decompile v0.161 — Decompile 1C managed Form.xml to JSON DSL (draft)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # ВНИМАНИЕ: раундтрип не гарантируется. Навык исключён из авто-использования моделью.
 #
@@ -1900,19 +1900,30 @@ def decompile_children(parent_node, child_container='ChildItems'):
 
 
 # Инверсия Emit-CompanionPanel: companion-панель (ContextMenu/AutoCommandBar) с контентом → объект либо None.
+# При DisplayImportance панель перестаёт быть «пустой»: для дин-списка autofill пишем явно,
+# чтобы компилятор не потерял Autofill=false из-за приоритета commandBar над эвристикой.
 def decompile_companion_panel(node, tag, is_dyn_list_table=False):
     p = node.find('lf:%s' % tag, NS)
     if p is None:
         return None
     autofill_raw = get_child(p, 'Autofill')
     halign = get_child(p, 'HorizontalAlign')
+    di = _attr(p, 'DisplayImportance')
     kids = decompile_children(p)
     has_kids = kids is not None and len(kids) > 0
-    if is_dyn_list_table and tag == 'AutoCommandBar' and not has_kids and not halign:
-        if autofill_raw == 'false':
+    is_dyn_acb = is_dyn_list_table and tag == 'AutoCommandBar'
+    if is_dyn_acb and not has_kids and not halign:
+        if autofill_raw == 'false' and not di:
             return None                                  # = дефолт эвристики → молчим
-        return OrderedDict([('autofill', True)])         # голая панель → отклонение
-    if not has_kids and autofill_raw is None and not halign:
+        o = OrderedDict()
+        if autofill_raw == 'false':
+            o['autofill'] = False
+        else:
+            o['autofill'] = True                         # голая панель → отклонение
+        if di:
+            o['displayImportance'] = di
+        return o
+    if not has_kids and autofill_raw is None and not halign and not di:
         return None
     o = OrderedDict()
     if halign:
@@ -1921,6 +1932,8 @@ def decompile_companion_panel(node, tag, is_dyn_list_table=False):
         o['autofill'] = False
     elif autofill_raw == 'true':
         o['autofill'] = True
+    if di:
+        o['displayImportance'] = di
     if has_kids:
         o['children'] = kids
     return o
@@ -2046,6 +2059,9 @@ def add_addition_core(obj, node, el_name):
     hl = get_child(node, 'HorizontalLocation')
     if hl:
         obj['horizontalLocation'] = hl.lower()
+    di = _attr(node, 'DisplayImportance')
+    if di:
+        obj['displayImportance'] = di
 
 
 # Стандартные дополнения уровня таблицы → карта { тип: {отклонения} }.
@@ -2778,6 +2794,9 @@ def decompile_element(node):
         et_ev = get_events(et_node, name)
         if et_ev:
             et_obj['events'] = et_ev
+        et_di = _attr(et_node, 'DisplayImportance')
+        if et_di:
+            et_obj['displayImportance'] = et_di
         if len(et_obj) > 0:
             if text_val is not None:
                 if isinstance(text_val, dict) and 'text' in text_val:

@@ -120,7 +120,7 @@
 				</v8:item>
 			</Title>
 			<PasswordMode>true</PasswordMode>
-			<ContextMenu name="ПолеПароляКонтекстноеМеню" id="11"/>
+			<ContextMenu name="ПолеПароляКонтекстноеМеню" id="11" DisplayImportance="Low"/>
 			<ExtendedTooltip name="ПолеПароляРасширеннаяПодсказка" id="12"/>
 		</InputField>
 		<InputField name="ЧисловоеПоле" id="13" DisplayImportance="VeryHigh">
@@ -414,7 +414,8 @@
 			</Title>
 			<CheckBoxType>Auto</CheckBoxType>
 			<ContextMenu name="ФлагПлатформенныйКонтекстноеМеню" id="35"/>
-			<ExtendedTooltip name="ФлагПлатформенныйРасширеннаяПодсказка" id="36"/>
+			<ExtendedTooltip name="ФлагПлатформенныйРасширеннаяПодсказка" id="36" DisplayImportance="VeryLow">
+			</ExtendedTooltip>
 		</CheckBoxField>
 		<CheckBoxField name="ФлагЯвный" id="37">
 			<DataPath>ФлагЯвный</DataPath>
@@ -427,7 +428,18 @@
 			<TitleLocation>Top</TitleLocation>
 			<CheckBoxType>Auto</CheckBoxType>
 			<ContextMenu name="ФлагЯвныйКонтекстноеМеню" id="38"/>
-			<ExtendedTooltip name="ФлагЯвныйРасширеннаяПодсказка" id="39"/>
+			<ExtendedTooltip name="ФлагЯвныйРасширеннаяПодсказка" id="39" DisplayImportance="High">
+				<Title formatted="false">
+					<v8:item>
+						<v8:lang>ru</v8:lang>
+						<v8:content>Подсказка</v8:content>
+					</v8:item>
+					<v8:item>
+						<v8:lang>en</v8:lang>
+						<v8:content>Tooltip</v8:content>
+					</v8:item>
+				</Title>
+			</ExtendedTooltip>
 		</CheckBoxField>
 		<CheckBoxField name="ФлагТумблер" id="40">
 			<DataPath>ФлагТумблер</DataPath>

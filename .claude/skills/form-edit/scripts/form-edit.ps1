@@ -1,4 +1,4 @@
-﻿# form-edit v1.61 — Edit 1C managed form elements
+﻿# form-edit v1.62 — Edit 1C managed form elements
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -1267,7 +1267,7 @@ function Get-DataPathSource([string]$path) {
 $script:companionStructKeys = @(
 	'width','autoMaxWidth','maxWidth','height','autoMaxHeight','maxHeight','verticalAlign','titleHeight',
 	'horizontalStretch','verticalStretch','horizontalAlign','groupHorizontalAlign','groupVerticalAlign',
-	'visible','hidden','enabled','disabled','hyperlink','events','tooltip',
+	'visible','hidden','enabled','disabled','hyperlink','events','tooltip','displayImportance',
 	'textColor','backColor','borderColor','font','border','цветтекста','цветфона','цветрамки','шрифт','рамка'
 )
 
@@ -3369,6 +3369,16 @@ function Emit-Companion {
 		Emit-Layout -el $content -indent $inner
 		Emit-Appearance -el $content -indent $inner -profile 'decoration'
 		if ($txtPresent) { Emit-CompanionTitle -content $content -indent $inner }
+		else {
+			# Многоязычная текст-форма + own-content метаданные (displayImportance): Title без metadata-ключей
+			$langMap = [ordered]@{}
+			if ($content -is [System.Collections.IDictionary]) {
+				foreach ($k in $content.Keys) { if ($script:companionStructKeys -notcontains $k -and $k -ne 'formatted' -and $k -ne 'text') { $langMap["$k"] = $content[$k] } }
+			} else {
+				foreach ($p in $content.PSObject.Properties) { if ($script:companionStructKeys -notcontains $p.Name -and $p.Name -ne 'formatted' -and $p.Name -ne 'text') { $langMap[$p.Name] = $p.Value } }
+			}
+			if ($langMap.Count -gt 0) { Emit-CompanionTitle -content $langMap -indent $inner }
+		}
 		# ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
 		if ($content.tooltip) { Emit-MLText -tag "ToolTip" -text $content.tooltip -indent $inner }
 		# События компаньона (ExtendedTooltip = LabelDecoration: напр. URLProcessing у hyperlink-подсказки)
@@ -3395,11 +3405,12 @@ function Emit-CompanionPanel {
 	$hasChildren = $children -and @($children).Count -gt 0
 	# Платформа пишет <Autofill> только при false; true = дефолт (тег опускается).
 	$emitAfFalse = ($autofill -eq $false)
+	$di = DI-Attr $panel
 	if (-not $emitAfFalse -and -not $hasChildren -and -not $halign) {
-		X "$indent<$tag name=`"$name`" id=`"$id`"/>"
+		X "$indent<$tag name=`"$name`" id=`"$id`"$di/>"
 		return
 	}
-	X "$indent<$tag name=`"$name`" id=`"$id`"$(DI-Attr $panel)>"
+	X "$indent<$tag name=`"$name`" id=`"$id`"$di>"
 	if ($halign) { X "$indent`t<HorizontalAlign>$halign</HorizontalAlign>" }
 	if ($emitAfFalse) { X "$indent`t<Autofill>false</Autofill>" }
 	if ($hasChildren) {
@@ -3457,7 +3468,7 @@ function Emit-TableAddition {
 	$map = $script:additionTypeMap[$typeKey]
 	$addName = "$tableName$($map.Suffix)"
 	$id = New-Id
-	X "$indent<$($map.Tag) name=`"$addName`" id=`"$id`">"
+	X "$indent<$($map.Tag) name=`"$addName`" id=`"$id`"$(DI-Attr $override)>"
 	Emit-AdditionBody -props $override -source $tableName -srcType $map.Type -addName $addName -indent $indent
 	X "$indent</$($map.Tag)>"
 }
@@ -7250,7 +7261,7 @@ function Invoke-AutoCmdBar($op, [int]$idx) {
 	$ctx = "elements[$idx] autoCmdBar"
 	$acbNode = $root.SelectSingleNode("f:AutoCommandBar", $nsMgr)
 	if ($null -eq $acbNode) { Fail "${ctx}: у формы нет командной панели" }
-	Assert-OpKeys $op @('autoCmdBar','children','autofill','horizontalAlign') $ctx
+	Assert-OpKeys $op @('autoCmdBar','children','autofill','horizontalAlign','displayImportance') $ctx
 	if ($null -ne $op.PSObject.Properties['autofill']) {
 		if ($null -eq $op.autofill) { Fail "${ctx}: autofill — true или false" }
 		$af = (ConvertTo-DslBool $op.autofill "${ctx}: autofill" $false)
@@ -7261,6 +7272,16 @@ function Invoke-AutoCmdBar($op, [int]$idx) {
 	if ($op.horizontalAlign) {
 		Set-SimpleTag $acbNode 'HorizontalAlign' "$($op.horizontalAlign)"
 		$script:opLog += "  * $($acbNode.GetAttribute('name')): horizontalAlign=$($op.horizontalAlign) → HorizontalAlign"
+		$script:changedCount++
+	}
+	if ($null -ne $op.PSObject.Properties['displayImportance']) {
+		if ($null -eq $op.displayImportance -or "$($op.displayImportance)" -eq '') {
+			$acbNode.RemoveAttribute('DisplayImportance')
+			$script:opLog += "  * $($acbNode.GetAttribute('name')): displayImportance сброшено"
+		} else {
+			$acbNode.SetAttribute('DisplayImportance', "$($op.displayImportance)")
+			$script:opLog += "  * $($acbNode.GetAttribute('name')): displayImportance=$($op.displayImportance) → DisplayImportance"
+		}
 		$script:changedCount++
 	}
 	foreach ($child in @($op.children)) {

@@ -1,4 +1,4 @@
-# form-edit v1.61 — Edit 1C managed form elements (Python port)
+# form-edit v1.62 — Edit 1C managed form elements (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import bisect
@@ -1591,7 +1591,7 @@ _FMT_MARKUP_RE = re.compile(r'</>|<\s*(?:link|b|i|u|s|color|colorStyle|bgColor|b
 COMPANION_STRUCT_KEYS = {
     'width', 'autoMaxWidth', 'maxWidth', 'height', 'autoMaxHeight', 'maxHeight', 'verticalAlign', 'titleHeight',
     'horizontalStretch', 'verticalStretch', 'horizontalAlign', 'groupHorizontalAlign', 'groupVerticalAlign',
-    'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip',
+    'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip', 'displayImportance',
     'textColor', 'backColor', 'borderColor', 'font', 'border', 'цветтекста', 'цветфона', 'цветрамки', 'шрифт', 'рамка',
 }
 
@@ -3806,6 +3806,12 @@ def emit_companion(lines, tag, name, indent, content=None):
         emit_appearance(lines, content, inner, 'decoration')
         if 'text' in content:
             emit_companion_title(lines, content, inner)
+        else:
+            # Многоязычная текст-форма + own-content метаданные (displayImportance): Title без metadata-ключей
+            lang_map = {k: v for k, v in content.items()
+                        if k not in COMPANION_STRUCT_KEYS and k not in ('formatted', 'text')}
+            if lang_map:
+                emit_companion_title(lines, lang_map, inner)
         # ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
         if content.get('tooltip'):
             emit_mltext(lines, inner, 'ToolTip', content['tooltip'])
@@ -3834,10 +3840,11 @@ def emit_companion_panel(lines, tag, name, indent, panel):
     has_children = bool(children) and len(children) > 0
     # Платформа пишет <Autofill> только при false; true = дефолт (тег опускается).
     emit_af_false = (autofill is False)
+    di = di_attr(panel)
     if not emit_af_false and not has_children and not halign:
-        lines.append(f'{indent}<{tag} name="{name}" id="{cid}"/>')
+        lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di}/>')
         return
-    lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(panel if isinstance(panel, dict) else None)}>')
+    lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di}>')
     if halign:
         lines.append(f'{indent}\t<HorizontalAlign>{halign}</HorizontalAlign>')
     if emit_af_false:
@@ -3910,7 +3917,7 @@ def emit_table_addition(lines, type_key, table_name, indent, override=None):
     m = ADDITION_TYPE_MAP[type_key]
     add_name = f'{table_name}{m["suffix"]}'
     aid = new_id()
-    lines.append(f'{indent}<{m["tag"]} name="{add_name}" id="{aid}">')
+    lines.append(f'{indent}<{m["tag"]} name="{add_name}" id="{aid}"{di_attr(override)}>')
     emit_addition_body(lines, override, table_name, m['type'], add_name, indent)
     lines.append(f'{indent}</{m["tag"]}>')
 
@@ -7731,7 +7738,7 @@ def invoke_auto_cmd_bar(op, idx):
     acb_node = root.find("f:AutoCommandBar", NS)
     if acb_node is None:
         fail(f"{ctx}: у формы нет командной панели")
-    assert_op_keys(op, ['autoCmdBar', 'children', 'autofill', 'horizontalAlign'], ctx)
+    assert_op_keys(op, ['autoCmdBar', 'children', 'autofill', 'horizontalAlign', 'displayImportance'], ctx)
     if 'autofill' in op:
         if op.get('autofill') is None:
             fail(f"{ctx}: autofill — true или false")
@@ -7742,6 +7749,15 @@ def invoke_auto_cmd_bar(op, idx):
     if op.get('horizontalAlign'):
         set_simple_tag(acb_node, 'HorizontalAlign', str(op['horizontalAlign']))
         op_log.append(f"  * {acb_node.get('name')}: horizontalAlign={op['horizontalAlign']} → HorizontalAlign")
+        changed_count += 1
+    if 'displayImportance' in op:
+        di_v = op.get('displayImportance')
+        if di_v is None or str(di_v) == '':
+            acb_node.attrib.pop('DisplayImportance', None)
+            op_log.append(f"  * {acb_node.get('name')}: displayImportance сброшено")
+        else:
+            acb_node.set('DisplayImportance', str(di_v))
+            op_log.append(f"  * {acb_node.get('name')}: displayImportance={di_v} → DisplayImportance")
         changed_count += 1
     children = op.get('children')
     for child in (children if isinstance(children, list) else [children]):

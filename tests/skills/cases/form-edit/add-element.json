@@ -33,11 +33,17 @@
         "contextMenu": [
           { "button": "Кнопка1", "stdCommand": "Close" },
           { "button": "Кнопка2", "stdCommand": "Help" }
-        ]
+        ],
+        "extendedTooltip": { "ru": "Подсказка поля 2", "en": "Field 2 tooltip", "displayImportance": "High" }
+      },
+      { "input": "Поле3", "path": "Поле3", "title": "Поле 3",
+        "contextMenu": { "displayImportance": "Low" },
+        "extendedTooltip": { "displayImportance": "VeryLow" }
       }
     ],
     "attributes": [
-      { "name": "Поле2", "type": "string(100)" }
+      { "name": "Поле2", "type": "string(100)" },
+      { "name": "Поле3", "type": "string(100)" }
     ]
   }
 }

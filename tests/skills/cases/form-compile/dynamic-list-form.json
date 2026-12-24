@@ -1,5 +1,5 @@
 {
-  "name": "Форма списка с DynamicList — main выводится, главная АКП без Autofill, таблица с Autofill=false",
+  "name": "Форма списка с DynamicList — main выводится, главная АКП без Autofill, явный commandBar таблицы (autofill по умолчанию)",
   "preRun": [
     {
       "script": "meta-compile/scripts/meta-compile",
