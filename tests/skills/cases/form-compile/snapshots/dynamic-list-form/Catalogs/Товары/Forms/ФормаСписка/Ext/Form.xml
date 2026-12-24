@@ -44,50 +44,55 @@
 						<ContextMenu name="ПоискСпискаКонтекстноеМеню" id="5"/>
 						<ExtendedTooltip name="ПоискСпискаРасширеннаяПодсказка" id="6"/>
 					</SearchStringAddition>
+					<Button name="Закрыть" id="7">
+						<Type>CommandBarButton</Type>
+						<CommandName>Form.StandardCommand.Close</CommandName>
+						<ExtendedTooltip name="ЗакрытьРасширеннаяПодсказка" id="8"/>
+					</Button>
 				</ChildItems>
 			</AutoCommandBar>
-			<ExtendedTooltip name="СписокРасширеннаяПодсказка" id="7"/>
-			<SearchStringAddition name="СписокСтрокаПоиска" id="8">
+			<ExtendedTooltip name="СписокРасширеннаяПодсказка" id="9"/>
+			<SearchStringAddition name="СписокСтрокаПоиска" id="10">
 				<AdditionSource>
 					<Item>Список</Item>
 					<Type>SearchStringRepresentation</Type>
 				</AdditionSource>
-				<ContextMenu name="СписокСтрокаПоискаКонтекстноеМеню" id="9"/>
-				<ExtendedTooltip name="СписокСтрокаПоискаРасширеннаяПодсказка" id="10"/>
+				<ContextMenu name="СписокСтрокаПоискаКонтекстноеМеню" id="11"/>
+				<ExtendedTooltip name="СписокСтрокаПоискаРасширеннаяПодсказка" id="12"/>
 			</SearchStringAddition>
-			<ViewStatusAddition name="СписокСостояниеПросмотра" id="11">
+			<ViewStatusAddition name="СписокСостояниеПросмотра" id="13">
 				<AdditionSource>
 					<Item>Список</Item>
 					<Type>ViewStatusRepresentation</Type>
 				</AdditionSource>
 				<HorizontalLocation>Left</HorizontalLocation>
-				<ContextMenu name="СписокСостояниеПросмотраКонтекстноеМеню" id="12"/>
-				<ExtendedTooltip name="СписокСостояниеПросмотраРасширеннаяПодсказка" id="13"/>
+				<ContextMenu name="СписокСостояниеПросмотраКонтекстноеМеню" id="14"/>
+				<ExtendedTooltip name="СписокСостояниеПросмотраРасширеннаяПодсказка" id="15"/>
 			</ViewStatusAddition>
-			<SearchControlAddition name="СписокУправлениеПоиском" id="14">
+			<SearchControlAddition name="СписокУправлениеПоиском" id="16">
 				<AdditionSource>
 					<Item>Список</Item>
 					<Type>SearchControl</Type>
 				</AdditionSource>
-				<ContextMenu name="СписокУправлениеПоискомКонтекстноеМеню" id="15"/>
-				<ExtendedTooltip name="СписокУправлениеПоискомРасширеннаяПодсказка" id="16"/>
+				<ContextMenu name="СписокУправлениеПоискомКонтекстноеМеню" id="17"/>
+				<ExtendedTooltip name="СписокУправлениеПоискомРасширеннаяПодсказка" id="18"/>
 			</SearchControlAddition>
 			<ChildItems>
-				<InputField name="Код" id="17">
+				<InputField name="Код" id="19">
 					<DataPath>Список.Code</DataPath>
-					<ContextMenu name="КодКонтекстноеМеню" id="18"/>
-					<ExtendedTooltip name="КодРасширеннаяПодсказка" id="19"/>
+					<ContextMenu name="КодКонтекстноеМеню" id="20"/>
+					<ExtendedTooltip name="КодРасширеннаяПодсказка" id="21"/>
 				</InputField>
-				<InputField name="Наименование" id="20">
+				<InputField name="Наименование" id="22">
 					<DataPath>Список.Description</DataPath>
-					<ContextMenu name="НаименованиеКонтекстноеМеню" id="21"/>
-					<ExtendedTooltip name="НаименованиеРасширеннаяПодсказка" id="22"/>
+					<ContextMenu name="НаименованиеКонтекстноеМеню" id="23"/>
+					<ExtendedTooltip name="НаименованиеРасширеннаяПодсказка" id="24"/>
 				</InputField>
 			</ChildItems>
 		</Table>
 	</ChildItems>
 	<Attributes>
-		<Attribute name="Список" id="23">
+		<Attribute name="Список" id="25">
 			<Type>
 				<v8:Type>cfg:DynamicList</v8:Type>
 			</Type>

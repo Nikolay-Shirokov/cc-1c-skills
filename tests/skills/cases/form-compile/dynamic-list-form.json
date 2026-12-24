@@ -44,7 +44,8 @@
       { "table": "Список", "path": "Список", "refreshRequest": "PullFromTop",
         "additions": { "viewStatus": { "horizontalLocation": "left" } },
         "commandBar": [
-          { "searchString": "ПоискСписка", "source": "Список", "width": 15, "horizontalStretch": true }
+          { "searchString": "ПоискСписка", "source": "Список", "width": 15, "horizontalStretch": true },
+          { "button": "Закрыть", "stdCommand": "Close" }
         ],
         "columns": [
           { "input": "Код", "path": "Список.Code" },

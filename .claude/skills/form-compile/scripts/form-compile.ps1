@@ -1,4 +1,4 @@
-﻿# form-compile v1.244 — Compile 1C managed form from JSON or object metadata
+﻿# form-compile v1.245 — Compile 1C managed form from JSON or object metadata
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -4069,9 +4069,12 @@ function Emit-CompanionTitle {
 
 # DisplayImportance — атрибут открывающего тега элемента (адаптивная важность: VeryHigh/High/Usual/Low/VeryLow).
 # Возвращает ` DisplayImportance="X"` или "" (для companion-эмиттеров без $el → "" молча).
+# Панель-массив (shorthand commandBar/contextMenu) не несёт displayImportance: member enumeration
+# на массиве из ≥2 элементов вернёт truthy-массив $null'ов и испортит атрибут пробелами
+# (на одном элементе — скалярный $null). Атрибут для неё не пишем.
 function DI-Attr {
 	param($el)
-	if ($null -ne $el -and $el.displayImportance) { return " DisplayImportance=`"$(Esc-Xml "$($el.displayImportance)")`"" }
+	if (($el -is [System.Management.Automation.PSCustomObject] -or $el -is [System.Collections.IDictionary]) -and $el.displayImportance) { return " DisplayImportance=`"$(Esc-Xml "$($el.displayImportance)")`"" }
 	return ""
 }
 

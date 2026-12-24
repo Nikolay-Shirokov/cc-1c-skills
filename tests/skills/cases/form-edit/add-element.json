@@ -29,7 +29,12 @@
   "skipValidation": true,
   "input": {
     "elements": [
-      { "input": "Поле2", "path": "Поле2", "title": "Поле 2" }
+      { "input": "Поле2", "path": "Поле2", "title": "Поле 2",
+        "contextMenu": [
+          { "button": "Кнопка1", "stdCommand": "Close" },
+          { "button": "Кнопка2", "stdCommand": "Help" }
+        ]
+      }
     ],
     "attributes": [
       { "name": "Поле2", "type": "string(100)" }

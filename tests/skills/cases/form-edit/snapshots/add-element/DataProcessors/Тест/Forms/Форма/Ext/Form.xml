@@ -28,8 +28,21 @@
 					<v8:content>Поле 2</v8:content>
 				</v8:item>
 			</Title>
-			<ContextMenu name="Поле2КонтекстноеМеню" id="5"/>
-			<ExtendedTooltip name="Поле2РасширеннаяПодсказка" id="6"/>
+			<ContextMenu name="Поле2КонтекстноеМеню" id="5">
+				<ChildItems>
+					<Button name="Кнопка1" id="6">
+						<Type>CommandBarButton</Type>
+						<CommandName>Form.StandardCommand.Close</CommandName>
+						<ExtendedTooltip name="Кнопка1РасширеннаяПодсказка" id="7"/>
+					</Button>
+					<Button name="Кнопка2" id="8">
+						<Type>CommandBarButton</Type>
+						<CommandName>Form.StandardCommand.Help</CommandName>
+						<ExtendedTooltip name="Кнопка2РасширеннаяПодсказка" id="9"/>
+					</Button>
+				</ChildItems>
+			</ContextMenu>
+			<ExtendedTooltip name="Поле2РасширеннаяПодсказка" id="10"/>
 		</InputField>
 	</ChildItems>
 	<Attributes>
