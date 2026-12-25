@@ -1,0 +1,12 @@
+{
+  "name": "версия конфигурации из хранилища использует настройки repository базы",
+  "cwd": "workDir",
+  "preRun": [
+    {"writeFile": {"path": "ib/1Cv8.1CD", "content": ""}},
+    {"writeFile": {"path": ".v8-project.json", "content": {"v8path": "{fakePlatform}", "databases": [{"id": "dev", "name": "Development", "type": "file", "path": "{workDir}/ib", "user": "db-user", "password": "db-password", "repository": {"path": "repo path", "user": "repo-user", "password": "repo-password"}}]}}}
+  ],
+  "args_extra": ["-InfoBasePath", "{workDir}/ib", "-FirstConfigurationType", "ConfigurationRepository", "-FirstVersion", "12", "-SecondConfigurationType", "MainConfiguration", "-ReportFile", "{workDir}/repository-compare.txt"],
+  "fakePlatform": {"log": "CompareCfg completed", "report": "No differences", "exit": 0, "echoArgs": true},
+  "expect": {"stdoutContains": ["/ConfigurationRepositoryF", "/ConfigurationRepositoryN", "/ConfigurationRepositoryP", "repo-user", "repo-password", "-FirstVersion 12", "Configuration comparison completed successfully"]},
+  "noSnapshot": "проверяется подключение к хранилищу через запись проекта"
+}
