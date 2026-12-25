@@ -1,0 +1,42 @@
+{
+  "name": "DryRun показывает точные цели и не изменяет исходные ссылки",
+  "setup": "fixture:catalog-form-referenced",
+  "objectName": "Catalogs/Товары",
+  "formName": "ФормаЭлемента",
+  "args_extra": [
+    "-DryRun",
+    "-Force"
+  ],
+  "noSnapshot": "DryRun leaves the configuration untouched; planned targets and original XML references are asserted explicitly.",
+  "expect": {
+    "stdoutContains": [
+      "[DRY RUN] План удаления формы",
+      "[DRY RUN] Будет удалён каталог",
+      "[DRY RUN] Будет удалён файл",
+      "[DRY RUN] Корневой XML будет изменён",
+      "Заказ.xml — <ChoiceForm>",
+      "HomePageWorkArea.xml — <Form>",
+      "[DRY RUN] Изменений не внесено"
+    ],
+    "files": [
+      "Catalogs/Товары.xml",
+      "Catalogs/Товары/Forms/ФормаЭлемента.xml",
+      "Documents/Заказ.xml",
+      "Ext/HomePageWorkArea.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "Catalogs/Товары.xml",
+        "text": "ФормаЭлемента"
+      },
+      {
+        "file": "Documents/Заказ.xml",
+        "text": "Catalog.Товары.Form.ФормаЭлемента"
+      },
+      {
+        "file": "Ext/HomePageWorkArea.xml",
+        "text": "Catalog.Товары.Form.ФормаЭлемента"
+      }
+    ]
+  }
+}

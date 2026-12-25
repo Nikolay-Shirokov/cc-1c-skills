@@ -154,12 +154,14 @@ def main():
     parser.add_argument("-FormName", required=True)
     parser.add_argument("-SrcDir", default="src")
     parser.add_argument("-Force", action="store_true")
+    parser.add_argument("-DryRun", action="store_true")
     args = ci_parse_args(parser)
 
     object_name = args.ObjectName
     form_name = args.FormName
     src_dir = args.SrcDir
     force = args.Force
+    dry_run = args.DryRun
 
     # --- Checks ---
 
@@ -252,15 +254,45 @@ def main():
             suffix = f" x{grouped[(rel, tag)]}" if grouped[(rel, tag)] > 1 else ""
             print(f"        {rel} — <{tag}>{suffix}")
         print()
-        if not force:
+        if not force and not dry_run:
             print("[ERROR] Удаление остановлено: форма используется.")
-            print("        Решает пользователь: убрать ссылки, отказаться от удаления или")
-            print("        повторить с -Force — тогда ссылки будут очищены.")
+            print("        Сначала покажите пользователю найденные ссылки и получите решение.")
+            print("        Повторить с -Force можно только после явного подтверждения очистки ссылок.")
             sys.exit(1)
-        print("[WARN]  -Force: ссылки будут очищены")
-        print()
+        if force:
+            print("[WARN]  -Force: ссылки будут очищены после подтверждения пользователя")
+            print()
     elif not config_dir:
         print("[WARN]  Корень конфигурации не найден — ссылки в других объектах не проверены")
+
+    # --- Preview without changes ---
+
+    if dry_run:
+        print(f"[DRY RUN] План удаления формы: {form_ref}")
+        if os.path.isdir(form_dir):
+            files_in_form = []
+            for dirpath, _dirnames, filenames in os.walk(form_dir):
+                files_in_form.extend(os.path.join(dirpath, name) for name in filenames)
+            print(f"[DRY RUN] Будет удалён каталог: {form_dir} ({len(files_in_form)} файлов)")
+            for file_path in sorted(files_in_form):
+                print(f"        {file_path}")
+        if os.path.exists(form_meta_path):
+            print(f"[DRY RUN] Будет удалён файл: {form_meta_path}")
+        print(f"[DRY RUN] Корневой XML будет изменён: {root_xml_path}")
+        print("        Будет удалена регистрация формы из ChildObjects и очищены собственные ссылки на неё.")
+
+        if references:
+            label = "По -Force будут очищены внешние ссылки:" if force else "Найденные внешние ссылки блокируют удаление без -Force:"
+            print(f"[DRY RUN] {label}")
+            for reference in references:
+                print(f"        {reference['rel']} — <{reference['tag']}>")
+        elif not config_dir:
+            print("[DRY RUN] Внешние ссылки не проверены: корень конфигурации не найден.")
+        else:
+            print("[DRY RUN] Внешние ссылки не найдены.")
+
+        print("[DRY RUN] Изменений не внесено.")
+        sys.exit(0)
 
     # --- Delete files ---
 
