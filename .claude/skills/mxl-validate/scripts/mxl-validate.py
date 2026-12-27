@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-validate v1.15 — Validate 1C spreadsheet document Template.xml
+# mxl-validate v1.16 — Validate 1C spreadsheet document Template.xml
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates spreadsheet Template.xml: height, palette refs, column/row indices, areas, merges."""
 import sys, os, re, argparse
@@ -562,6 +562,30 @@ def main():
             cols_id = cols_id_node.text
             if cols_id not in column_sets:
                 r.error(f"Merge at row={merge_r}, col={merge_c}: columnsID '{cols_id[:8]}...' not found")
+
+    # Anti-merges (verticalUnmerge/horizontalUnmerge). Границы по строкам проверяем, а по
+    # колонкам — нет: в макетах с несколькими колоночными раскладками платформа сама пишет
+    # значения за пределами ширины раскладки по умолчанию, и строгая проверка давала бы
+    # ложные ошибки на её собственных файлах.
+    for _tag, _label in (('verticalUnmerge', 'VerticalUnmerge'),
+                         ('horizontalUnmerge', 'HorizontalUnmerge')):
+        for unmerge in root.findall(f'{{{NS_D}}}{_tag}'):
+            if r.stopped:
+                break
+            ur_node = unmerge.find(f'{{{NS_D}}}r')
+            uc_node = unmerge.find(f'{{{NS_D}}}c')
+            ur = int_text(ur_node) if ur_node is not None else 0
+            uc = int_text(uc_node) if uc_node is not None else 0
+            uh_node = unmerge.find(f'{{{NS_D}}}h')
+            if ur >= doc_height:
+                r.error(f'{_label} at row={ur}, col={uc}: row >= height ({doc_height})')
+            if uh_node is not None:
+                uh = int_text(uh_node)
+                if (ur + uh) >= doc_height:
+                    r.error(f'{_label} at row={ur}: extends to row {ur + uh} >= height ({doc_height})')
+            cid_node = unmerge.find(f'{{{NS_D}}}columnsID')
+            if cid_node is not None and cid_node.text and cid_node.text not in column_sets:
+                r.error(f"{_label} at row={ur}, col={uc}: columnsID '{cid_node.text[:8]}...' not found")
 
     # --- Check 12: drawing picture indices ---
     for drawing in root.findall(f'{{{NS_D}}}drawing'):

@@ -1,4 +1,4 @@
-﻿# mxl-validate v1.15 — Validate 1C spreadsheet
+﻿# mxl-validate v1.16 — Validate 1C spreadsheet
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -581,6 +581,36 @@ foreach ($merge in $root.SelectNodes("d:merge", $nsMgr)) {
 		$colsId = $colsIdNode.InnerText
 		if (-not $columnSets.ContainsKey($colsId)) {
 			Report-Error "Merge at row=${r}, col=${c}: columnsID '$($colsId.Substring(0,8))...' not found"
+		}
+	}
+}
+
+# Anti-merges (verticalUnmerge/horizontalUnmerge). Границы по строкам проверяем, а по
+# колонкам — нет: в макетах с несколькими колоночными раскладками платформа сама пишет
+# значения за пределами ширины раскладки по умолчанию, и строгая проверка давала бы
+# ложные ошибки на её собственных файлах.
+foreach ($tag in @('verticalUnmerge', 'horizontalUnmerge')) {
+	$label = if ($tag -eq 'verticalUnmerge') { 'VerticalUnmerge' } else { 'HorizontalUnmerge' }
+	foreach ($unmerge in $root.SelectNodes("d:$tag", $nsMgr)) {
+		if ($stopped) { break }
+		$ur = [int]$unmerge.SelectSingleNode("d:r", $nsMgr).InnerText
+		$uc = [int]$unmerge.SelectSingleNode("d:c", $nsMgr).InnerText
+		$uhNode = $unmerge.SelectSingleNode("d:h", $nsMgr)
+		if ($ur -ge $docHeight) {
+			Report-Error "${label} at row=${ur}, col=${uc}: row >= height ($docHeight)"
+		}
+		if ($uhNode) {
+			$uh = [int]$uhNode.InnerText
+			if (($ur + $uh) -ge $docHeight) {
+				Report-Error "${label} at row=${ur}: extends to row $($ur + $uh) >= height ($docHeight)"
+			}
+		}
+		$cidNode = $unmerge.SelectSingleNode("d:columnsID", $nsMgr)
+		if ($cidNode) {
+			$cid = $cidNode.InnerText
+			if (-not $columnSets.ContainsKey($cid)) {
+				Report-Error "${label} at row=${ur}, col=${uc}: columnsID '$($cid.Substring(0,8))...' not found"
+			}
 		}
 	}
 }

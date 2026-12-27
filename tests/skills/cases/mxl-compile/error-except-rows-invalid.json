@@ -1,0 +1,29 @@
+{
+  "name": "Ошибка: недопустимый элемент exceptRows",
+  "input": {
+    "columns": 3,
+    "columnMerges": [
+      {
+        "cols": "1-2",
+        "exceptRows": [
+          "abc"
+        ]
+      }
+    ],
+    "areas": [
+      {
+        "rows": [
+          [
+            "A",
+            "B",
+            "C"
+          ]
+        ]
+      }
+    ]
+  },
+  "params": {
+    "outputPath": "Template.xml"
+  },
+  "expectError": "Invalid 'exceptRows' item \"abc\": columnMerges item 1"
+}
