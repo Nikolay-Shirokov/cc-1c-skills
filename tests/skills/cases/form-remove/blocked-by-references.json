@@ -6,12 +6,37 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "На форму Catalog.Товары.Form.ФормаЭлемента ссылаются",
+      "--- Plan ---",
+      "Delete directory:",
+      "Delete file:",
+      "Modify root XML:",
+      "remove <Form>ФормаЭлемента</Form> from ChildObjects",
+      "clear own references: DefaultObjectForm",
+      "Found 2 reference(s) to Catalog.Товары.Form.ФормаЭлемента",
+      "[clearable] Documents",
       "Заказ.xml — <ChoiceForm>",
-      "HomePageWorkArea.xml — <Form>"
+      "HomePageWorkArea.xml — <Form>",
+      "[BLOCKED] Removal stopped: 2 reference(s) found. No changes made.",
+      "Rerun with -Force only after the user confirms this plan"
     ],
     "files": [
-      "Catalogs/Товары/Forms/ФормаЭлемента.xml"
+      "Catalogs/Товары/Forms/ФормаЭлемента.xml",
+      "Documents/Заказ.xml",
+      "Ext/HomePageWorkArea.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "Catalogs/Товары.xml",
+        "text": "<DefaultObjectForm>Catalog.Товары.Form.ФормаЭлемента</DefaultObjectForm>"
+      },
+      {
+        "file": "Documents/Заказ.xml",
+        "text": "<ChoiceForm>Catalog.Товары.Form.ФормаЭлемента</ChoiceForm>"
+      },
+      {
+        "file": "Ext/HomePageWorkArea.xml",
+        "text": "<Form>Catalog.Товары.Form.ФормаЭлемента</Form>"
+      }
     ]
   }
 }

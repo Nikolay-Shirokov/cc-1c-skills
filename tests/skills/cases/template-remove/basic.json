@@ -3,14 +3,25 @@
   "preRun": [
     {
       "script": "epf-init/scripts/init",
-      "args": { "-Name": "МояОбработка", "-SrcDir": "{workDir}" }
+      "args": {
+        "-Name": "МояОбработка",
+        "-SrcDir": "{workDir}"
+      }
     },
     {
       "script": "template-add/scripts/add-template",
-      "args": { "-ObjectName": "МояОбработка", "-TemplateName": "Макет", "-TemplateType": "SpreadsheetDocument", "-SrcDir": "{workDir}" }
+      "args": {
+        "-ObjectName": "МояОбработка",
+        "-TemplateName": "Макет",
+        "-TemplateType": "SpreadsheetDocument",
+        "-SrcDir": "{workDir}"
+      }
     }
   ],
-  "params": { "objectName": "МояОбработка", "templateName": "Макет" },
+  "params": {
+    "objectName": "МояОбработка",
+    "templateName": "Макет"
+  },
   "expect": {
     "preserves": {
       "file": "МояОбработка.xml",
@@ -21,6 +32,14 @@
       "noCR13": true,
       "selfClose": "tight",
       "noEmptyPairs": true
-    }
+    },
+    "stdoutContains": [
+      "--- Plan ---",
+      "Delete directory:",
+      "Delete file:",
+      "Modify root XML:",
+      "remove <Template>Макет</Template> from ChildObjects",
+      "Template Макет removed"
+    ]
   }
 }

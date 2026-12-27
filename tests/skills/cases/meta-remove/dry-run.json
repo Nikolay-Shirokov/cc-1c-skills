@@ -3,13 +3,37 @@
   "preRun": [
     {
       "script": "meta-compile/scripts/meta-compile",
-      "input": { "type": "Catalog", "name": "Тест" },
-      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+      "input": {
+        "type": "Catalog",
+        "name": "Тест"
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
     }
   ],
-  "params": { "object": "Catalog.Тест" },
-  "args_extra": ["-DryRun", "-Force"],
+  "params": {
+    "object": "Catalog.Тест"
+  },
+  "args_extra": [
+    "-DryRun",
+    "-Force"
+  ],
   "expect": {
-    "stdoutContains": "FOUND"
+    "stdoutContains": [
+      "--- Plan ---",
+      "[DRY-RUN] No changes will be made",
+      "Delete directory: Catalogs/Тест/",
+      "Delete file: Catalogs/Тест.xml",
+      "remove <Catalog>Тест</Catalog> from ChildObjects",
+      "[DRY]   Would remove <Catalog>Тест</Catalog> from ChildObjects",
+      "[DRY]   Would delete directory: Catalogs/Тест/",
+      "[DRY]   Would delete file: Catalogs/Тест.xml"
+    ],
+    "stdoutNotContains": [
+      "[OK]    Removed",
+      "[OK]    Deleted"
+    ]
   }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# form-remove v1.11 — Remove form from 1C object
+# form-remove v1.12 — Remove form from 1C object
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -146,6 +146,23 @@ def clear_form_refs(tree, ref):
     return touched
 
 
+def get_form_ref_targets(root, ref_lc):
+    """List the XML element labels that clear_form_refs() would touch (for the plan)."""
+    targets = []
+    for el in root.iter():
+        if not isinstance(el.tag, str) or len(el) > 0:
+            continue
+        if (el.text or "").strip().lower() != ref_lc:
+            continue
+        ln = etree.QName(el).localname
+        parent = el.getparent()
+        if ln == "Form" and parent is not None and etree.QName(parent).localname == "Item":
+            targets.append("Item/Form (removes the whole <Item>)")
+        else:
+            targets.append(ln)
+    return targets
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -165,7 +182,7 @@ def main():
 
     root_xml_path = os.path.join(src_dir, f"{object_name}.xml")
     if not os.path.exists(root_xml_path):
-        print(f"Корневой файл обработки не найден: {root_xml_path}", file=sys.stderr)
+        print(f"Root object XML not found: {root_xml_path}", file=sys.stderr)
         sys.exit(1)
 
     processor_dir = os.path.join(src_dir, object_name)
@@ -174,7 +191,7 @@ def main():
     form_dir = os.path.join(forms_dir, form_name)
 
     if not os.path.exists(form_meta_path):
-        print(f"Метаданные формы не найдены: {form_meta_path}", file=sys.stderr)
+        print(f"Form metadata not found: {form_meta_path}", file=sys.stderr)
         sys.exit(1)
 
     # --- Load root XML: kind and object name ---
@@ -190,7 +207,7 @@ def main():
             type_node = c
             break
     if type_node is None:
-        print(f"Не удалось определить вид объекта в {root_xml_path}", file=sys.stderr)
+        print(f"Cannot determine object kind in {root_xml_path}", file=sys.stderr)
         sys.exit(1)
     md_type = etree.QName(type_node).localname
     name_node = type_node.find("md:Properties/md:Name", NSMAP)
@@ -198,9 +215,26 @@ def main():
     if not obj_meta_name:
         obj_meta_name = os.path.splitext(os.path.basename(root_xml_path))[0]
 
+    # Каноническое имя формы из метаданных: аргумент на Windows может отличаться регистром,
+    # а ссылки в XML/ChildObjects регистрозависимы у платформы.
+    form_name_actual = form_name
+    try:
+        form_meta_tree = etree.parse(form_meta_path, parser_xml)
+        for node in form_meta_tree.getroot().iter():
+            if not isinstance(node.tag, str):
+                continue
+            if (etree.QName(node).localname == "Name" and node.getparent() is not None
+                    and etree.QName(node.getparent()).localname == "Properties"):
+                grand = node.getparent().getparent()
+                if grand is not None and etree.QName(grand).localname == "Form" and (node.text or "").strip():
+                    form_name_actual = node.text.strip()
+                    break
+    except Exception:
+        pass
+
     # Полная ссылка на форму. Матч по ней целиком, а не по хвосту "Form.<Имя>": иначе при
     # удалении своей ФормаСписка обнулялась бы и ссылка на DocumentJournal.Ж.Form.ФормаСписка.
-    form_ref = f"{md_type}.{obj_meta_name}.Form.{form_name}"
+    form_ref = f"{md_type}.{obj_meta_name}.Form.{form_name_actual}"
 
     # --- Find references across the configuration ---
 
@@ -230,7 +264,7 @@ def main():
                 fp = os.path.join(dirpath, fn)
                 if fp == root_xml_full or fp == form_meta_full:
                     continue                                  # свой файл и файлы удаляемой формы
-                if form_dir_full and fp.startswith(form_dir_full):
+                if form_dir_full and (fp == form_dir_full or fp.startswith(form_dir_full + os.sep)):
                     continue
                 try:
                     with open(fp, "r", encoding="utf-8-sig") as f:
@@ -243,39 +277,75 @@ def main():
                     references.append({"path": fp, "rel": os.path.relpath(fp, config_dir),
                                        "tag": m.group(1)})
 
+    # --- Plan (printed before any changes) ---
+
+    print()
+    print("--- Plan ---")
+    if os.path.isdir(form_dir):
+        files_in_form = []
+        for dirpath, _dirnames, filenames in os.walk(form_dir):
+            files_in_form.extend(os.path.join(dirpath, name) for name in filenames)
+        files_in_form.sort()
+        print(f"Delete directory: {form_dir} ({len(files_in_form)} file(s))")
+        for file_path in files_in_form:
+            print(f"  {file_path}")
+    else:
+        print(f"Delete directory: (not present) {form_dir}")
+    print(f"Delete file: {form_meta_path}")
+    print(f"Modify root XML: {root_xml_path}")
+    has_child_registration = any(
+        (node.text or "").strip().casefold() == form_name_actual.casefold()
+        for node in root.findall(".//md:ChildObjects/md:Form", NSMAP)
+    )
+    if has_child_registration:
+        print(f"  - remove <Form>{form_name_actual}</Form> from ChildObjects")
+    own_targets = sorted(set(get_form_ref_targets(root, form_ref.lower())))
+    if own_targets:
+        print(f"  - clear own references: {', '.join(own_targets)}")
+
+    # --- References and gate ---
+
+    print()
+    print("--- References ---")
+    ref_files = sorted({r["rel"] for r in references})
     if references:
-        print(f"[WARN]  На форму {form_ref} ссылаются {len(references)} раз(а):")
+        print(f"[WARN]  Found {len(references)} reference(s) to {form_ref}:")
         grouped = {}
         for r in references:
             grouped[(r["rel"], r["tag"])] = grouped.get((r["rel"], r["tag"]), 0) + 1
         for (rel, tag) in sorted(grouped):
             suffix = f" x{grouped[(rel, tag)]}" if grouped[(rel, tag)] > 1 else ""
-            print(f"        {rel} — <{tag}>{suffix}")
+            print(f"  [clearable] {rel} — <{tag}>{suffix}")
         print()
         if not force:
-            print("[ERROR] Удаление остановлено: форма используется.")
-            print("        Решает пользователь: убрать ссылки, отказаться от удаления или")
-            print("        повторить с -Force — тогда ссылки будут очищены.")
+            print(f"[BLOCKED] Removal stopped: {len(references)} reference(s) found. No changes made.")
+            print(f"-Force would clear the listed reference(s) in: {', '.join(ref_files)}")
+            print("Rerun with -Force only after the user confirms this plan,")
+            print("or if the user already approved it in this task.")
             sys.exit(1)
-        print("[WARN]  -Force: ссылки будут очищены")
-        print()
+        print("[WARN]  -Force: the listed reference(s) will be cleared")
     elif not config_dir:
-        print("[WARN]  Корень конфигурации не найден — ссылки в других объектах не проверены")
+        print("[WARN]  Configuration root not found — references in other objects were not checked")
+    else:
+        print("[OK]    No references found")
+    if config_dir:
+        print("[INFO]  XML references only; BSL calls (e.g. ОткрытьФорму) are not scanned")
+    print()
 
     # --- Delete files ---
 
     if os.path.isdir(form_dir):
         shutil.rmtree(form_dir)
-        print(f"[OK] Удалён каталог: {form_dir}")
+        print(f"[OK] Deleted directory: {form_dir}")
 
     os.remove(form_meta_path)
-    print(f"[OK] Удалён файл: {form_meta_path}")
+    print(f"[OK] Deleted file: {form_meta_path}")
 
     # --- Modify root XML ---
 
     # Remove <Form>FormName</Form> from ChildObjects
     for node in root.findall(".//md:ChildObjects/md:Form", NSMAP):
-        if node.text and node.text.strip() == form_name:
+        if node.text and node.text.strip().casefold() == form_name_actual.casefold():
             remove_node_with_indent(node)
             break
 
@@ -285,18 +355,19 @@ def main():
     # Save with BOM
     save_xml_with_bom(tree, root_xml_full)
 
-    print(f"[OK] Форма {form_name} удалена из {root_xml_path}")
+    print(f"[OK] Form {form_name_actual} removed from {root_xml_path}")
 
     # --- Clean references in other files (only with -Force) ---
 
     for fp in sorted({r["path"] for r in references}):
         other_tree = etree.parse(fp, parser_xml)
         touched = clear_form_refs(other_tree, form_ref)
+        rel = os.path.relpath(fp, config_dir)
         if not touched:
+            print(f"[WARN] Unresolved reference in {rel} — not modified")
             continue
         save_xml_with_bom(other_tree, fp)
-        rel = os.path.relpath(fp, config_dir)
-        print(f"[OK] Очищена ссылка в {rel} — {', '.join(sorted(set(touched)))}")
+        print(f"[OK] Cleared reference in {rel} — {', '.join(sorted(set(touched)))}")
 
 
 if __name__ == "__main__":

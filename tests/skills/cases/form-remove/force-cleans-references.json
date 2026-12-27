@@ -8,8 +8,12 @@
   ],
   "expect": {
     "stdoutContains": [
-      "Очищена ссылка в Documents",
-      "Очищена ссылка в Ext"
+      "--- Plan ---",
+      "[clearable] Documents",
+      "Заказ.xml — <ChoiceForm>",
+      "[WARN]  -Force: the listed reference(s) will be cleared",
+      "Cleared reference in Documents",
+      "Cleared reference in Ext"
     ],
     "filesAbsent": [
       "Catalogs/Товары/Forms/ФормаЭлемента.xml"

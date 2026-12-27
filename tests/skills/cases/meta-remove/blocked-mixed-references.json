@@ -1,0 +1,43 @@
+{
+  "name": "Ссылки делятся на clearable и unresolved; без -Force удаление не меняет файлы",
+  "setup": "fixture:commonform-referenced",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "Reports/Отчёт/Ext/Module.bsl",
+        "content": "Процедура Тест()\n\tСообщить(CommonForms.МояФорма);\nКонецПроцедуры\n"
+      }
+    }
+  ],
+  "object": "CommonForm.МояФорма",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "Found 3 reference(s) to CommonForm.МояФорма:",
+      "[clearable] Configuration.xml — <DefaultReportForm>CommonForm.МояФорма",
+      "[clearable] Reports",
+      "xml — <DefaultForm>CommonForm.МояФорма",
+      "[unresolved] Reports",
+      "Module.bsl — pattern: CommonForms.МояФорма",
+      "[BLOCKED] Removal stopped: 3 reference(s) found. No changes made.",
+      "-Force would clear 2 form slot reference(s)",
+      "-Force would NOT fix 1 reference(s) (types/BSL/other); they would remain broken in: Reports",
+      "Rerun with -Force only after the user confirms this plan"
+    ],
+    "files": [
+      "CommonForms/МояФорма.xml",
+      "Reports/Отчёт/Ext/Module.bsl"
+    ],
+    "fileContains": [
+      {
+        "file": "Reports/Отчёт/Ext/Module.bsl",
+        "text": "CommonForms.МояФорма"
+      },
+      {
+        "file": "Configuration.xml",
+        "text": "<DefaultReportForm>CommonForm.МояФорма</DefaultReportForm>"
+      }
+    ]
+  }
+}

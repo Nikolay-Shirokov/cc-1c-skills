@@ -1,0 +1,43 @@
+{
+  "name": "План показывает подсистемы и удаляет объект из Content",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Тест"
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "Subsystems/Продажи.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\" xmlns:v8=\"http://v8.1c.ru/8.1/data/core\" xmlns:xr=\"http://v8.1c.ru/8.3/xcf/readable\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n\t<Subsystem uuid=\"22222222-2222-2222-2222-222222222222\">\n\t\t<Properties>\n\t\t\t<Name>Продажи</Name>\n\t\t\t<Content>\n\t\t\t\t<xr:Item xsi:type=\"xr:MDObjectRef\">Catalog.Тест</xr:Item>\n\t\t\t</Content>\n\t\t</Properties>\n\t\t<ChildObjects/>\n\t</Subsystem>\n</MetaDataObject>\n"
+      }
+    }
+  ],
+  "params": {
+    "object": "Catalog.Тест"
+  },
+  "noSnapshot": "Проверяется план и очистка Content подсистемы; временный путь не фиксируется снэпшотом.",
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "Modify Subsystems:",
+      "Продажи.xml: remove from subsystem 'Продажи'",
+      "Removed from subsystem 'Продажи'"
+    ],
+    "fileNotContains": [
+      {
+        "file": "Subsystems/Продажи.xml",
+        "text": "Catalog.Тест"
+      }
+    ],
+    "filesAbsent": [
+      "Catalogs/Тест.xml"
+    ]
+  }
+}

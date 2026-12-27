@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# template-remove v1.9 — Remove template from 1C object
+# template-remove v1.10 — Remove template from 1C object
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -83,6 +83,12 @@ def save_xml_with_bom(tree, path):
         f.write(xml_bytes)
 
 
+def _long_path(path):
+    if not os.path.exists(path):
+        return ""
+    return os.path.realpath(path)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -90,17 +96,19 @@ def main():
     parser.add_argument("-ObjectName", "-ProcessorName", required=True)
     parser.add_argument("-TemplateName", required=True)
     parser.add_argument("-SrcDir", default="src")
+    parser.add_argument("-Force", action="store_true")
     args = ci_parse_args(parser)
 
     object_name = args.ObjectName
     template_name = args.TemplateName
     src_dir = args.SrcDir
+    force = args.Force
 
     # --- Checks ---
 
     root_xml_path = os.path.join(src_dir, f"{object_name}.xml")
     if not os.path.exists(root_xml_path):
-        print(f"Корневой файл обработки не найден: {root_xml_path}", file=sys.stderr)
+        print(f"Root object XML not found: {root_xml_path}", file=sys.stderr)
         sys.exit(1)
 
     processor_dir = os.path.join(src_dir, object_name)
@@ -109,28 +117,159 @@ def main():
     template_dir = os.path.join(templates_dir, template_name)
 
     if not os.path.exists(template_meta_path):
-        print(f"Метаданные макета не найдены: {template_meta_path}", file=sys.stderr)
+        print(f"Template metadata not found: {template_meta_path}", file=sys.stderr)
         sys.exit(1)
+
+    # Каноническое имя макета из метаданных (регистр аргумента может отличаться).
+    parser_xml = etree.XMLParser(remove_blank_text=False)
+    template_name_actual = template_name
+    try:
+        meta_tree = etree.parse(template_meta_path, parser_xml)
+        for node in meta_tree.getroot().iter():
+            if not isinstance(node.tag, str):
+                continue
+            if (etree.QName(node).localname == "Name" and node.getparent() is not None
+                    and etree.QName(node.getparent()).localname == "Properties"):
+                grand = node.getparent().getparent()
+                if grand is not None and etree.QName(grand).localname == "Template" and (node.text or "").strip():
+                    template_name_actual = node.text.strip()
+                    break
+    except Exception:
+        pass
+
+    # --- Load root XML: kind and object name ---
+
+    root_xml_full = _long_path(root_xml_path) or os.path.abspath(root_xml_path)
+    tree = etree.parse(root_xml_full, parser_xml)
+    root = tree.getroot()
+
+    type_node = None
+    for c in root:
+        if isinstance(c.tag, str):
+            type_node = c
+            break
+    if type_node is None:
+        print(f"Cannot determine object kind in {root_xml_path}", file=sys.stderr)
+        sys.exit(1)
+    md_type = etree.QName(type_node).localname
+    name_node = type_node.find("md:Properties/md:Name", NSMAP)
+    obj_meta_name = (name_node.text or "").strip() if name_node is not None else ""
+    if not obj_meta_name:
+        obj_meta_name = os.path.splitext(os.path.basename(root_xml_path))[0]
+    template_ref = f"{md_type}.{obj_meta_name}.Template.{template_name_actual}"
+
+    # --- Find references across the configuration ---
+
+    config_dir = None
+    probe = _long_path(src_dir) or os.path.abspath(src_dir)
+    for _ in range(4):
+        if not probe:
+            break
+        if os.path.exists(os.path.join(probe, "Configuration.xml")):
+            config_dir = probe
+            break
+        parent_probe = os.path.dirname(probe)
+        if parent_probe == probe:
+            break
+        probe = parent_probe
+
+    template_meta_full = _long_path(template_meta_path)
+    template_dir_full = _long_path(template_dir)
+
+    references = []
+    if config_dir:
+        ref_pattern = re.compile(r"<([A-Za-z0-9_.]+)>" + re.escape(template_ref) + r"</")
+        for dirpath, _dirnames, filenames in os.walk(config_dir):
+            for fn in filenames:
+                if not fn.lower().endswith(".xml"):
+                    continue
+                fp = os.path.join(dirpath, fn)
+                if fp == root_xml_full or fp == template_meta_full:
+                    continue
+                if template_dir_full and (fp == template_dir_full or fp.startswith(template_dir_full + os.sep)):
+                    continue
+                rel = os.path.relpath(fp, config_dir)
+                if rel == "ConfigDumpInfo.xml":
+                    continue
+                try:
+                    with open(fp, "r", encoding="utf-8-sig") as f:
+                        content = f.read()
+                except OSError:
+                    continue
+                if template_ref not in content:
+                    continue
+                for m in ref_pattern.finditer(content):
+                    references.append({"path": fp, "rel": rel, "tag": m.group(1)})
+
+    # --- Plan (printed before any changes) ---
+
+    print()
+    print("--- Plan ---")
+    if os.path.isdir(template_dir):
+        files_in_template = []
+        for dirpath, _dirnames, filenames in os.walk(template_dir):
+            files_in_template.extend(os.path.join(dirpath, name) for name in filenames)
+        files_in_template.sort()
+        print(f"Delete directory: {template_dir} ({len(files_in_template)} file(s))")
+        for file_path in files_in_template:
+            print(f"  {file_path}")
+    else:
+        print(f"Delete directory: (not present) {template_dir}")
+    print(f"Delete file: {template_meta_path}")
+    print(f"Modify root XML: {root_xml_path}")
+    has_child_registration = any(
+        (node.text or "").strip().casefold() == template_name_actual.casefold()
+        for node in root.findall(".//md:ChildObjects/md:Template", NSMAP)
+    )
+    if has_child_registration:
+        print(f"  - remove <Template>{template_name_actual}</Template> from ChildObjects")
+    main_dcs = root.find(".//md:MainDataCompositionSchema", NSMAP)
+    if main_dcs is not None and main_dcs.text and re.search(rf"Template\.{re.escape(template_name_actual)}$", main_dcs.text):
+        print(f"  - clear <MainDataCompositionSchema>{main_dcs.text}</MainDataCompositionSchema>")
+
+    # --- References and gate ---
+
+    print()
+    print("--- References ---")
+    if references:
+        print(f"[WARN]  Found {len(references)} reference(s) to {template_ref}:")
+        grouped = {}
+        for r in references:
+            grouped[(r["rel"], r["tag"])] = grouped.get((r["rel"], r["tag"]), 0) + 1
+        for (rel, tag) in sorted(grouped):
+            suffix = f" x{grouped[(rel, tag)]}" if grouped[(rel, tag)] > 1 else ""
+            print(f"  [unresolved] {rel} — <{tag}>{suffix}")
+        print()
+        if not force:
+            print(f"[BLOCKED] Removal stopped: {len(references)} reference(s) found. No changes made.")
+            print("-Force would remove the template but would NOT fix the listed reference(s);")
+            print("they would remain broken.")
+            print("Rerun with -Force only after the user confirms this plan,")
+            print("or if the user already approved it in this task.")
+            sys.exit(1)
+        print("[WARN]  -Force: external reference(s) will NOT be modified and will remain broken")
+    elif not config_dir:
+        print("[WARN]  Configuration root not found — references in other objects were not checked")
+    else:
+        print("[OK]    No references found")
+    if config_dir:
+        print("[INFO]  XML references only; BSL calls (e.g. ПолучитьМакет) are not scanned")
+    print()
 
     # --- Delete files ---
 
     if os.path.isdir(template_dir):
         shutil.rmtree(template_dir)
-        print(f"[OK] Удалён каталог: {template_dir}")
+        print(f"[OK] Deleted directory: {template_dir}")
 
     os.remove(template_meta_path)
-    print(f"[OK] Удалён файл: {template_meta_path}")
+    print(f"[OK] Deleted file: {template_meta_path}")
 
     # --- Modify root XML ---
 
-    root_xml_full = os.path.abspath(root_xml_path)
-    parser_xml = etree.XMLParser(remove_blank_text=False)
-    tree = etree.parse(root_xml_full, parser_xml)
-    root = tree.getroot()
-
     # Remove <Template>TemplateName</Template> from ChildObjects
     for node in root.findall(".//md:ChildObjects/md:Template", NSMAP):
-        if node.text and node.text.strip() == template_name:
+        if node.text and node.text.strip().casefold() == template_name_actual.casefold():
             parent = node.getparent()
             prev = node.getprevious()
             if prev is not None:
@@ -149,16 +288,15 @@ def main():
             break
 
     # Clear MainDataCompositionSchema if it pointed to this template
-    main_dcs = root.find(".//md:MainDataCompositionSchema", NSMAP)
     if main_dcs is not None and main_dcs.text:
-        if re.search(rf"Template\.{re.escape(template_name)}$", main_dcs.text):
+        if re.search(rf"Template\.{re.escape(template_name_actual)}$", main_dcs.text):
             main_dcs.text = ""
-            print("[OK] Очищён MainDataCompositionSchema")
+            print("[OK] Cleared <MainDataCompositionSchema>")
 
     # Save with BOM
     save_xml_with_bom(tree, root_xml_full)
 
-    print(f"[OK] Макет {template_name} удалён из {root_xml_path}")
+    print(f"[OK] Template {template_name_actual} removed from {root_xml_path}")
 
 
 if __name__ == "__main__":

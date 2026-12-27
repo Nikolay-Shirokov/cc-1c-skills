@@ -7,11 +7,26 @@
   ],
   "expect": {
     "stdoutContains": [
+      "--- Plan ---",
+      "Modify form slots (only with -Force):",
+      "[clearable] Configuration.xml — <DefaultReportForm>CommonForm.МояФорма",
+      "[WARN]  -Force: proceeding despite 2 reference(s)",
+      "will clear 2 form slot reference(s) in: Configuration.xml, Reports",
       "Cleared in Configuration.xml: DefaultReportForm",
       "DefaultForm"
     ],
     "filesAbsent": [
       "CommonForms/МояФорма.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "Configuration.xml",
+        "text": "<DefaultReportForm/>"
+      },
+      {
+        "file": "Reports/Отчёт.xml",
+        "text": "<DefaultForm/>"
+      }
     ]
   }
 }

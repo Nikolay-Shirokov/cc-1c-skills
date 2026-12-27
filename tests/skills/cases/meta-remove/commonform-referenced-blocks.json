@@ -5,11 +5,36 @@
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "<DefaultReportForm>CommonForm.МояФорма",
-      "<DefaultForm>CommonForm.МояФорма"
+      "--- Plan ---",
+      "Delete directory: CommonForms/МояФорма/",
+      "Delete file: CommonForms/МояФорма.xml",
+      "remove <CommonForm>МояФорма</CommonForm> from ChildObjects",
+      "Modify form slots (only with -Force):",
+      "Configuration.xml: DefaultReportForm",
+      "DefaultReportForm",
+      "DefaultForm",
+      "Found 2 reference(s) to CommonForm.МояФорма:",
+      "[clearable] Configuration.xml — <DefaultReportForm>CommonForm.МояФорма",
+      "[clearable] Reports",
+      "xml — <DefaultForm>CommonForm.МояФорма",
+      "[BLOCKED] Removal stopped: 2 reference(s) found. No changes made.",
+      "-Force would clear 2 form slot reference(s) in: Configuration.xml, Reports",
+      "Rerun with -Force only after the user confirms this plan"
     ],
     "files": [
-      "CommonForms/МояФорма.xml"
+      "CommonForms/МояФорма.xml",
+      "Reports/Отчёт.xml",
+      "Configuration.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "Configuration.xml",
+        "text": "<DefaultReportForm>CommonForm.МояФорма</DefaultReportForm>"
+      },
+      {
+        "file": "Reports/Отчёт.xml",
+        "text": "<DefaultForm>CommonForm.МояФорма</DefaultForm>"
+      }
     ]
   }
 }
