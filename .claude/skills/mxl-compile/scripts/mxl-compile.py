@@ -2371,6 +2371,7 @@ def main():
         if not isinstance(spec, (list, tuple)):
             spec = [spec]
         out = []
+        seen = set()
         for el in spec:
             if el is None or isinstance(el, bool):
                 print(f'Invalid \'{key}\' item "{el}": {where}', file=sys.stderr)
@@ -2387,7 +2388,10 @@ def main():
             if frm < 1 or to < frm:
                 print(f'Invalid \'{key}\' item "{s}": {where}', file=sys.stderr)
                 sys.exit(1)
-            out.extend(range(frm, to + 1))
+            for v in range(frm, to + 1):
+                if v not in seen:
+                    seen.add(v)
+                    out.append(v)
         return out
 
     def resolve_merge_column_set(item, where):
@@ -2646,8 +2650,12 @@ def main():
     # Порядок записи канонический для платформы: обычные (по строкам) -> r=-1 -> c=-1.
     ordinary_merges = sorted(
         (m for m in merges if m['R'] >= 0 and m['C'] >= 0), key=lambda m: (m['R'], m['C']))
+    # r=-1 сохраняем в порядке объявления: платформа их по оси не сортирует (в корпусе
+    # порядок следует за раскладками строк), а c=-1 упорядочивает по строке.
     column_merge_objs = [m for m in merges if m['R'] == -1]
-    row_merge_objs = [m for m in merges if m['C'] == -1 and m['R'] != -1]
+    row_merge_objs = sorted(
+        (m for m in merges if m['C'] == -1 and m['R'] != -1),
+        key=lambda m: (m['R'], m.get('H', 0), m.get('W', 0), m.get('ColumnSet') or ''))
     for m in ordinary_merges + column_merge_objs + row_merge_objs:
         lines.append('\t<merge>')
         lines.append(f'\t\t<r>{m["R"]}</r>')

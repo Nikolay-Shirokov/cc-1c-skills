@@ -568,7 +568,7 @@ foreach ($merge in $root.SelectNodes("d:merge", $nsMgr)) {
 		Report-Error "Merge at row=${r}, col=${c}: row >= height ($docHeight)"
 	}
 
-	if ($hNode -and $r -ne -1) {
+	if ($hNode -and $r -ne -1 -and $hNode.InnerText -ne '') {
 		$h = [int]$hNode.InnerText
 		if (($r + $h) -ge $docHeight) {
 			Report-Error "Merge at row=${r}: extends to row $($r + $h) >= height ($docHeight)"
@@ -577,10 +577,11 @@ foreach ($merge in $root.SelectNodes("d:merge", $nsMgr)) {
 
 	# Check columnsID in merge
 	$colsIdNode = $merge.SelectSingleNode("d:columnsID", $nsMgr)
-	if ($colsIdNode) {
+	if ($colsIdNode -and $colsIdNode.InnerText) {
 		$colsId = $colsIdNode.InnerText
 		if (-not $columnSets.ContainsKey($colsId)) {
-			Report-Error "Merge at row=${r}, col=${c}: columnsID '$($colsId.Substring(0,8))...' not found"
+			$shown = if ($colsId.Length -gt 8) { $colsId.Substring(0,8) } else { $colsId }
+			Report-Error "Merge at row=${r}, col=${c}: columnsID '${shown}...' not found"
 		}
 	}
 }
@@ -599,17 +600,18 @@ foreach ($tag in @('verticalUnmerge', 'horizontalUnmerge')) {
 		if ($ur -ge $docHeight) {
 			Report-Error "${label} at row=${ur}, col=${uc}: row >= height ($docHeight)"
 		}
-		if ($uhNode) {
+		if ($uhNode -and $uhNode.InnerText -ne '') {
 			$uh = [int]$uhNode.InnerText
 			if (($ur + $uh) -ge $docHeight) {
 				Report-Error "${label} at row=${ur}: extends to row $($ur + $uh) >= height ($docHeight)"
 			}
 		}
 		$cidNode = $unmerge.SelectSingleNode("d:columnsID", $nsMgr)
-		if ($cidNode) {
+		if ($cidNode -and $cidNode.InnerText) {
 			$cid = $cidNode.InnerText
 			if (-not $columnSets.ContainsKey($cid)) {
-				Report-Error "${label} at row=${ur}, col=${uc}: columnsID '$($cid.Substring(0,8))...' not found"
+				$shown = if ($cid.Length -gt 8) { $cid.Substring(0,8) } else { $cid }
+				Report-Error "${label} at row=${ur}, col=${uc}: columnsID '${shown}...' not found"
 			}
 		}
 	}

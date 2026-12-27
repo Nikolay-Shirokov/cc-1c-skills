@@ -551,7 +551,7 @@ def main():
         if merge_r != -1 and merge_r >= doc_height:
             r.error(f'Merge at row={merge_r}, col={merge_c}: row >= height ({doc_height})')
 
-        if h_node is not None and merge_r != -1:
+        if h_node is not None and h_node.text and merge_r != -1:
             h = int_text(h_node)
             if (merge_r + h) >= doc_height:
                 r.error(f'Merge at row={merge_r}: extends to row {merge_r + h} >= height ({doc_height})')
@@ -579,7 +579,7 @@ def main():
             uh_node = unmerge.find(f'{{{NS_D}}}h')
             if ur >= doc_height:
                 r.error(f'{_label} at row={ur}, col={uc}: row >= height ({doc_height})')
-            if uh_node is not None:
+            if uh_node is not None and uh_node.text:
                 uh = int_text(uh_node)
                 if (ur + uh) >= doc_height:
                     r.error(f'{_label} at row={ur}: extends to row {ur + uh} >= height ({doc_height})')

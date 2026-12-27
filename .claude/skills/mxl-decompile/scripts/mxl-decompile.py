@@ -1621,7 +1621,7 @@ def main():
 
     for u in vertical_unmerges_raw:
         chosen = -1
-        if u["H"] == 0:
+        if u["H"] == 0 and not u["ColumnsId"]:
             cands = column_candidates.get((u["C"], u["W"]), [])
             chosen = pick_merge_candidate(cands, column_merges_raw, row_cid(u["R"]))
         if chosen >= 0:
@@ -1639,7 +1639,7 @@ def main():
 
     for u in horizontal_unmerges_raw:
         chosen = -1
-        if u["W"] == 0:
+        if u["W"] == 0 and not u["ColumnsId"]:
             cands = row_candidates.get((u["R"], u["H"]), [])
             chosen = pick_merge_candidate(cands, row_merges_raw, row_cid(u["R"]))
         if chosen >= 0:

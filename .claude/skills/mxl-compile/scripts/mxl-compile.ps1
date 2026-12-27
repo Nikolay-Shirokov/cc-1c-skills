@@ -2507,6 +2507,7 @@ function ConvertTo-MergeRange {
 function ConvertTo-ExceptValues {
 	param($Spec, [string]$Key, [string]$Where)
 	$out = @()
+	$seen = @{}
 	if ($null -eq $Spec) { return $out }
 	foreach ($el in @($Spec)) {
 		if ($null -eq $el -or $el -is [bool]) {
@@ -2526,7 +2527,12 @@ function ConvertTo-ExceptValues {
 			[Console]::Error.WriteLine("Invalid '$Key' item `"$s`": $Where")
 			exit 1
 		}
-		for ($v = $from; $v -le $to; $v++) { $out += $v }
+		for ($v = $from; $v -le $to; $v++) {
+			if (-not $seen.ContainsKey($v)) {
+				$seen[$v] = $true
+				$out += $v
+			}
+		}
 	}
 	return $out
 }
@@ -2536,7 +2542,7 @@ function Resolve-MergeColumnSet {
 	$name = ''
 	if ($Item.PSObject.Properties['columnSet'] -and $null -ne $Item.columnSet) { $name = "$($Item.columnSet)" }
 	if (-not $name) { return '' }
-	$layout = @($columnLayouts | Where-Object { $_.Name -eq $name })[0]
+	$layout = @($columnLayouts | Where-Object { $_.Name -ceq $name })[0]
 	if (-not $layout) {
 		[Console]::Error.WriteLine("Unknown 'columnSet': `"$name`" is not declared in columnSets: $Where")
 		exit 1
@@ -2833,10 +2839,30 @@ foreach ($m in $merges) {
 $sortedOrdinary = @($ordinaryPairs | Sort-Object -Property `
 	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.C } }, @{ Expression = { [int]$_.I } } | `
 	ForEach-Object { $_.M })
+# Ordinal-ключ для строковых сортировок (GUID раскладок): Sort-Object без него
+# сортирует по текущей культуре и расходится с py-портом.
+function Get-MergeOrdinalKey {
+	param([string]$S)
+	if ([string]::IsNullOrEmpty($S)) { return '' }
+	return (($S.ToCharArray() | ForEach-Object { '{0:X4}' -f [int]$_ }) -join '')
+}
 $orderedMerges = @()
 $orderedMerges += $sortedOrdinary
+# r=-1 сохраняем в порядке объявления: платформа их по оси не сортирует (в корпусе
+# порядок следует за раскладками строк), а c=-1 упорядочивает по строке.
 foreach ($m in $merges) { if ($m.R -eq -1) { $orderedMerges += $m } }
-foreach ($m in $merges) { if ($m.C -eq -1 -and $m.R -ne -1) { $orderedMerges += $m } }
+$rowPairs = @()
+$rowOrdIdx = 0
+foreach ($m in $merges) {
+	if ($m.C -eq -1 -and $m.R -ne -1) {
+		$rowPairs += @{ M = $m; R = [int]$m.R; H = [int]$m.H; K = (Get-MergeOrdinalKey "$($m.ColumnSet)"); I = $rowOrdIdx }
+		$rowOrdIdx++
+	}
+}
+$sortedRow = @($rowPairs | Sort-Object -Property `
+	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.H } }, `
+	@{ Expression = { $_.K } }, @{ Expression = { [int]$_.I } } | ForEach-Object { $_.M })
+$orderedMerges += $sortedRow
 foreach ($m in $orderedMerges) {
 	X "`t<merge>"
 	X "`t`t<r>$($m.R)</r>"
@@ -2852,7 +2878,7 @@ foreach ($m in $orderedMerges) {
 $sortedVertical = @($verticalUnmerges | Sort-Object -Property `
 	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.C } }, `
 	@{ Expression = { [int]$_.W } }, @{ Expression = { [int]$_.H } }, `
-	@{ Expression = { "$($_.ColumnSet)" } })
+	@{ Expression = { Get-MergeOrdinalKey "$($_.ColumnSet)" } })
 foreach ($u in $sortedVertical) {
 	X "`t<verticalUnmerge>"
 	X "`t`t<r>$($u.R)</r>"
@@ -2866,7 +2892,7 @@ foreach ($u in $sortedVertical) {
 $sortedHorizontal = @($horizontalUnmerges | Sort-Object -Property `
 	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.C } }, `
 	@{ Expression = { [int]$_.H } }, @{ Expression = { [int]$_.W } }, `
-	@{ Expression = { "$($_.ColumnSet)" } })
+	@{ Expression = { Get-MergeOrdinalKey "$($_.ColumnSet)" } })
 foreach ($u in $sortedHorizontal) {
 	X "`t<horizontalUnmerge>"
 	X "`t`t<r>$($u.R)</r>"

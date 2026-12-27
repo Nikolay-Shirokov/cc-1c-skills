@@ -1655,7 +1655,7 @@ $horizontalUnmergesOut = @()
 
 foreach ($u in $verticalUnmergesRaw) {
 	$chosen = -1
-	if ($u.H -eq 0) {
+	if ($u.H -eq 0 -and -not $u.ColumnsId) {
 		$key = "$($u.C),$($u.W)"
 		if ($columnCands.ContainsKey($key)) {
 			$chosen = Find-MergeCandidateIndex $columnCands[$key] $columnMergesRaw (Get-RowColumnsIdForMerge $u.R)
@@ -1682,7 +1682,7 @@ foreach ($u in $verticalUnmergesRaw) {
 
 foreach ($u in $horizontalUnmergesRaw) {
 	$chosen = -1
-	if ($u.W -eq 0) {
+	if ($u.W -eq 0 -and -not $u.ColumnsId) {
 		$key = "$($u.R),$($u.H)"
 		if ($rowCands.ContainsKey($key)) {
 			$chosen = Find-MergeCandidateIndex $rowCands[$key] $rowMergesRaw (Get-RowColumnsIdForMerge $u.R)

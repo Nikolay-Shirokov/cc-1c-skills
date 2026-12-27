@@ -229,17 +229,7 @@
 		<index>3</index>
 		<row>
 			<c>
-				<c>
-					<f>0</f>
-					<tl>
-						<v8:item>
-							<v8:lang>ru</v8:lang>
-							<v8:content>4</v8:content>
-						</v8:item>
-					</tl>
-				</c>
-			</c>
-			<c>
+				<i>1</i>
 				<c>
 					<f>0</f>
 					<tl>
@@ -251,56 +241,13 @@
 				</c>
 			</c>
 			<c>
+				<i>6</i>
 				<c>
 					<f>0</f>
 					<tl>
 						<v8:item>
 							<v8:lang>ru</v8:lang>
 							<v8:content>H</v8:content>
-						</v8:item>
-					</tl>
-				</c>
-			</c>
-			<c>
-				<c>
-					<f>0</f>
-					<tl>
-						<v8:item>
-							<v8:lang>ru</v8:lang>
-							<v8:content>I</v8:content>
-						</v8:item>
-					</tl>
-				</c>
-			</c>
-			<c>
-				<c>
-					<f>0</f>
-					<tl>
-						<v8:item>
-							<v8:lang>ru</v8:lang>
-							<v8:content>J</v8:content>
-						</v8:item>
-					</tl>
-				</c>
-			</c>
-			<c>
-				<c>
-					<f>0</f>
-					<tl>
-						<v8:item>
-							<v8:lang>ru</v8:lang>
-							<v8:content>K</v8:content>
-						</v8:item>
-					</tl>
-				</c>
-			</c>
-			<c>
-				<c>
-					<f>0</f>
-					<tl>
-						<v8:item>
-							<v8:lang>ru</v8:lang>
-							<v8:content>L</v8:content>
 						</v8:item>
 					</tl>
 				</c>
@@ -410,9 +357,10 @@
 		<w>2</w>
 	</verticalUnmerge>
 	<verticalUnmerge>
-		<r>0</r>
-		<c>4</c>
-		<w>0</w>
+		<r>1</r>
+		<c>5</c>
+		<w>1</w>
+		<columnsID>01f06d2d-2103-3169-8cc8-32872f100129</columnsID>
 	</verticalUnmerge>
 	<horizontalUnmerge>
 		<r>0</r>

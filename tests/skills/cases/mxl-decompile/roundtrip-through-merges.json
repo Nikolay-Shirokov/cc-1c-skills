@@ -14,7 +14,8 @@
           {
             "cols": "2-4",
             "exceptRows": [
-              1
+              1,
+              "1-1"
             ]
           },
           {
@@ -39,8 +40,9 @@
         ],
         "verticalUnmerges": [
           {
-            "row": 1,
-            "cols": 5
+            "row": 2,
+            "cols": "6-7",
+            "columnSet": "таблица"
           }
         ],
         "horizontalUnmerges": [
@@ -91,13 +93,13 @@
                 "F"
               ],
               [
-                "4",
+                null,
                 "G",
-                "H",
-                "I",
-                "J",
-                "K",
-                "L"
+                null,
+                null,
+                null,
+                null,
+                "H"
               ]
             ]
           },
