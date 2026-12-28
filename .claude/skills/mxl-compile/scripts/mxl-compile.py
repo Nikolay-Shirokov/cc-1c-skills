@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-compile v1.65 — Compile 1C spreadsheet from JSON
+# mxl-compile v1.66 — Compile 1C spreadsheet from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import hashlib
@@ -2241,7 +2241,7 @@ def main():
     # Нужны для всего, что блоком не выражается: области не-Rows и пересекающиеся Rows.
     # Ось, которую не указали, означает «вся» — так же устроен ТабличныйДокумент.Область().
 
-    def to_area_range(spec, axis, where):
+    def to_area_range(spec, axis, where, allow_zero=False):
         """Диапазон — та же грамматика, что у columnWidths: число или "N-M". Список через
         запятую для области бессмыслен: область непрерывна, платформа разрывную не хранит."""
         if spec is None:
@@ -2262,7 +2262,8 @@ def main():
             print(f'namedAreas: invalid \'{axis}\' value "{s}": {where}', file=sys.stderr)
             sys.exit(1)
         # Платформа трактует 0 как 1 (см. описание Область()) — принимаем так же.
-        if frm < 1:
+        # Исключение — cols: 0 это roundtrip-sentinel beginColumn=-1 у Columns-области.
+        if frm < 1 and not (allow_zero and frm == 0):
             frm = 1
         if to < frm:
             print(f'namedAreas: \'{axis}\' range is reversed "{s}": {where}', file=sys.stderr)
@@ -2297,7 +2298,10 @@ def main():
             print(f'namedAreas: \'name\' is required: {where}', file=sys.stderr)
             sys.exit(1)
         rows = to_area_range(na.get('rows'), 'rows', where)
-        cols = to_area_range(na.get('cols'), 'cols', where)
+        cols = to_area_range(na.get('cols'), 'cols', where, allow_zero=True)
+        # 0 в cols сохраняем только у Columns-области (rows отсутствуют).
+        if rows and cols and cols[0] == 0:
+            cols = (1, cols[1])
         if not rows and not cols:
             addr = None
             for k in ('area', 'at', 'address'):
@@ -2338,6 +2342,8 @@ def main():
             'BeginCol': cols[0] - 1 if cols else -1,
             'EndCol': cols[1] - 1 if cols else -1,
             'ColumnSet': na_set,
+            'HasRows': rows is not None,
+            'HasCols': cols is not None,
         })
 
     # 7d-bis3. Сквозные объединения и анти-объединения.
@@ -2715,8 +2721,8 @@ def main():
             continue
         # Тип области выводится из указанных осей, как в ТабличныйДокумент.Область():
         # нет колонок → полоса строк, нет строк → полоса колонок, обе → прямоугольник.
-        has_rows = int(ni['BeginRow']) >= 0
-        has_cols = int(ni.get('BeginCol', -1)) >= 0
+        has_rows = bool(ni.get('HasRows', int(ni['BeginRow']) >= 0))
+        has_cols = bool(ni.get('HasCols', int(ni.get('BeginCol', -1)) >= 0))
         area_type = 'Rectangle' if (has_rows and has_cols) else ('Columns' if has_cols else 'Rows')
         lines.append('\t<namedItem xsi:type="NamedItemCells">')
         lines.append(f'\t\t<name>{esc_xml_text(str(ni["Name"]))}</name>')

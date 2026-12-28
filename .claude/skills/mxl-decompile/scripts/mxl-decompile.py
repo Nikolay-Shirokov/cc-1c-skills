@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-decompile v1.33 — Decompile 1C spreadsheet to JSON
+# mxl-decompile v1.34 — Decompile 1C spreadsheet to JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -1858,7 +1858,9 @@ def main():
             if a["BeginRow"] >= 0:
                 entry["rows"] = (f'{a["BeginRow"] + 1}-{a["EndRow"] + 1}'
                                  if a["EndRow"] > a["BeginRow"] else a["BeginRow"] + 1)
-            if a["BeginCol"] >= 0:
+            # У Columns-области платформа пишет beginColumn=-1 (начало от первой колонки);
+            # DSL 1-based даёт для неё 0 — компилятор возвращает этот sentinel как -1.
+            if a["BeginCol"] >= 0 or a["EndCol"] >= 0:
                 entry["cols"] = (f'{a["BeginCol"] + 1}-{a["EndCol"] + 1}'
                                  if a["EndCol"] > a["BeginCol"] else a["BeginCol"] + 1)
             # Привязку пишем, только когда она не выводится из накрытых строк.

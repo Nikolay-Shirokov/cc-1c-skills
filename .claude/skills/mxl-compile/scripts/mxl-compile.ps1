@@ -1,4 +1,4 @@
-﻿# mxl-compile v1.65 — Compile 1C spreadsheet from JSON
+﻿# mxl-compile v1.66 — Compile 1C spreadsheet from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -2362,7 +2362,7 @@ $totalRowCount = $globalRow
 # Диапазон — та же грамматика, что у columnWidths: число или "N-M". Список через запятую
 # для области бессмыслен: область непрерывна, платформа разрывную не хранит.
 function ConvertTo-AreaRange {
-	param($spec, [string]$axis, [string]$where)
+	param($spec, [string]$axis, [string]$where, [switch]$AllowZero)
 	if ($null -eq $spec) { return $null }
 	$s = ([string]$spec).Trim()
 	if ($s -eq '') { return $null }
@@ -2379,7 +2379,8 @@ function ConvertTo-AreaRange {
 		exit 1
 	}
 	# Платформа трактует 0 как 1 (см. описание Область()) — принимаем так же.
-	if ($from -lt 1) { $from = 1 }
+	# Исключение — cols: 0 это roundtrip-sentinel beginColumn=-1 у Columns-области.
+	if ($from -lt 1 -and -not ($AllowZero -and $from -eq 0)) { $from = 1 }
 	if ($to -lt $from) {
 		[Console]::Error.WriteLine("namedAreas: '$axis' range is reversed `"$s`": $where")
 		exit 1
@@ -2421,7 +2422,9 @@ if ($def.namedAreas) {
 			exit 1
 		}
 		$rows = ConvertTo-AreaRange $na.rows 'rows' $where
-		$cols = ConvertTo-AreaRange $na.cols 'cols' $where
+		$cols = ConvertTo-AreaRange $na.cols 'cols' $where -AllowZero
+		# 0 в cols сохраняем только у Columns-области (rows отсутствуют).
+		if ($rows -and $cols -and $cols.From -eq 0) { $cols = @{ From = 1; To = $cols.To } }
 		if (-not $rows -and -not $cols) {
 			$addr = $null
 			foreach ($k in 'area', 'at', 'address') {
@@ -2472,6 +2475,8 @@ if ($def.namedAreas) {
 			BeginCol  = if ($cols) { $cols.From - 1 } else { -1 }
 			EndCol    = if ($cols) { $cols.To - 1 } else { -1 }
 			ColumnSet = $naSet
+			HasRows   = [bool]$rows
+			HasCols   = [bool]$cols
 		}
 	}
 }
@@ -2931,8 +2936,8 @@ foreach ($ni in $sortedNamedItems) {
 	}
 	# Тип области выводится из указанных осей, как в ТабличныйДокумент.Область():
 	# нет колонок → полоса строк, нет строк → полоса колонок, обе → прямоугольник.
-	$hasRows = $ni.BeginRow -ge 0
-	$hasCols = $ni.BeginCol -ge 0
+	$hasRows = if ($ni.ContainsKey('HasRows')) { [bool]$ni.HasRows } else { $ni.BeginRow -ge 0 }
+	$hasCols = if ($ni.ContainsKey('HasCols')) { [bool]$ni.HasCols } else { $ni.BeginCol -ge 0 }
 	$type = if ($hasRows -and $hasCols) { 'Rectangle' } elseif ($hasCols) { 'Columns' } else { 'Rows' }
 	X "`t<namedItem xsi:type=`"NamedItemCells`">"
 	X "`t`t<name>$(Esc-XmlText $ni.Name)</name>"

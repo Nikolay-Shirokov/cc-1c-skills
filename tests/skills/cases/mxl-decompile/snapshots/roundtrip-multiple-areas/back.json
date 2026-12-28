@@ -1,0 +1,12 @@
+{
+  "columns": 4,
+  "defaultWidth": 30,
+  "fonts": { "default": { "face": "Arial", "size": 10, "bold": true } },
+  "styles": { "bordered": { "border": "Solid" }, "bordered-right": { "border": "Solid", "horizontalAlignment": "Right" }, "border-top-right": { "font": "default", "topBorder": "Solid", "horizontalAlignment": "Right" } },
+  "areas": [
+    { "name": "Заголовок", "rows": [{ "height": 20, "cells": ["{Заголовок}", ">", ">", ">"] }] },
+    { "name": "Строка", "rows": [{ "rowStyle": { "style": "bordered", "apply": "row" }, "cells": [{ "style": "bordered", "param": "Номер" }, { "style": "bordered", "param": "Товар" }, { "style": "bordered-right", "param": "Количество" }, { "style": "bordered-right", "param": "Сумма" }] }] },
+    { "name": "Итого", "rows": [[null, null, { "style": "border-top-right", "text": "Итого:" }, { "style": "border-top-right", "param": "Всего" }]] }
+  ],
+  "namedAreas": [{ "name": "ПолосаСНачала", "cols": "0-3" }]
+}
