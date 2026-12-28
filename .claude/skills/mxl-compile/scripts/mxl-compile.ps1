@@ -1,4 +1,4 @@
-﻿# mxl-compile v1.66 — Compile 1C spreadsheet from JSON
+﻿# mxl-compile v1.67 — Compile 1C spreadsheet from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -2379,8 +2379,9 @@ function ConvertTo-AreaRange {
 		exit 1
 	}
 	# Платформа трактует 0 как 1 (см. описание Область()) — принимаем так же.
-	# Исключение — cols: 0 это roundtrip-sentinel beginColumn=-1 у Columns-области.
-	if ($from -lt 1 -and -not ($AllowZero -and $from -eq 0)) { $from = 1 }
+	# Исключение — cols: 0-N (N >= 1) это roundtrip-sentinel beginColumn=-1 у
+	# Columns-области; одиночный 0 / 0-0 остаётся ошибкой обратного диапазона.
+	if ($from -lt 1 -and -not ($AllowZero -and $from -eq 0 -and $to -ge 1)) { $from = 1 }
 	if ($to -lt $from) {
 		[Console]::Error.WriteLine("namedAreas: '$axis' range is reversed `"$s`": $where")
 		exit 1

@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-compile v1.66 — Compile 1C spreadsheet from JSON
+# mxl-compile v1.67 — Compile 1C spreadsheet from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import hashlib
@@ -2262,8 +2262,9 @@ def main():
             print(f'namedAreas: invalid \'{axis}\' value "{s}": {where}', file=sys.stderr)
             sys.exit(1)
         # Платформа трактует 0 как 1 (см. описание Область()) — принимаем так же.
-        # Исключение — cols: 0 это roundtrip-sentinel beginColumn=-1 у Columns-области.
-        if frm < 1 and not (allow_zero and frm == 0):
+        # Исключение — cols: 0-N (N >= 1) это roundtrip-sentinel beginColumn=-1 у
+        # Columns-области; одиночный 0 / 0-0 остаётся ошибкой обратного диапазона.
+        if frm < 1 and not (allow_zero and frm == 0 and to >= 1):
             frm = 1
         if to < frm:
             print(f'namedAreas: \'{axis}\' range is reversed "{s}": {where}', file=sys.stderr)

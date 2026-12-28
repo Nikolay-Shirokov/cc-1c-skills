@@ -1,0 +1,10 @@
+{
+  "name": "Ошибка: одиночный 0 в cols namedAreas — обратный диапазон",
+  "input": {
+    "columns": 3,
+    "areas": [{ "rows": [["А", "Б", "В"]] }],
+    "namedAreas": [{ "name": "Ноль", "cols": "0" }]
+  },
+  "params": { "outputPath": "Template.xml" },
+  "expectError": "namedAreas: 'cols' range is reversed \"0\": namedAreas[1] \"Ноль\""
+}
