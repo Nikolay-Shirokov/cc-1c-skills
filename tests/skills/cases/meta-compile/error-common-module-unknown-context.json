@@ -1,0 +1,9 @@
+{
+  "name": "Опечатка в context общего модуля должна завершаться ошибкой",
+  "input": {
+    "type": "CommonModule",
+    "name": "Проба",
+    "context": "clientServer"
+  },
+  "expectError": "meta-compile: unknown CommonModule context 'clientServer'. Allowed values: server, serverCall, client, serverClient."
+}

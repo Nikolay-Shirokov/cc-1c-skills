@@ -1115,8 +1115,14 @@ ChildObjects и модулей.
 
 Шорткаты `context`:
 - `"server"` → Server=true, ServerCall=true
+- `"serverCall"` → Server=true, ServerCall=true
 - `"client"` → ClientManagedApplication=true
 - `"serverClient"` → Server=true, ClientManagedApplication=true
+
+Если `context` задан, допустимо только одно из этих значений (регистр не учитывается).
+Неизвестное значение останавливает компиляцию с перечислением допустимых вариантов.
+Для ручного сочетания флагов `server`, `serverCall`, `clientManagedApplication`,
+`clientOrdinaryApplication` и `externalConnection` не передавай `context`.
 
 Модуль: `Ext/Module.bsl` (пустой).
 
