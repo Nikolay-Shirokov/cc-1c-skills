@@ -3725,7 +3725,25 @@ def emit_common_module_properties(indent):
         X(f'{i}<Comment>{esc_xml_text(str(defn["comment"]))}</Comment>')
     else:
         X(f'{i}<Comment/>')
-    context = str(defn['context']) if defn.get('context') else ''
+    raw_context = defn.get('context')
+    if 'context' in defn and raw_context is not None:
+        context_aliases = {
+            'server': 'server',
+            'servercall': 'serverCall',
+            'client': 'client',
+            'serverclient': 'serverClient',
+        }
+        if not isinstance(raw_context, str) or raw_context.casefold() not in context_aliases:
+            allowed = 'server, serverCall, client, serverClient'
+            print(
+                f"meta-compile: unknown CommonModule context {raw_context!r}. "
+                f"Allowed values: {allowed}.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        context = context_aliases[raw_context.casefold()]
+    else:
+        context = ''
     global_val = 'true' if get_dsl_bool(defn, ['global'], False) else 'false'
     server = 'false'
     server_call = 'false'

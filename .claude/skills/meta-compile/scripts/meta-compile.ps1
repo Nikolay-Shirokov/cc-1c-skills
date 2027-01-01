@@ -3611,8 +3611,24 @@ function Emit-CommonModuleProperties {
 	Emit-MLText $i "Synonym" $synonym
 	if ($def.comment) { X "$i<Comment>$(Esc-XmlText $def.comment)</Comment>" } else { X "$i<Comment/>" }
 
-	# Context shortcuts
-	$context = if ($def.context) { "$($def.context)" } else { "" }
+	# Context shortcuts. An explicitly supplied value must be one of the documented aliases;
+	# otherwise PowerShell's default branch would silently treat a typo as manual flags.
+	$context = ""
+	if (($def.PSObject.Properties.Name -contains "context") -and $null -ne $def.context) {
+		$rawContext = $def.context
+		$allowedContexts = @("server", "serverCall", "client", "serverClient")
+		if ($rawContext -isnot [string]) {
+			$shownContext = ConvertTo-Json -InputObject $rawContext -Compress -Depth 20
+			Write-Error "meta-compile: unknown CommonModule context $shownContext. Allowed values: server, serverCall, client, serverClient."
+			exit 1
+		}
+		$canonicalContext = @($allowedContexts | Where-Object { $_ -ieq $rawContext })
+		if ($canonicalContext.Count -eq 0) {
+			Write-Error "meta-compile: unknown CommonModule context '$rawContext'. Allowed values: server, serverCall, client, serverClient."
+			exit 1
+		}
+		$context = $canonicalContext[0]
+	}
 
 	$global = if ((Get-DslBool $def @('global') $false)) { "true" } else { "false" }
 	$server = "false"; $serverCall = "false"; $clientManaged = "false"
