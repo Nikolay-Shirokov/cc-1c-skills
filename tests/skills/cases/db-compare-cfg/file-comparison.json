@@ -1,0 +1,50 @@
+{
+  "name": "сравнение CF-файлов: параметры команды и файл отчёта",
+  "preRun": [
+    {"writeFile": {"path": "old.cf", "content": "old configuration"}},
+    {"writeFile": {"path": "new.cf", "content": "new configuration"}}
+  ],
+  "args_extra": [
+    "-V8Path", "{fakePlatform}",
+    "-InfoBasePath", "{workDir}/ib",
+    "-FirstConfigurationType", "File",
+    "-FirstFile", "{workDir}/old.cf",
+    "-SecondConfigurationType", "File",
+    "-SecondFile", "{workDir}/new.cf",
+    "-MappingRule", "ByObjectIDs",
+    "-ReportType", "Full",
+    "-ReportFormat", "txt",
+    "-ReportFile", "{workDir}/compare.txt",
+    "-IncludeChangedObjects",
+    "-IncludeDeletedObjects",
+    "-IncludeAddedObjects",
+    "-Mode", "Objects"
+  ],
+  "fakePlatform": {
+    "log": "CompareCfg completed",
+    "report": "Changed: Catalog.Goods",
+    "exit": 0,
+    "echoArgs": true
+  },
+  "expect": {
+    "stdoutContains": [
+      "ARGS: DESIGNER",
+      "/CompareCfg",
+      "-FirstConfigurationType File",
+      "-SecondConfigurationType File",
+      "-MappingRule ByObjectIDs",
+      "-ReportType Full",
+      "-ReportFormat txt",
+      "-IncludeChangedObjects",
+      "-IncludeDeletedObjects",
+      "-IncludeAddedObjects",
+      "Configuration comparison completed successfully",
+      "Format: txt; mode: objects"
+    ],
+    "fileContains": {
+      "file": "compare.txt",
+      "text": ["Changed: Catalog.Goods"]
+    }
+  },
+  "noSnapshot": "проверяются параметры вызова и созданный отчёт"
+}
