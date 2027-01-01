@@ -1121,8 +1121,8 @@ ChildObjects и модулей.
 
 Если `context` задан, допустимо только одно из этих значений (регистр не учитывается).
 Неизвестное значение останавливает компиляцию с перечислением допустимых вариантов.
-Для ручного сочетания флагов `server`, `serverCall`, `clientManagedApplication`,
-`clientOrdinaryApplication` и `externalConnection` не передавай `context`.
+Для ручного сочетания флагов `global`, `server`, `serverCall`, `clientManagedApplication`,
+`clientOrdinaryApplication`, `externalConnection` и `privileged` не передавай `context`.
 
 Модуль: `Ext/Module.bsl` (пустой).
 

@@ -19,7 +19,8 @@
 Шорткаты `context`: `"server"` → Server+ServerCall; `"serverCall"` → Server+ServerCall;
 `"client"` → ClientManagedApplication; `"serverClient"` → Server+ClientManagedApplication.
 Если `context` задан, допускаются только эти четыре значения (без учёта регистра); неизвестное
-значение останавливает компиляцию. Чтобы задавать сочетание флагов вручную, не передавай `context`.
+значение останавливает компиляцию. Для ручного сочетания флагов `global`, `server`, `serverCall`, `clientManagedApplication`,
+`clientOrdinaryApplication`, `externalConnection` и `privileged` не передавай `context`.
 
 ```json
 { "type": "CommonModule", "name": "ОбменДаннымиСервер", "context": "server", "returnValuesReuse": "DuringRequest" }
