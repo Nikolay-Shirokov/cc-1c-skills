@@ -1,0 +1,20 @@
+{
+  "name": "ошибка: тип File требует параметр FirstFile",
+  "args_extra": [
+    "-V8Path", "{fakePlatform}",
+    "-InfoBasePath", "{workDir}/ib",
+    "-FirstConfigurationType", "File",
+    "-SecondConfigurationType", "MainConfiguration"
+  ],
+  "fakePlatform": {
+    "log": "",
+    "exit": 0,
+    "echoArgs": true
+  },
+  "expectError": true,
+  "expect": {
+    "stdoutContains": ["Error: -FirstFile is required when configuration type is File"],
+    "stdoutNotContains": ["ARGS: DESIGNER"]
+  },
+  "noSnapshot": "валидация выполняется до запуска Конфигуратора"
+}

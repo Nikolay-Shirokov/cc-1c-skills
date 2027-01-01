@@ -1,0 +1,13 @@
+{
+  "name": "версия расширения из хранилища использует repository расширения",
+  "cwd": "workDir",
+  "preRun": [
+    {"writeFile": {"path": "ib/1Cv8.1CD", "content": ""}},
+    {"writeFile": {"path": "extension.cf", "content": "configuration"}},
+    {"writeFile": {"path": ".v8-project.json", "content": {"v8path": "{fakePlatform}", "databases": [{"id": "dev", "name": "Development", "type": "file", "path": "{workDir}/ib", "extensions": [{"name": "MyExtension", "repository": {"path": "extension repo", "user": "extension-user", "password": "extension-password"}}]}]}}}
+  ],
+  "args_extra": ["-InfoBasePath", "{workDir}/ib", "-Extension", "MyExtension", "-FirstConfigurationType", "ExtensionConfigurationRepository", "-FirstVersion", "5", "-SecondConfigurationType", "File", "-SecondFile", "{workDir}/extension.cf", "-ReportFile", "{workDir}/extension-repository.txt"],
+  "fakePlatform": {"log": "CompareCfg completed", "report": "No differences", "exit": 0, "echoArgs": true},
+  "expect": {"stdoutContains": ["/ConfigurationRepositoryF", "-Extension MyExtension", "-FirstVersion 5", "extension-user", "extension-password", "Configuration comparison completed successfully"]},
+  "noSnapshot": "проверяется подключение к хранилищу расширения"
+}

@@ -1,0 +1,26 @@
+{
+  "name": "ошибка: Конфигуратор вернул 0, но не создал отчёт",
+  "preRun": [
+    {"writeFile": {"path": "input.cf", "content": "configuration"}}
+  ],
+  "args_extra": [
+    "-V8Path", "{fakePlatform}",
+    "-InfoBasePath", "{workDir}/ib",
+    "-FirstConfigurationType", "File",
+    "-FirstFile", "{workDir}/input.cf",
+    "-SecondConfigurationType", "MainConfiguration",
+    "-ReportFile", "{workDir}/missing-report.txt"
+  ],
+  "fakePlatform": {
+    "log": "CompareCfg completed",
+    "exit": 0,
+    "echoArgs": true
+  },
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "Error: Designer returned exit code 0 but did not create the comparison report"
+    ]
+  },
+  "noSnapshot": "проверяется обязательное наличие непустого файла отчёта"
+}
