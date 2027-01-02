@@ -1,0 +1,11 @@
+{
+  "name": "Атрибут DisplayImportance проверяется как перечисление",
+  "setup": "fixture:display-importance-bad",
+  "params": { "formPath": "DataProcessors/Bad/Forms/Форма" },
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "Table 'Строки': DisplayImportance has invalid value ' ' (allowed: Auto, VeryHigh, High, Usual, Low, VeryLow)"
+    ]
+  }
+}
