@@ -23,7 +23,7 @@
   ],
   "expect": {
     "stdoutContains": [
-      "ib\" /N\"***\" /C \"{\"\"a\"\": \"\"b c\"\"}\" /DisableStartupDialogs /VL ru\"x\""
+      "ib\" /N*** /C \"{\"\"a\"\": \"\"b c\"\"}\" /DisableStartupDialogs /VL ru\"x\""
     ],
     "stdoutNotContains": [
       "Иванов"

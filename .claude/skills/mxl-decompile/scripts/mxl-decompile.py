@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-decompile v1.32 — Decompile 1C spreadsheet to JSON
+# mxl-decompile v1.34 — Decompile 1C spreadsheet to JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -642,15 +642,41 @@ def main():
     col_width_map = default_set["Widths"] if default_set else OrderedDict()
 
     # --- 6. Extract merges ---
-
+    # Сквозные объединения (r=-1 — колонки на все строки, c=-1 — строки на все колонки)
+    # не привязаны к ячейке и хранятся отдельными записями документа. Обычные merge идут по
+    # ключу "строка,колонка", как раньше.
     merge_map = {}
+    normal_merges_raw = []
+    column_merges_raw = []
+    row_merges_raw = []
     for m_node in findall(root, "d:merge"):
         r = int_of(find(m_node, "d:r"))
         c = int_of(find(m_node, "d:c"))
         w = int_of(find(m_node, "d:w"))
-        h_node = find(m_node, "d:h")
-        h = int_of(h_node) if h_node is not None else 0
-        merge_map[f"{r},{c}"] = {"W": w, "H": h}
+        h = int_of(find(m_node, "d:h"))
+        cid = text_of(find(m_node, "d:columnsID")) or ""
+        if r == -1:
+            column_merges_raw.append({"C": c, "W": w, "H": h, "ColumnsId": cid})
+        elif c == -1:
+            row_merges_raw.append({"R": r, "H": h, "W": w, "ColumnsId": cid})
+        else:
+            merge_map[f"{r},{c}"] = {"W": w, "H": h}
+            normal_merges_raw.append({"R": r, "C": c, "H": h, "W": w, "ColumnsId": cid})
+
+    vertical_unmerges_raw = []
+    for u_node in findall(root, "d:verticalUnmerge"):
+        vertical_unmerges_raw.append({
+            "R": int_of(find(u_node, "d:r")), "C": int_of(find(u_node, "d:c")),
+            "H": int_of(find(u_node, "d:h")), "W": int_of(find(u_node, "d:w")),
+            "ColumnsId": text_of(find(u_node, "d:columnsID")) or "",
+        })
+    horizontal_unmerges_raw = []
+    for u_node in findall(root, "d:horizontalUnmerge"):
+        horizontal_unmerges_raw.append({
+            "R": int_of(find(u_node, "d:r")), "C": int_of(find(u_node, "d:c")),
+            "H": int_of(find(u_node, "d:h")), "W": int_of(find(u_node, "d:w")),
+            "ColumnsId": text_of(find(u_node, "d:columnsID")) or "",
+        })
 
     # --- 7. Extract named items ---
 
@@ -1540,6 +1566,115 @@ def main():
             f_out["strikeout"] = True
         fonts_out[name] = f_out
 
+    # --- 14a. Group global merges and anti-merges ---
+    # Сквозные объединения выводятся отдельными ключами; verticalUnmerge/horizontalUnmerge,
+    # относящиеся к ним, вкладываются в exceptRows/exceptCols. Вложенность — только
+    # представление: в XML запись unmerge от выбора объединения не зависит. Несовпавшие
+    # анти-объединения едут в служебные списки без потерь.
+    def axis_range_text(frm, to):
+        return f'{frm}-{to}' if to > frm else frm
+
+    def row_cid(r):
+        rd = row_data.get(r)
+        return (rd["ColumnsId"] or "") if rd else ""
+
+    # Обычный merge, у которого в строке нет ячейки-начала (в XML строка хранит только
+    # часть ячеек), к ячейке не привязать. Едем служебным ключом mergedRanges без потерь.
+    cell_positions = set()
+    for _r, _rd in row_data.items():
+        if _rd["Empty"]:
+            continue
+        for _cell in _rd["Cells"]:
+            cell_positions.add((_r, _cell["Col"]))
+    merged_ranges_out = []
+    for _m in normal_merges_raw:
+        if (_m["R"], _m["C"]) in cell_positions:
+            continue
+        entry = OrderedDict()
+        entry["rows"] = axis_range_text(_m["R"] + 1, _m["R"] + _m["H"] + 1)
+        entry["cols"] = axis_range_text(_m["C"] + 1, _m["C"] + _m["W"] + 1)
+        if _m["ColumnsId"]:
+            entry["columnSet"] = _m["ColumnsId"]
+        merged_ranges_out.append(entry)
+
+    def pick_merge_candidate(cands, raw_list, cid):
+        if not cands:
+            return -1
+        if len(cands) == 1:
+            return cands[0]
+        chosen = next((i for i in cands if (raw_list[i]["ColumnsId"] or "") == cid), None)
+        if chosen is None:
+            chosen = next((i for i in cands if not raw_list[i]["ColumnsId"]), None)
+        return chosen if chosen is not None else -1
+
+    column_candidates = {}
+    for _i, _cm in enumerate(column_merges_raw):
+        column_candidates.setdefault((_cm["C"], _cm["W"]), []).append(_i)
+    row_candidates = {}
+    for _i, _rm in enumerate(row_merges_raw):
+        row_candidates.setdefault((_rm["R"], _rm["H"]), []).append(_i)
+
+    column_merge_excepts = [[] for _ in column_merges_raw]
+    row_merge_excepts = [[] for _ in row_merges_raw]
+    vertical_unmerges_out = []
+    horizontal_unmerges_out = []
+
+    for u in vertical_unmerges_raw:
+        chosen = -1
+        if u["H"] == 0 and not u["ColumnsId"]:
+            cands = column_candidates.get((u["C"], u["W"]), [])
+            chosen = pick_merge_candidate(cands, column_merges_raw, row_cid(u["R"]))
+        if chosen >= 0:
+            column_merge_excepts[chosen].append(u["R"] + 1)
+        else:
+            entry = OrderedDict()
+            if u["H"] > 0:
+                entry["rows"] = axis_range_text(u["R"] + 1, u["R"] + u["H"] + 1)
+            else:
+                entry["row"] = u["R"] + 1
+            entry["cols"] = axis_range_text(u["C"] + 1, u["C"] + u["W"] + 1)
+            if u["ColumnsId"]:
+                entry["columnSet"] = u["ColumnsId"]
+            vertical_unmerges_out.append(entry)
+
+    for u in horizontal_unmerges_raw:
+        chosen = -1
+        if u["W"] == 0 and not u["ColumnsId"]:
+            cands = row_candidates.get((u["R"], u["H"]), [])
+            chosen = pick_merge_candidate(cands, row_merges_raw, row_cid(u["R"]))
+        if chosen >= 0:
+            row_merge_excepts[chosen].append(u["C"] + 1)
+        else:
+            entry = OrderedDict()
+            entry["rows"] = axis_range_text(u["R"] + 1, u["R"] + u["H"] + 1)
+            if u["W"] > 0:
+                entry["cols"] = axis_range_text(u["C"] + 1, u["C"] + u["W"] + 1)
+            else:
+                entry["col"] = u["C"] + 1
+            if u["ColumnsId"]:
+                entry["columnSet"] = u["ColumnsId"]
+            horizontal_unmerges_out.append(entry)
+
+    column_merges_out = []
+    for _i, _cm in enumerate(column_merges_raw):
+        entry = OrderedDict()
+        entry["cols"] = axis_range_text(_cm["C"] + 1, _cm["C"] + _cm["W"] + 1)
+        if column_merge_excepts[_i]:
+            entry["exceptRows"] = column_merge_excepts[_i]
+        if _cm["ColumnsId"]:
+            entry["columnSet"] = _cm["ColumnsId"]
+        column_merges_out.append(entry)
+
+    row_merges_out = []
+    for _i, _rm in enumerate(row_merges_raw):
+        entry = OrderedDict()
+        entry["rows"] = axis_range_text(_rm["R"] + 1, _rm["R"] + _rm["H"] + 1)
+        if row_merge_excepts[_i]:
+            entry["exceptCols"] = row_merge_excepts[_i]
+        if _rm["ColumnsId"]:
+            entry["columnSet"] = _rm["ColumnsId"]
+        row_merges_out.append(entry)
+
     # --- 15. Assemble result ---
 
     result = OrderedDict()
@@ -1701,6 +1836,17 @@ def main():
     if drawings_out:
         result["drawings"] = drawings_out
 
+    if column_merges_out:
+        result["columnMerges"] = column_merges_out
+    if row_merges_out:
+        result["rowMerges"] = row_merges_out
+    if merged_ranges_out:
+        result["mergedRanges"] = merged_ranges_out
+    if vertical_unmerges_out:
+        result["verticalUnmerges"] = vertical_unmerges_out
+    if horizontal_unmerges_out:
+        result["horizontalUnmerges"] = horizontal_unmerges_out
+
     result["areas"] = dsl_areas
 
     # Именованные области, не выразимые блоком, — координатами. Тип не пишем: он выводится
@@ -1712,7 +1858,9 @@ def main():
             if a["BeginRow"] >= 0:
                 entry["rows"] = (f'{a["BeginRow"] + 1}-{a["EndRow"] + 1}'
                                  if a["EndRow"] > a["BeginRow"] else a["BeginRow"] + 1)
-            if a["BeginCol"] >= 0:
+            # У Columns-области платформа пишет beginColumn=-1 (начало от первой колонки);
+            # DSL 1-based даёт для неё 0 — компилятор возвращает этот sentinel как -1.
+            if a["BeginCol"] >= 0 or a["EndCol"] >= 0:
                 entry["cols"] = (f'{a["BeginCol"] + 1}-{a["EndCol"] + 1}'
                                  if a["EndCol"] > a["BeginCol"] else a["BeginCol"] + 1)
             # Привязку пишем, только когда она не выводится из накрытых строк.
@@ -1741,7 +1889,8 @@ def main():
         print(json_str)
 
     print(f"     Areas: {len(named_areas)}, Rows: {len(row_data)}, Columns: {total_columns}", file=sys.stderr)
-    print(f"     Fonts: {len(font_defs)}, Styles: {len(style_defs)}, Merges: {len(merge_map)}", file=sys.stderr)
+    total_merges = len(merge_map) + len(column_merges_raw) + len(row_merges_raw)
+    print(f"     Fonts: {len(font_defs)}, Styles: {len(style_defs)}, Merges: {total_merges}", file=sys.stderr)
 
 
 if __name__ == "__main__":

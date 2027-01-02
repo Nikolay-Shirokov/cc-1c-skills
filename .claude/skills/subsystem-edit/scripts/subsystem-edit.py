@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# subsystem-edit v1.30 — Edit existing 1C subsystem XML (+тип Bot; cfe-diff/cfe-borrow: недостающие типы)
+# subsystem-edit v1.31 — Edit existing 1C subsystem XML (+тип Bot; cfe-diff/cfe-borrow: недостающие типы)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -736,14 +736,17 @@ def main():
     # --- Operations ---
     def do_add_content(items):
         nonlocal add_count
+        props_indent = get_child_indent(props_el)
         content_el = None
         for child in props_el:
             if isinstance(child.tag, str) and localname(child) == "Content":
                 content_el = child
                 break
+        # Content в XSD — последний в Properties; каркасы без него (заимствованные и старые) не запрещают правку
         if content_el is None:
-            print("No <Content> element found", file=sys.stderr)
-            sys.exit(1)
+            content_el = etree.Element(f"{{{MD_NS}}}Content")
+            insert_before_closing(props_el, content_el, props_indent)
+            info("Created <Content> element")
 
         # Сравнения состава и дочерних — без учёта регистра, как -in/-eq в PS.
         existing = set()
@@ -751,10 +754,12 @@ def main():
             if isinstance(child.tag, str) and localname(child) == "Item":
                 existing.add((child.text or "").strip().lower())
 
-        props_indent = get_child_indent(props_el)
         if len(content_el) == 0 and not (content_el.text and content_el.text.strip()):
             expand_self_closing(content_el, props_indent)
-        content_indent = get_child_indent(content_el)
+            # Дети — на уровень глубже самой <Content>, а не на её отступе
+            content_indent = props_indent + "\t"
+        else:
+            content_indent = get_child_indent(content_el)
 
         for raw_item in items:
             item = normalize_content_ref(raw_item)
@@ -777,9 +782,11 @@ def main():
             if isinstance(child.tag, str) and localname(child) == "Content":
                 content_el = child
                 break
+        # Нет <Content> — состав пуст; удалять нечего, но и падать незачем
         if content_el is None:
-            print("No <Content> element found", file=sys.stderr)
-            sys.exit(1)
+            for item in items:
+                warn(f"Content item not found: {item}")
+            return
 
         for item in items:
             found = False

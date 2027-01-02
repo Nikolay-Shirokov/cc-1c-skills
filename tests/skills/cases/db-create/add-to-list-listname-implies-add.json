@@ -1,0 +1,25 @@
+{
+  "name": "-ListName без -AddToList добавляет базу в список (/AddToList подразумевается)",
+  "osOnly": "win32",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "fake.cmd",
+        "content": "@echo off\r\necho ARGS: %*\r\nexit /b 1\r\n"
+      }
+    }
+  ],
+  "args_extra": [
+    "-V8Path",
+    "{workDir}/fake.cmd",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ListName",
+    "Новая база"
+  ],
+  "expect": {
+    "stdoutContains": "/AddToList \"Новая база\""
+  },
+  "expectError": true,
+  "noSnapshot": "проверяется командная строка, файлов на выходе нет"
+}

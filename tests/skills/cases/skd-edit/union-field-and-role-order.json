@@ -1,0 +1,28 @@
+{
+  "name": "add-field в DataSetUnion — field до item; set-field-role — дети роли в порядке XSD",
+  "preRun": [
+    {
+      "script": "skd-compile/scripts/skd-compile",
+      "input": {
+        "dataSets": [{
+          "name": "Объединение",
+          "items": [
+            { "name": "Н1", "query": "ВЫБРАТЬ 1 КАК Поле1", "fields": ["Поле1: decimal(10,0)"] },
+            { "name": "Н2", "query": "ВЫБРАТЬ 2 КАК Поле1", "fields": ["Поле1: decimal(10,0)"] }
+          ]
+        }],
+        "settingsVariants": [{ "name": "Основной", "settings": { "selection": ["Поле1"], "structure": "details" } }]
+      },
+      "args": { "-DefinitionFile": "{inputFile}", "-OutputPath": "{workDir}/Template.xml" }
+    },
+    {
+      "script": "skd-edit/scripts/skd-edit",
+      "args": { "-TemplatePath": "{workDir}/Template.xml", "-Operation": "add-field", "-Value": "Поле1: decimal(10,0) @required @balance @dimension" }
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml",
+    "operation": "set-field-role",
+    "value": "Поле1 @required @balance balanceGroupName=Группа balanceType=ClosingBalance parentDimension=Изм"
+  }
+}

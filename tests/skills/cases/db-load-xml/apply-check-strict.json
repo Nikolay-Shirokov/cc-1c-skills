@@ -20,7 +20,7 @@
   ],
   "expectError": true,
   "expect": {
-    "stdoutContains": "will not apply it"
+    "stdoutContains": "may not be applied"
   },
   "noSnapshot": "навык ничего не пишет в рабочий каталог — проверяется постусловие",
   "preRun": [

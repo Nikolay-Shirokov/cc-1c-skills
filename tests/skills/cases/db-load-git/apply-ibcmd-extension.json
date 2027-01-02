@@ -1,0 +1,62 @@
+{
+  "name": "ibcmd: -Extension с -UpdateDB передаёт --extension и в import, и в apply",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["config import", "--extension=Demo"], "log": "" },
+      { "require": ["config import"], "exit": 23 },
+      { "require": ["config apply", "--extension=Demo"], "log": "" },
+      { "require": ["config apply"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakeIbcmd}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-Source",
+    "Staged",
+    "-Extension",
+    "Demo",
+    "-UpdateDB",
+    "-NoApplyCheck"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "--extension=Demo",
+      "Extension 'Demo' updated successfully"
+    ]
+  },
+  "noSnapshot": "проверяется вызов платформы",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><ChildObjects><Catalog>Demo</Catalog></ChildObjects></Configuration></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/Catalogs/Demo.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Catalog><ChildObjects/></Catalog></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/Catalogs/Demo/Ext/ObjectModule.bsl",
+        "content": "Процедура А() КонецПроцедуры\n"
+      }
+    },
+    { "git": ["-C", "src", "init", "-q"] },
+    { "git": ["-C", "src", "add", "-A"] },
+    { "git": ["-C", "src", "commit", "-qm", "base"] },
+    {
+      "writeFile": {
+        "path": "src/Catalogs/Demo/Ext/ObjectModule.bsl",
+        "content": "Процедура А() КонецПроцедуры\nПроцедура Б() КонецПроцедуры\n"
+      }
+    },
+    { "git": ["-C", "src", "add", "-A"] }
+  ]
+}

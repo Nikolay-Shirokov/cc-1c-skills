@@ -1,4 +1,4 @@
-﻿# meta-remove v1.15 — Remove metadata object from 1C configuration dump
+﻿# meta-remove v1.16 — Remove metadata object from 1C configuration dump
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -254,7 +254,7 @@ if ($edsSource) {
 	$registryRoot = "ExternalDataSource"
 	$registryLabel = "ExternalDataSources/$edsSource.xml"
 	if (-not (Test-Path $registryXml)) {
-		Write-Host "[ERROR] Внешний источник '$edsSource' не найден: $registryLabel"
+		Write-Host "[ERROR] External data source '$edsSource' not found: $registryLabel"
 		exit 1
 	}
 } else {
@@ -319,6 +319,58 @@ function Save-XmlPreservingStyle {
 	[System.IO.File]::WriteAllText($path, $xmlText, $encBom)
 }
 
+# --- План: подсистемы (сбор без изменений) ---
+
+function Find-SubsystemHits {
+	param([string]$dir)
+
+	$hits = @()
+	$xmlFiles = @(Get-ChildItem $dir -Filter "*.xml" -File -ErrorAction SilentlyContinue)
+	foreach ($xmlFile in $xmlFiles) {
+		$ssDoc = New-Object System.Xml.XmlDocument
+		$ssDoc.PreserveWhitespace = $true
+		try { $ssDoc.Load($xmlFile.FullName) } catch { continue }
+
+		$ssNs = New-Object System.Xml.XmlNamespaceManager($ssDoc.NameTable)
+		$ssNs.AddNamespace("md", "http://v8.1c.ru/8.3/MDClasses")
+		$ssNs.AddNamespace("v8", "http://v8.1c.ru/8.1/data/core")
+
+		$ssNode = $ssDoc.DocumentElement.SelectSingleNode("md:Subsystem", $ssNs)
+		if (-not $ssNode) { continue }
+		$propsNode = $ssNode.SelectSingleNode("md:Properties", $ssNs)
+		if (-not $propsNode) { continue }
+		$contentNode = $propsNode.SelectSingleNode("md:Content", $ssNs)
+		if (-not $contentNode) { continue }
+		$ssNameNode = $propsNode.SelectSingleNode("md:Name", $ssNs)
+		$ssName = if ($ssNameNode) { $ssNameNode.InnerText } else { $xmlFile.BaseName }
+
+		$targetRef = "${objType}.${objName}"
+		$foundInFile = $false
+		foreach ($item in @($contentNode.ChildNodes)) {
+			if ($item.NodeType -ne 'Element') { continue }
+			if ($item.InnerText.Trim() -eq $targetRef) { $foundInFile = $true; break }
+		}
+		if ($foundInFile) {
+			$hits += @{ Path = $xmlFile.FullName; Rel = $xmlFile.FullName.Substring($ConfigDir.Length + 1); Name = $ssName }
+		}
+
+		$childDir = Join-Path $dir ($xmlFile.BaseName)
+		$childSubsystems = Join-Path $childDir "Subsystems"
+		if (Test-Path $childSubsystems -PathType Container) {
+			$hits += @(Find-SubsystemHits -dir $childSubsystems)
+		}
+	}
+	return $hits
+}
+
+function Get-ObjectFileRelPaths {
+	param([string]$dir)
+	if (-not (Test-Path -LiteralPath $dir)) { return @() }
+	return @(Get-ChildItem -LiteralPath $dir -Recurse -File | Sort-Object FullName | ForEach-Object {
+		$_.FullName.Substring($ConfigDir.Length + 1)
+	})
+}
+
 # --- 1. Find object files ---
 
 $typeDir = Join-Path $ConfigDir $typePlural
@@ -363,9 +415,6 @@ if (-not $hasXml -and -not $hasDir) {
 }
 
 # --- 2. Reference check ---
-
-Write-Host ""
-Write-Host "--- Reference check ---"
 
 # Build search patterns based on object type
 
@@ -455,6 +504,7 @@ if ($hasXml) { $excludeFile = $objXml }
 # можно починить однозначно — пустой слот легален, — поэтому -Force их чистит.
 $formSlotRe = [regex]("<([A-Za-z0-9_.]+)>(" + [regex]::Escape("${objType}.${objName}") + "\.Form\.[^<]+|" + [regex]::Escape("CommonForm.${objName}") + ")</")
 $formSlotFiles = @{}
+$formSlotTags = @{}
 
 # Search all XML and BSL files
 $references = @()
@@ -472,7 +522,7 @@ foreach ($filePath in [System.IO.Directory]::EnumerateFiles($ConfigDir, "*.*", [
 	if ($excludeDirs.Count -gt 0) {
 		$skip = $false
 		foreach ($ed in $excludeDirs) {
-			if ($filePath.StartsWith($ed)) { $skip = $true; break }
+			if ($filePath -eq $ed -or $filePath.StartsWith($ed.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { $skip = $true; break }
 		}
 		if ($skip) { continue }
 	}
@@ -490,7 +540,9 @@ foreach ($filePath in [System.IO.Directory]::EnumerateFiles($ConfigDir, "*.*", [
 		$slotMatches = $formSlotRe.Matches($content)
 		if ($slotMatches.Count -gt 0) {
 			$formSlotFiles[$filePath] = $relPath
+			if (-not $formSlotTags.ContainsKey($filePath)) { $formSlotTags[$filePath] = @() }
 			foreach ($m in $slotMatches) {
+				$formSlotTags[$filePath] += $m.Groups[1].Value
 				$references += @{ File = $relPath; Pattern = "<$($m.Groups[1].Value)>$($m.Groups[2].Value)"; FormSlot = $true }
 			}
 		}
@@ -517,31 +569,123 @@ foreach ($filePath in [System.IO.Directory]::EnumerateFiles($ConfigDir, "*.*", [
 	}
 }
 
+# --- План удаления (печатается до любых изменений) ---
+
+$objectFiles = if ($hasDir) { @(Get-ObjectFileRelPaths $objDir) } else { @() }
+$hasObjRegistration = $false
+$planRegDoc = New-Object System.Xml.XmlDocument
+$planRegDoc.PreserveWhitespace = $true
+try {
+	$planRegDoc.Load($registryXml)
+	$planRegNs = New-Object System.Xml.XmlNamespaceManager($planRegDoc.NameTable)
+	$planRegNs.AddNamespace("md", "http://v8.1c.ru/8.3/MDClasses")
+	$planChildren = $planRegDoc.DocumentElement.SelectSingleNode("md:$registryRoot/md:ChildObjects", $planRegNs)
+	if ($planChildren) {
+		foreach ($child in @($planChildren.ChildNodes)) {
+			if ($child.NodeType -eq 'Element' -and $child.LocalName -eq $objType -and $child.InnerText.Trim() -eq $objName) {
+				$hasObjRegistration = $true; break
+			}
+		}
+	}
+} catch { }
+
+$subsystemsDir = Join-Path $ConfigDir "Subsystems"
+$subsystemHits = @()
+if (Test-Path $subsystemsDir -PathType Container) {
+	$subsystemHits = @(Find-SubsystemHits -dir $subsystemsDir)
+}
+
+Write-Host ""
+Write-Host "--- Plan ---"
+if (-not $KeepFiles) {
+	if ($hasDir) {
+		Write-Host "Delete directory: $typePlural/$objName/ ($($objectFiles.Count) file(s))"
+		foreach ($relFile in $objectFiles) { Write-Host "  $relFile" }
+	}
+	if ($hasXml) { Write-Host "Delete file: $typePlural/$objName.xml" }
+	if (-not $hasDir -and -not $hasXml) { Write-Host "Delete files: none" }
+} else {
+	Write-Host "Keep files (-KeepFiles): $typePlural/$objName/ ($($objectFiles.Count) file(s)), $typePlural/$objName.xml"
+	foreach ($relFile in $objectFiles) { Write-Host "  $relFile" }
+}
+Write-Host "Modify ${registryLabel}:"
+if ($hasObjRegistration) {
+	Write-Host "  - remove <$objType>$objName</$objType> from ChildObjects"
+} else {
+	Write-Host "  - registration not found in ChildObjects"
+}
+if ($subsystemHits.Count -gt 0) {
+	Write-Host "Modify Subsystems:"
+	foreach ($hit in ($subsystemHits | Sort-Object { $_.Rel }, { $_.Name })) {
+		Write-Host "  - $($hit.Rel): remove from subsystem '$($hit.Name)'"
+	}
+}
+if ($formSlotFiles.Count -gt 0) {
+	Write-Host "Modify form slots (only with -Force):"
+	foreach ($slotPath in ($formSlotFiles.Keys | Sort-Object)) {
+		$tags = @($formSlotTags[$slotPath] | Sort-Object -Unique)
+		Write-Host "  - $($formSlotFiles[$slotPath]): $($tags -join ', ')"
+	}
+}
+
+# --- Ссылки и гейт ---
+
+Write-Host ""
+Write-Host "--- References ---"
+$clearableRefs = @($references | Where-Object { $_.FormSlot })
+$unresolvedRefs = @($references | Where-Object { -not $_.FormSlot })
+$clearableFiles = @($clearableRefs | ForEach-Object { $_.File } | Sort-Object -Unique)
+$unresolvedFiles = @($unresolvedRefs | ForEach-Object { $_.File } | Sort-Object -Unique)
 if ($references.Count -gt 0) {
 	Write-Host "[WARN]  Found $($references.Count) reference(s) to ${objType}.${objName}:"
-	Write-Host ""
-	$shown = 0
-	foreach ($ref in $references) {
-		Write-Host "        $($ref.File)"
-		Write-Host "          pattern: $($ref.Pattern)"
-		$shown++
-		if ($shown -ge 20) {
-			$remaining = $references.Count - $shown
-			if ($remaining -gt 0) {
-				Write-Host "        ... and $remaining more"
-			}
-			break
+	$groupedRefs = $references | Group-Object { "$($_.File)|$($_.Pattern)|$($_.FormSlot)" } | Sort-Object Name
+	foreach ($grp in $groupedRefs) {
+		$parts = $grp.Name.Split("|")
+		$cls = if ($parts[2] -eq "True") { "[clearable]" } else { "[unresolved]" }
+		$suffix = if ($grp.Count -gt 1) { " x$($grp.Count)" } else { "" }
+		if ($cls -eq "[clearable]") {
+			Write-Host "  $cls $($parts[0]) — $($parts[1])$suffix"
+		} else {
+			Write-Host "  $cls $($parts[0]) — pattern: $($parts[1])$suffix"
 		}
 	}
 	Write-Host ""
 
-	if (-not $Force) {
-		Write-Host "[ERROR] Cannot remove: object has $($references.Count) reference(s)."
-		Write-Host "        The user decides: fix the references, keep the object, or"
-		Write-Host "        re-run with -Force — form references are cleared."
+	if (-not $Force -and -not $DryRun) {
+		Write-Host "[BLOCKED] Removal stopped: $($references.Count) reference(s) found. No changes made."
+		if ($clearableRefs.Count -gt 0) {
+			Write-Host "-Force would clear $($clearableRefs.Count) form slot reference(s) in: $($clearableFiles -join ', ')"
+		}
+		if ($unresolvedRefs.Count -gt 0) {
+			Write-Host "-Force would NOT fix $($unresolvedRefs.Count) reference(s) (types/BSL/other); they would remain broken in: $($unresolvedFiles -join ', ')"
+		}
+		Write-Host "Rerun with -Force only after the user confirms this plan,"
+		Write-Host "or if the user already approved it in this task."
 		exit 1
-	} else {
-		Write-Host "[WARN]  -Force specified, proceeding despite references"
+	}
+	if ($Force -and -not $DryRun) {
+		Write-Host "[WARN]  -Force: proceeding despite $($references.Count) reference(s)"
+		if ($clearableRefs.Count -gt 0) {
+			Write-Host "        will clear $($clearableRefs.Count) form slot reference(s) in: $($clearableFiles -join ', ')"
+		}
+		if ($unresolvedRefs.Count -gt 0) {
+			Write-Host "        will NOT fix $($unresolvedRefs.Count) reference(s); they will remain broken in: $($unresolvedFiles -join ', ')"
+		}
+	} elseif ($DryRun) {
+		if ($Force) {
+			Write-Host "[DRY-RUN] With -Force: would proceed despite $($references.Count) reference(s)"
+			if ($clearableRefs.Count -gt 0) {
+				Write-Host "        would clear $($clearableRefs.Count) form slot reference(s) in: $($clearableFiles -join ', ')"
+			}
+			if ($unresolvedRefs.Count -gt 0) {
+				Write-Host "        would NOT fix $($unresolvedRefs.Count) reference(s); they would remain broken in: $($unresolvedFiles -join ', ')"
+			}
+		} else {
+			Write-Host "[DRY-RUN] Without -Force, removal would be blocked by $($references.Count) reference(s)."
+			if ($clearableRefs.Count -gt 0 -or $unresolvedRefs.Count -gt 0) {
+				Write-Host "[DRY-RUN] With -Force: clearable form slots would be cleared; unresolved references would remain broken."
+			}
+		}
 	}
 } else {
 	Write-Host "[OK]    No references found"
@@ -580,7 +724,11 @@ if (-not $cfgNode) {
 					}
 					$childObjects.RemoveChild($child) | Out-Null
 				}
-				Write-Host "[OK]    Removed <$objType>$objName</$objType> from ChildObjects"
+				if ($DryRun) {
+					Write-Host "[DRY]   Would remove <$objType>$objName</$objType> from ChildObjects"
+				} else {
+					Write-Host "[OK]    Removed <$objType>$objName</$objType> from ChildObjects"
+				}
 				$actions++
 				break
 			}
@@ -625,101 +773,53 @@ if (-not $cfgNode) {
 Write-Host ""
 Write-Host "--- Subsystems ---"
 
-$subsystemsDir = Join-Path $ConfigDir "Subsystems"
-$subsystemsFound = 0
 $subsystemsCleaned = 0
-
-function Remove-FromSubsystems {
-	param([string]$dir)
-
-	$xmlFiles = @(Get-ChildItem $dir -Filter "*.xml" -File -ErrorAction SilentlyContinue)
-	foreach ($xmlFile in $xmlFiles) {
+if (-not (Test-Path $subsystemsDir -PathType Container)) {
+	Write-Host "[OK]    No Subsystems directory"
+} elseif ($subsystemHits.Count -eq 0) {
+	Write-Host "[OK]    Not referenced in any subsystem"
+} else {
+	$targetRef = "${objType}.${objName}"
+	foreach ($hitGrp in ($subsystemHits | Group-Object { $_.Path } | Sort-Object Name)) {
+		$hitPath = $hitGrp.Name
+		$hitRel = ($hitGrp.Group | Select-Object -First 1).Rel
+		if ($DryRun) {
+			foreach ($hit in $hitGrp.Group) {
+				Write-Host "[DRY]   Would remove from subsystem '$($hit.Name)' in $hitRel"
+			}
+			$subsystemsCleaned += $hitGrp.Group.Count
+			continue
+		}
 		$ssDoc = New-Object System.Xml.XmlDocument
 		$ssDoc.PreserveWhitespace = $true
-		try { $ssDoc.Load($xmlFile.FullName) } catch { continue }
-
+		try { $ssDoc.Load($hitPath) } catch { continue }
 		$ssNs = New-Object System.Xml.XmlNamespaceManager($ssDoc.NameTable)
 		$ssNs.AddNamespace("md", "http://v8.1c.ru/8.3/MDClasses")
 		$ssNs.AddNamespace("v8", "http://v8.1c.ru/8.1/data/core")
-
 		$ssNode = $ssDoc.DocumentElement.SelectSingleNode("md:Subsystem", $ssNs)
 		if (-not $ssNode) { continue }
-
-		$propsNode = $ssNode.SelectSingleNode("md:Properties", $ssNs)
-		if (-not $propsNode) { continue }
-
-		$contentNode = $propsNode.SelectSingleNode("md:Content", $ssNs)
+		$contentNode = $ssNode.SelectSingleNode("md:Properties/md:Content", $ssNs)
 		if (-not $contentNode) { continue }
-
-		$ssNameNode = $propsNode.SelectSingleNode("md:Name", $ssNs)
-		$ssName = if ($ssNameNode) { $ssNameNode.InnerText } else { $xmlFile.BaseName }
-
-		# Content items are <v8:Value>Type.Name</v8:Value>
-		$targetRef = "${objType}.${objName}"
 		$modified = $false
-
 		foreach ($item in @($contentNode.ChildNodes)) {
 			if ($item.NodeType -ne 'Element') { continue }
-			$val = $item.InnerText.Trim()
-			# Content format: "Subsystem.X" or "Catalog.X" etc.
-			if ($val -eq $targetRef) {
-				$script:subsystemsFound++
-				if (-not $DryRun) {
-					$prev = $item.PreviousSibling
-					if ($prev -and $prev.NodeType -eq 'Whitespace') {
-						$contentNode.RemoveChild($prev) | Out-Null
-					}
-					$contentNode.RemoveChild($item) | Out-Null
-					$modified = $true
+			if ($item.InnerText.Trim() -eq $targetRef) {
+				$prev = $item.PreviousSibling
+				if ($prev -and $prev.NodeType -eq 'Whitespace') {
+					$contentNode.RemoveChild($prev) | Out-Null
 				}
-				Write-Host "[OK]    Removed from subsystem '$ssName'"
-				$script:subsystemsCleaned++
+				$contentNode.RemoveChild($item) | Out-Null
+				$modified = $true
+				$subsystemsCleaned++
+				foreach ($hit in $hitGrp.Group) {
+					Write-Host "[OK]    Removed from subsystem '$($hit.Name)' in $hitRel"
+				}
 			}
 		}
-
-		if ($modified -and -not $DryRun) {
-			$enc = New-Object System.Text.UTF8Encoding $true
-			# Через MemoryStream, а не прямо в файл: нужен шаг пост-обработки строки.
-			$settings = New-Object System.Xml.XmlWriterSettings
-			$settings.Encoding = $enc
-			$settings.Indent = $false
-			$settings.NewLineHandling = [System.Xml.NewLineHandling]::None
-			$memStream = New-Object System.IO.MemoryStream
-			$writer = [System.Xml.XmlWriter]::Create($memStream, $settings)
-			$ssDoc.Save($writer)
-			$writer.Flush(); $writer.Close()
-
-			$xmlText = [System.Text.Encoding]::UTF8.GetString($memStream.ToArray())
-			$memStream.Close()
-			if ($xmlText.Length -gt 0 -and $xmlText[0] -eq [char]0xFEFF) { $xmlText = $xmlText.Substring(1) }
-			$xmlText = $xmlText.Replace('encoding="utf-8"', 'encoding="UTF-8"')
-			# Пустой элемент: XmlWriter отдаёт `<a />`, Конфигуратор пишет `<a/>`. Внутри
-			# CDATA/комментария ` />` может быть содержимым (там `>` не экранируется),
-			# поэтому они идут первыми ветками альтернации и возвращаются как есть.
-			$xmlText = [regex]::Replace($xmlText, '(?s)<!\[CDATA\[.*?\]\]>|<!--.*?-->|(?<=\S) />', { param($m) if ($m.Value -eq ' />') { '/>' } else { $m.Value } })
-			# Целевой перевод строки: стиль файла-назначения — правка наследует его (#44/#46/#47),
-			# новый файл получает канон выгрузки CRLF. Зеркало _detect_xml_style в py-порту.
-			$targetEol = if ((Test-Path -LiteralPath $xmlFile.FullName) -and ([System.IO.File]::ReadAllText($xmlFile.FullName) -notmatch "`r`n")) { "`n" } else { "`r`n" }
-			$xmlText = ($xmlText -replace "`r`n", "`n") -replace "`n", $targetEol
-			[System.IO.File]::WriteAllText($xmlFile.FullName, $xmlText, $enc)
-		}
-
-		# Recurse into child subsystems
-		$childDir = Join-Path $dir ($xmlFile.BaseName)
-		$childSubsystems = Join-Path $childDir "Subsystems"
-		if (Test-Path $childSubsystems -PathType Container) {
-			Remove-FromSubsystems -dir $childSubsystems
+		if ($modified) {
+			Save-XmlPreservingStyle $ssDoc $hitPath
 		}
 	}
-}
-
-if (Test-Path $subsystemsDir -PathType Container) {
-	Remove-FromSubsystems -dir $subsystemsDir
-	if ($subsystemsCleaned -eq 0) {
-		Write-Host "[OK]    Not referenced in any subsystem"
-	}
-} else {
-	Write-Host "[OK]    No Subsystems directory"
 }
 
 # --- 4b. Clear form slots pointing at this object's forms ---
@@ -730,8 +830,10 @@ if ($formSlotFiles.Count -gt 0) {
 	Write-Host ""
 	Write-Host "--- Form slots ---"
 	foreach ($slotPath in ($formSlotFiles.Keys | Sort-Object)) {
+		$slotTags = @($formSlotTags[$slotPath] | Sort-Object -Unique)
 		if ($DryRun) {
-			Write-Host "[DRY-RUN] Would clear form slot(s) in $($formSlotFiles[$slotPath])"
+			$dryPrefix = if ($Force) { "[DRY]   Would clear form slot(s)" } else { "[DRY]   With -Force would clear form slot(s)" }
+			Write-Host "$dryPrefix in $($formSlotFiles[$slotPath]): $($slotTags -join ', ')"
 			continue
 		}
 		$slotDoc = New-Object System.Xml.XmlDocument
@@ -765,6 +867,15 @@ if ($formSlotFiles.Count -gt 0) {
 		if ($touched.Count -eq 0) { continue }
 		Save-XmlPreservingStyle $slotDoc $slotPath
 		Write-Host "[OK]    Cleared in $($formSlotFiles[$slotPath]): $(($touched | Sort-Object -Unique) -join ', ')"
+	}
+}
+
+if ($unresolvedRefs.Count -gt 0 -and $Force -and -not $DryRun) {
+	Write-Host ""
+	Write-Host "[WARN]  Unresolved reference(s) were NOT modified and remain broken:"
+	foreach ($grp in ($unresolvedRefs | Group-Object { "$($_.File)|$($_.Pattern)" } | Sort-Object Name)) {
+		$parts = $grp.Name.Split("|")
+		Write-Host "        $($parts[0]) — pattern: $($parts[1])"
 	}
 }
 

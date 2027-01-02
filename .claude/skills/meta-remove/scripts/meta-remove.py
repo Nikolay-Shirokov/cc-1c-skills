@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# meta-remove v1.15 — Remove metadata object from 1C configuration dump
+# meta-remove v1.16 — Remove metadata object from 1C configuration dump
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -368,6 +368,65 @@ def save_xml_bom(tree, path):
         f.write(xml_bytes)
 
 
+def find_subsystem_hits(config_dir, obj_type, obj_name):
+    """Collect subsystem XML files whose Content lists the object (no changes)."""
+    subsystems_dir = os.path.join(config_dir, "Subsystems")
+    hits = []
+
+    def walk(dir_path):
+        if not os.path.isdir(dir_path):
+            return
+        for fname in os.listdir(dir_path):
+            if not fname.lower().endswith(".xml"):
+                continue
+            xml_file = os.path.join(dir_path, fname)
+            if not os.path.isfile(xml_file):
+                continue
+            ss_parser = etree.XMLParser(remove_blank_text=False)
+            try:
+                ss_tree = etree.parse(xml_file, ss_parser)
+            except Exception:
+                continue
+            ss_root = ss_tree.getroot()
+            ss_node = None
+            for child in ss_root:
+                if isinstance(child.tag, str) and localname(child) == "Subsystem":
+                    ss_node = child
+                    break
+            if ss_node is None:
+                continue
+            props_node = ss_node.find(f"{{{MD_NS}}}Properties")
+            if props_node is None:
+                continue
+            content_node = props_node.find(f"{{{MD_NS}}}Content")
+            if content_node is None:
+                continue
+            ss_name_node = props_node.find(f"{{{MD_NS}}}Name")
+            ss_name = ss_name_node.text if ss_name_node is not None and ss_name_node.text else os.path.splitext(fname)[0]
+            target_ref = f"{obj_type}.{obj_name}"
+            found = any(isinstance(item.tag, str) and (item.text or "").strip() == target_ref
+                        for item in content_node)
+            if found:
+                hits.append({"Path": xml_file,
+                             "Rel": os.path.relpath(xml_file, config_dir),
+                             "Name": ss_name})
+            child_dir = os.path.join(dir_path, os.path.splitext(fname)[0], "Subsystems")
+            walk(child_dir)
+
+    walk(subsystems_dir)
+    return hits
+
+
+def get_object_file_rel_paths(config_dir, obj_dir):
+    if not os.path.isdir(obj_dir):
+        return []
+    result = []
+    for dirpath, _dirnames, filenames in os.walk(obj_dir):
+        for name in filenames:
+            result.append(os.path.relpath(os.path.join(dirpath, name), config_dir))
+    return sorted(result)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -423,7 +482,7 @@ def main():
         registry_root = "ExternalDataSource"
         registry_label = f"ExternalDataSources/{eds_source}.xml"
         if not os.path.isfile(registry_xml):
-            print(f"[ERROR] \u0412\u043d\u0435\u0448\u043d\u0438\u0439 \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a '{eds_source}' \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d: {registry_label}")
+            print(f"[ERROR] External data source '{eds_source}' not found: {registry_label}")
             sys.exit(1)
     else:
         registry_xml = config_xml
@@ -475,9 +534,6 @@ def main():
             print(f"[FOUND] {type_plural}/{obj_name}/ ({file_count} files)")
 
     # --- 2. Reference check ---
-    print()
-    print("--- Reference check ---")
-
     search_patterns = []
 
     # 1) XML type references
@@ -523,6 +579,7 @@ def main():
         r"<([A-Za-z0-9_.]+)>(" + re.escape(f"{obj_type}.{obj_name}") + r"\.Form\.[^<]+|"
         + re.escape(f"CommonForm.{obj_name}") + r")</")
     form_slot_files = {}
+    form_slot_tags = {}
 
     # Search all XML and BSL files
     references = []
@@ -569,9 +626,12 @@ def main():
                 slot_matches = list(form_slot_re.finditer(content))
                 if slot_matches:
                     form_slot_files[full_path] = rel_path
+                    form_slot_tags.setdefault(full_path, [])
                     for m in slot_matches:
+                        form_slot_tags[full_path].append(m.group(1))
                         references.append({"File": rel_path,
-                                           "Pattern": f"<{m.group(1)}>{m.group(2)}"})
+                                           "Pattern": f"<{m.group(1)}>{m.group(2)}",
+                                           "FormSlot": True})
 
             if is_auto_cleaned:
                 continue
@@ -591,28 +651,101 @@ def main():
             if ext == ".xml" and not matched and type_name_ref in content_no_slots:
                 references.append({"File": rel_path, "Pattern": type_name_ref})
 
+    # --- Plan (printed before any changes) ---
+    object_files = get_object_file_rel_paths(config_dir, obj_dir) if has_dir else []
+    has_obj_registration = False
+    try:
+        plan_tree = etree.parse(registry_xml, etree.XMLParser(remove_blank_text=False))
+        plan_children = plan_tree.getroot().find(
+            f"{{{MD_NS}}}{registry_root}/{{{MD_NS}}}ChildObjects")
+        if plan_children is not None:
+            for child in plan_children:
+                if (isinstance(child.tag, str) and localname(child) == obj_type
+                        and (child.text or "").strip() == obj_name):
+                    has_obj_registration = True
+                    break
+    except Exception:
+        pass
+
+    subsystem_hits = find_subsystem_hits(config_dir, obj_type, obj_name)
+
+    print()
+    print("--- Plan ---")
+    if not args.KeepFiles:
+        if has_dir:
+            print(f"Delete directory: {type_plural}/{obj_name}/ ({len(object_files)} file(s))")
+            for rel_file in object_files:
+                print(f"  {rel_file}")
+        if has_xml:
+            print(f"Delete file: {type_plural}/{obj_name}.xml")
+        if not has_dir and not has_xml:
+            print("Delete files: none")
+    else:
+        print(f"Keep files (-KeepFiles): {type_plural}/{obj_name}/ ({len(object_files)} file(s)), {type_plural}/{obj_name}.xml")
+        for rel_file in object_files:
+            print(f"  {rel_file}")
+    print(f"Modify {registry_label}:")
+    if has_obj_registration:
+        print(f"  - remove <{obj_type}>{obj_name}</{obj_type}> from ChildObjects")
+    else:
+        print("  - registration not found in ChildObjects")
+    if subsystem_hits:
+        print("Modify Subsystems:")
+        for hit in sorted(subsystem_hits, key=lambda h: (h["Rel"], h["Name"])):
+            print(f"  - {hit['Rel']}: remove from subsystem '{hit['Name']}'")
+    if form_slot_files:
+        print("Modify form slots (only with -Force):")
+        for slot_path in sorted(form_slot_files):
+            tags = sorted(set(form_slot_tags.get(slot_path, [])))
+            print(f"  - {form_slot_files[slot_path]}: {', '.join(tags)}")
+
+    # --- References and gate ---
+    print()
+    print("--- References ---")
+    clearable_refs = [r for r in references if r.get("FormSlot")]
+    unresolved_refs = [r for r in references if not r.get("FormSlot")]
+    clearable_files = sorted({r["File"] for r in clearable_refs})
+    unresolved_files = sorted({r["File"] for r in unresolved_refs})
     if references:
         print(f"[WARN]  Found {len(references)} reference(s) to {obj_type}.{obj_name}:")
-        print()
-        shown = 0
-        for ref in references:
-            print(f"        {ref['File']}")
-            print(f"          pattern: {ref['Pattern']}")
-            shown += 1
-            if shown >= 20:
-                remaining = len(references) - shown
-                if remaining > 0:
-                    print(f"        ... and {remaining} more")
-                break
+        groups = {}
+        for r in references:
+            key = (r["File"], r["Pattern"], bool(r.get("FormSlot")))
+            groups[key] = groups.get(key, 0) + 1
+        for (file_rel, pattern, is_slot) in sorted(groups):
+            suffix = f" x{groups[(file_rel, pattern, is_slot)]}" if groups[(file_rel, pattern, is_slot)] > 1 else ""
+            if is_slot:
+                print(f"  [clearable] {file_rel} — {pattern}{suffix}")
+            else:
+                print(f"  [unresolved] {file_rel} — pattern: {pattern}{suffix}")
         print()
 
-        if not args.Force:
-            print(f"[ERROR] Cannot remove: object has {len(references)} reference(s).")
-            print("        The user decides: fix the references, keep the object, or")
-            print("        re-run with -Force — form references are cleared.")
+        if not args.Force and not args.DryRun:
+            print(f"[BLOCKED] Removal stopped: {len(references)} reference(s) found. No changes made.")
+            if clearable_refs:
+                print(f"-Force would clear {len(clearable_refs)} form slot reference(s) in: {', '.join(clearable_files)}")
+            if unresolved_refs:
+                print(f"-Force would NOT fix {len(unresolved_refs)} reference(s) (types/BSL/other); they would remain broken in: {', '.join(unresolved_files)}")
+            print("Rerun with -Force only after the user confirms this plan,")
+            print("or if the user already approved it in this task.")
             sys.exit(1)
-        else:
-            print("[WARN]  -Force specified, proceeding despite references")
+        if args.Force and not args.DryRun:
+            print(f"[WARN]  -Force: proceeding despite {len(references)} reference(s)")
+            if clearable_refs:
+                print(f"        will clear {len(clearable_refs)} form slot reference(s) in: {', '.join(clearable_files)}")
+            if unresolved_refs:
+                print(f"        will NOT fix {len(unresolved_refs)} reference(s); they will remain broken in: {', '.join(unresolved_files)}")
+        elif args.DryRun:
+            if args.Force:
+                print(f"[DRY-RUN] With -Force: would proceed despite {len(references)} reference(s)")
+                if clearable_refs:
+                    print(f"        would clear {len(clearable_refs)} form slot reference(s) in: {', '.join(clearable_files)}")
+                if unresolved_refs:
+                    print(f"        would NOT fix {len(unresolved_refs)} reference(s); they would remain broken in: {', '.join(unresolved_files)}")
+            else:
+                print(f"[DRY-RUN] Without -Force, removal would be blocked by {len(references)} reference(s).")
+                if clearable_refs or unresolved_refs:
+                    print("[DRY-RUN] With -Force: clearable form slots would be cleared; unresolved references would remain broken.")
     else:
         print("[OK]    No references found")
 
@@ -641,7 +774,10 @@ def main():
                         # Общий помощник — зеркало DOM-поведения PS. Прежняя ветка теряла
                         # отступ следующего элемента, если удалялся ПЕРВЫЙ ребёнок.
                         remove_node_with_indent(child)
-                    print(f"[OK]    Removed <{obj_type}>{obj_name}</{obj_type}> from ChildObjects")
+                    if args.DryRun:
+                        print(f"[DRY]   Would remove <{obj_type}>{obj_name}</{obj_type}> from ChildObjects")
+                    else:
+                        print(f"[OK]    Removed <{obj_type}>{obj_name}</{obj_type}> from ChildObjects")
                     actions += 1
                     break
             if not found:
@@ -657,28 +793,29 @@ def main():
     print("--- Subsystems ---")
 
     subsystems_dir = os.path.join(config_dir, "Subsystems")
-    subsystems_found = 0
     subsystems_cleaned = 0
-
-    def remove_from_subsystems(dir_path):
-        nonlocal subsystems_found, subsystems_cleaned
-
-        if not os.path.isdir(dir_path):
-            return
-
-        for fname in os.listdir(dir_path):
-            if not fname.lower().endswith(".xml"):
+    if not os.path.isdir(subsystems_dir):
+        print("[OK]    No Subsystems directory")
+    elif not subsystem_hits:
+        print("[OK]    Not referenced in any subsystem")
+    else:
+        target_ref = f"{obj_type}.{obj_name}"
+        hit_groups = {}
+        for hit in subsystem_hits:
+            hit_groups.setdefault(hit["Path"], []).append(hit)
+        for hit_path in sorted(hit_groups):
+            group = hit_groups[hit_path]
+            hit_rel = group[0]["Rel"]
+            if args.DryRun:
+                for hit in group:
+                    print(f"[DRY]   Would remove from subsystem '{hit['Name']}' in {hit_rel}")
+                subsystems_cleaned += len(group)
                 continue
-            xml_file = os.path.join(dir_path, fname)
-            if not os.path.isfile(xml_file):
-                continue
-
             ss_parser = etree.XMLParser(remove_blank_text=False)
             try:
-                ss_tree = etree.parse(xml_file, ss_parser)
+                ss_tree = etree.parse(hit_path, ss_parser)
             except Exception:
                 continue
-
             ss_root = ss_tree.getroot()
             ss_node = None
             for child in ss_root:
@@ -687,48 +824,21 @@ def main():
                     break
             if ss_node is None:
                 continue
-
-            props_node = ss_node.find(f"{{{MD_NS}}}Properties")
-            if props_node is None:
-                continue
-
-            content_node = props_node.find(f"{{{MD_NS}}}Content")
+            content_node = ss_node.find(f"{{{MD_NS}}}Properties/{{{MD_NS}}}Content")
             if content_node is None:
                 continue
-
-            ss_name_node = props_node.find(f"{{{MD_NS}}}Name")
-            ss_name = ss_name_node.text if ss_name_node is not None and ss_name_node.text else os.path.splitext(fname)[0]
-
-            target_ref = f"{obj_type}.{obj_name}"
             modified = False
-
             for item in list(content_node):
                 if not isinstance(item.tag, str):
                     continue
-                val = (item.text or "").strip()
-                if val == target_ref:
-                    subsystems_found += 1
-                    if not args.DryRun:
-                        content_node.remove(item)
-                        modified = True
-                    print(f"[OK]    Removed from subsystem '{ss_name}'")
+                if (item.text or "").strip() == target_ref:
+                    content_node.remove(item)
+                    modified = True
                     subsystems_cleaned += 1
-
-            if modified and not args.DryRun:
-                save_xml_bom(ss_tree, xml_file)
-
-            # Recurse into child subsystems
-            base_name = os.path.splitext(fname)[0]
-            child_dir = os.path.join(dir_path, base_name, "Subsystems")
-            if os.path.isdir(child_dir):
-                remove_from_subsystems(child_dir)
-
-    if os.path.isdir(subsystems_dir):
-        remove_from_subsystems(subsystems_dir)
-        if subsystems_cleaned == 0:
-            print("[OK]    Not referenced in any subsystem")
-    else:
-        print("[OK]    No Subsystems directory")
+                    for hit in group:
+                        print(f"[OK]    Removed from subsystem '{hit['Name']}' in {hit_rel}")
+            if modified:
+                save_xml_bom(ss_tree, hit_path)
 
     # --- 4b. Clear form slots pointing at this object's forms ---
 
@@ -740,8 +850,10 @@ def main():
         slot_prefix = f"{obj_type}.{obj_name}.Form."
         common_form_ref = f"CommonForm.{obj_name}"
         for slot_path in sorted(form_slot_files):
+            slot_tags = sorted(set(form_slot_tags.get(slot_path, [])))
             if args.DryRun:
-                print(f"[DRY-RUN] Would clear form slot(s) in {form_slot_files[slot_path]}")
+                dry_prefix = "[DRY]   Would clear form slot(s)" if args.Force else "[DRY]   With -Force would clear form slot(s)"
+                print(f"{dry_prefix} in {form_slot_files[slot_path]}: {', '.join(slot_tags)}")
                 continue
             slot_parser = etree.XMLParser(remove_blank_text=False)
             slot_tree = etree.parse(slot_path, slot_parser)
@@ -776,6 +888,16 @@ def main():
                 continue
             save_xml_bom(slot_tree, slot_path)
             print(f"[OK]    Cleared in {form_slot_files[slot_path]}: {', '.join(sorted(set(touched)))}")
+
+    if unresolved_refs and args.Force and not args.DryRun:
+        print()
+        print("[WARN]  Unresolved reference(s) were NOT modified and remain broken:")
+        groups = {}
+        for r in unresolved_refs:
+            key = (r["File"], r["Pattern"])
+            groups[key] = groups.get(key, 0) + 1
+        for (file_rel, pattern) in sorted(groups):
+            print(f"        {file_rel} — pattern: {pattern}")
 
     # --- 5. Delete object files ---
     print()

@@ -42,12 +42,14 @@
               ]}
             ]
           }
-        ]
+        ],
+        "namedAreas": [{ "name": "ПолосаСНачала", "cols": "0-3" }]
       },
       "args": { "-JsonPath": "{inputFile}", "-OutputPath": "Template.xml" },
       "cwd": "{workDir}"
     }
   ],
   "params": { "templatePath": "Template.xml" },
-  "expect": { "stdoutContains": "areas" }
+  "args_extra": ["-OutputPath", "{workDir}/back.json"],
+  "expect": { "files": ["back.json"], "stdoutContains": "[OK] Decompiled:" }
 }

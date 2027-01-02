@@ -49,12 +49,17 @@ Use `/web-publish` first if the database is not published.
 ## Who logs in
 
 By default the session runs as the publication's user — pass nothing. To work as another infobase
-user, or when the publication has no user and 1C asks to log in, add `--user=` (and `--password=` unless
-it is empty) to `start` or `run`. The given user wins over the one in the publication.
+user, or when the publication has no user and 1C asks to log in, set `WEB_TEST_USER` (and
+`WEB_TEST_PASSWORD` unless it is empty) for `start` or `run`. The given user wins over the one in
+the publication. Explicit `--user=` / `--password=` still work and win per field; `--web` ignores
+the env pair.
 
 ```bash
-node $RUN start <url> "--user=Иванов И.И." --password=secret
+WEB_TEST_USER="Иванов И.И." WEB_TEST_PASSWORD=secret node $RUN start <url>
 ```
+
+A password may be a `secret://provider/ref` reference: pass it as is — the skill resolves it; any
+other string is the password.
 
 Take the password from the `.v8-project.json` entry with that `user`; no entry — ask the user.
 
@@ -71,7 +76,7 @@ The bound covers the script, not the 1C startup: `--timeout=<ms>`, `--timeout-mi
 
 ### Slides-only video (no 1C)
 
-`node $RUN play <slides.mjs> --out=<file.mp4>` — a narrated video from a module of slide specs, no 1C connection; `node $RUN preview <slides.mjs>` — a PNG per step first. See [slides.md](slides.md).
+`node $RUN play <slides.mjs> --out=<file.mp4>` — a narrated video from a module of slide specs, no 1C connection; `node $RUN preview <slides.mjs>` — a PNG per step first; `node $RUN deck <slides.mjs> --out=<file.html>` — a live HTML presentation with manual steps. See [slides.md](slides.md).
 
 ### Other web pages
 
@@ -83,7 +88,7 @@ An adjacent web system next to 1C in one video, or a video of a web product with
 # 1. Start session in the background — `start` stays running as the server, so don't wait on
 #    its stdout. Poll `status` instead: it exits 0 only once the session is loaded and live.
 node $RUN start <url>            # run_in_background=true
-until node $RUN status >/dev/null 2>&1; do sleep 2; done   # exit 0 = ready
+for i in {1..60}; do node $RUN status >/dev/null 2>&1 && break; sleep 2; done   # exit 0 = ready
 
 # 2. Execute scripts against running session
 cat <<'SCRIPT' | node $RUN exec -
@@ -94,8 +99,9 @@ SCRIPT
 # 2b. Execute without video recording (for debugging/testing)
 cat script.js | node $RUN exec - --no-record
 
-# 2c. Override exec HTTP timeout (default 30 min). Use for long scripts
-#     such as multi-block recordings + addNarration.
+# 2c. Timeout for one exec call (default 30 min). Use for long scripts
+#     such as multi-block recordings + addNarration. On timeout the script keeps
+#     running and the session stays busy until it ends.
 cat script.js | node $RUN exec - --timeout-min=120
 cat script.js | node $RUN exec - --timeout=7200000
 WEB_TEST_EXEC_TIMEOUT_MS=7200000 node $RUN exec script.js
@@ -107,7 +113,48 @@ node $RUN shot result.png
 node $RUN stop
 ```
 
-`start` runs an HTTP server in background. Use `exec`/`shot`/`stop` from other shells.
+`start` is a **background tool call** (it stays running as the server), not a line in a shell
+script. Use `exec`/`shot`/`stop` from other shells.
+
+### Parallel sessions
+
+A single task can keep using the name-less session: `start`/`exec`/`stop` work as before (session
+`default`). For parallel tasks, give each a name and pass the same `--session=<name>` to every
+command. Names are short ASCII tokens: letters, digits, `.`, `_`, `-` (max 64).
+
+`start` is a **background tool call**, not a line in a shell script: it stays running as the server.
+Run it with `run_in_background=true` and do not wait for its stdout:
+
+```bash
+node $RUN start <url> --session=orders      # run_in_background=true
+```
+
+Then, in separate shell calls, wait for readiness, execute the script, take a shot and stop:
+
+```bash
+for i in {1..60}; do node $RUN status --session=orders >/dev/null 2>&1 && break; sleep 2; done
+cat <<'SCRIPT' | node $RUN exec - --session=orders
+console.log(await getFormState());
+SCRIPT
+node $RUN shot result.png --session=orders
+node $RUN stop --session=orders
+```
+
+Run these calls in the skill shell where `$RUN` is set; do not save the block as a standalone
+script. A file form (`exec script.js --session=orders`) takes the script path, not the session;
+`exec -` reads the script from stdin. `sessions` lists live ones:
+
+```bash
+node $RUN sessions                          # live sessions: session, url, cwd
+```
+
+Pass the same `--session` to `status`/`exec`/`shot`/`stop`; without it the command means `default`,
+which may be another task's session. `start` fails if the name is already live — choose another.
+Stop only a session you started. `run` and `test` take no `--session`.
+
+Use a name unique to this task. If `start` exits, read its output instead of polling.
+
+Clipboard writes are serialized across sessions on this machine; parallel field fills are safe.
 
 ### Writing exec scripts
 
@@ -642,8 +689,10 @@ await page.keyboard.press('F8');  // example: create new item in focused referen
 
 On error (auto-screenshot taken):
 ```json
-{ "ok": false, "error": "Element not found", "output": "...", "screenshot": "error-shot.png", "elapsed": 1.5 }
+{ "ok": false, "error": "Element not found", "output": "...", "screenshot": "<project>/.web-test-state/error-shots/error-default-1-script.png", "elapsed": 1.5 }
 ```
+
+The `screenshot` field carries the path; use it.
 
 On `run` timeout:
 ```json
@@ -662,7 +711,7 @@ On `run` timeout:
 - **Headed mode** — 1C requires visible browser, no headless
 - **Startup time** — 1C loads 30-60s on initial connect (built into `start`)
 - **Fuzzy matching** — all name lookups: exact > startsWith > includes
-- **Clipboard paste** — all text fields filled via Ctrl+V (triggers 1C events properly). The OS clipboard is automatically saved before each action and restored after, so a local user's clipboard survives a test run. Opt out with `--no-preserve-clipboard` (any command), `WEB_TEST_PRESERVE_CLIPBOARD=0` env, or `preserveClipboard: false` in `webtest.config.mjs`
+- **Clipboard paste** — all text fields filled via Ctrl+V (triggers 1C events properly). The OS clipboard is automatically saved before each action and restored after, so a local user's clipboard survives a test run. Opt out with `--no-preserve-clipboard` (any command), `WEB_TEST_PRESERVE_CLIPBOARD=0` env, or `preserveClipboard: false` in `webtest.config.mjs`. Pastes are serialized across parallel sessions.
 - **Cyrillic in bash** — use `cat <<'SCRIPT' | node $RUN exec -` to avoid escaping issues
 - **Non-breaking spaces** — 1C uses `\u00a0` instead of regular spaces. All matching is normalized internally
 - **Section panel display** — `navigateSection()` works with any panel position (side, top) but requires "Picture and text" or "Text" display mode. Icon-only mode is not supported — API cannot read section names from icons alone

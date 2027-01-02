@@ -158,6 +158,8 @@ Shorthand: `"Имя1, Имя2, Имя3"`. Частичный список — у
 
 Shorthand: `"Поле оператор значение @флаги"`. Флаги: `@off` (use=false), `@user` (userSettingID=auto), `@quickAccess`, `@normal`, `@inaccessible`.
 
+Полный дубль в том же фильтре варианта (поле, оператор, значение, флаги; отсутствие `viewMode` = `Normal`; подписи и `userSettingID` не сравниваются) — предупреждение и пропуск, повторный запуск безопасен. Изменить существующий отбор — `modify-filter`.
+
 ```
 "Номенклатура = _ @off @user"
 "Дата >= 2024-01-01T00:00:00"
@@ -337,8 +339,8 @@ Shorthand: `"<dataPath> [@флаги] [kv=значение]"`. **Полност�
 "Период @period"                                                        # роль периода
 ```
 
-Флаги: `@balance`, `@dimension`, `@account`, `@period`, `@required`, `@autoOrder`, `@ignoreNullValues`.
-KV: `balanceGroupName`, `balanceType` (OpeningBalance/ClosingBalance), `parentDimension`, `accountTypeExpression`, `orderType` (Asc/Desc), `expression`, `periodNumber`, `periodType`.
+Флаги: `@balance`, `@dimension`, `@account`, `@period`, `@required`, `@ignoreNullValues`.
+KV: `balanceGroupName`, `balanceType` (OpeningBalance/ClosingBalance), `parentDimension`, `accountTypeExpression`, `periodNumber`, `periodType`.
 
 Поддерживает пакетный режим (`;;`).
 

@@ -1,10 +1,21 @@
 {
-  "name": "-Check по объекту, которого нет в расширении: [NOT BORROWED], exit 1",
+  "name": "-Check по объекту, которого нет в расширении, и по собственному объекту: [NOT BORROWED], exit 1",
   "setup": "fixture:adopted-modes",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Тест_Свой",
+        "attributes": ["Реквизит: String(10)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}/cfe" }
+    }
+  ],
   "params": {
     "extensionPath": "cfe"
   },
-  "object": "Catalog.Нет ;; Catalog.Items",
+  "object": "Catalog.Нет ;; Catalog.Items ;; Catalog.Тест_Свой",
   "args_extra": [
     "-Check"
   ],
@@ -13,7 +24,14 @@
   "expect": {
     "stdoutContains": [
       "[NOT BORROWED] Catalog.Нет",
-      "[UP-TO-DATE] Catalog.Items"
+      "[UP-TO-DATE] Catalog.Items",
+      "[NOT BORROWED] Catalog.Тест_Свой"
+    ],
+    "fileContains": [
+      {
+        "file": "cfe/Configuration.xml",
+        "text": "<Catalog>Тест_Свой</Catalog>"
+      }
     ]
   }
 }

@@ -1,0 +1,22 @@
+{
+  "name": "Обзор пакета тоже режется по строкам с NEXT PAGE",
+  "caseFiles": ["common.xsd", "uses-common.xsd"],
+  "preRun": [
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/common.xsd", "-OutputDir": "{workDir}" } },
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/uses-common.xsd", "-OutputDir": "{workDir}" } }
+  ],
+  "params": { "packagePath": ".", "outFile": "paging-overview.txt" },
+  "args_extra": ["-Package", "common", "-Limit", "3"],
+  "expect": {
+    "fileContains": {
+      "file": "paging-overview.txt",
+      "text": [
+        "[TRUNCATED] Showing lines 1-3 of 9 (6 more).",
+        "NEXT PAGE (lines 4-6): /xdto-info",
+        "-Package common",
+        "-Limit 3 -Offset 3"
+      ]
+    }
+  },
+  "noSnapshot": "навык только читает — проверяется вывод в файле"
+}

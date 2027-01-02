@@ -1,0 +1,9 @@
+{
+  "name": "mxl-validate: пустой документ платформы (rowsItem empty=true, без height) — OK",
+  "setup": "fixture:empty-document",
+  "params": { "templatePath": "Template.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout",
+  "expect": {
+    "stdoutContains": ["=== Validation OK: Template."]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "columns": 7,
+  "defaultWidth": 10,
+  "fonts": {},
+  "styles": {},
+  "columnSets": { "01f06d2d-2103-3169-8cc8-32872f100129": { "columns": 7 } },
+  "columnMerges": [{ "cols": "2-4", "exceptRows": [1] }, { "cols": "6-7", "columnSet": "01f06d2d-2103-3169-8cc8-32872f100129" }],
+  "rowMerges": [{ "rows": "3-4", "exceptCols": [2, 7] }],
+  "mergedRanges": [{ "rows": 2, "cols": "5-6" }],
+  "verticalUnmerges": [{ "row": 2, "cols": "6-7", "columnSet": "01f06d2d-2103-3169-8cc8-32872f100129" }],
+  "horizontalUnmerges": [{ "rows": "1-2", "col": 7 }],
+  "areas": [
+    { "name": "Шапка", "rows": [["№", "Цена", "Кол-во", "Сумма", "Ед.", "Код", "Вид"]] },
+    { "name": "Строка", "rows": [["1", "Наименование", null, null, null, "Код", ""]] },
+    { "name": "Сквозная", "rows": [["3", "A", "B", "C", "D", "E", "F"], [null, "G", null, null, null, null, "H"]] },
+    { "name": "Хвост", "columnSet": "01f06d2d-2103-3169-8cc8-32872f100129", "rows": [["1", "2", "3", "4", "5", "6"]] }
+  ]
+}

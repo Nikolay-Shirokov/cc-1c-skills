@@ -1,4 +1,4 @@
-﻿# mxl-decompile v1.32 — Decompile 1C spreadsheet to JSON
+﻿# mxl-decompile v1.34 — Decompile 1C spreadsheet to JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -514,15 +514,57 @@ $totalColumns = if ($defaultSet) { $defaultSet.Size } else { 0 }
 $colWidthMap = if ($defaultSet) { $defaultSet.Widths } else { [ordered]@{} }
 
 # --- 6. Extract merges ---
+# Сквозные объединения (r=-1 — колонки на все строки, c=-1 — строки на все колонки)
+# не привязаны к ячейке и хранятся отдельными записями документа. Обычные merge идут по
+# ключу "строка,колонка", как раньше.
+function Read-OptionalInt {
+	param($node)
+	if ($node -and $node.InnerText -ne '') { return [int]$node.InnerText }
+	return 0
+}
 
 $mergeMap = @{}
+$normalMergesRaw = @()
+$columnMergesRaw = @()
+$rowMergesRaw = @()
 foreach ($mNode in $root.SelectNodes("d:merge", $ns)) {
-	$r = [int]$mNode.SelectSingleNode("d:r", $ns).InnerText
-	$c = [int]$mNode.SelectSingleNode("d:c", $ns).InnerText
-	$w = [int]$mNode.SelectSingleNode("d:w", $ns).InnerText
-	$hNode = $mNode.SelectSingleNode("d:h", $ns)
-	$h = if ($hNode) { [int]$hNode.InnerText } else { 0 }
-	$mergeMap["$r,$c"] = @{ W = $w; H = $h }
+	$r = Read-OptionalInt ($mNode.SelectSingleNode("d:r", $ns))
+	$c = Read-OptionalInt ($mNode.SelectSingleNode("d:c", $ns))
+	$w = Read-OptionalInt ($mNode.SelectSingleNode("d:w", $ns))
+	$h = Read-OptionalInt ($mNode.SelectSingleNode("d:h", $ns))
+	$cidNode = $mNode.SelectSingleNode("d:columnsID", $ns)
+	$cid = if ($cidNode) { $cidNode.InnerText } else { '' }
+	if ($r -eq -1) {
+		$columnMergesRaw += @{ C = $c; W = $w; H = $h; ColumnsId = $cid }
+	} elseif ($c -eq -1) {
+		$rowMergesRaw += @{ R = $r; H = $h; W = $w; ColumnsId = $cid }
+	} else {
+		$mergeMap["$r,$c"] = @{ W = $w; H = $h }
+		$normalMergesRaw += @{ R = $r; C = $c; H = $h; W = $w; ColumnsId = $cid }
+	}
+}
+
+$verticalUnmergesRaw = @()
+foreach ($uNode in $root.SelectNodes("d:verticalUnmerge", $ns)) {
+	$cidNode = $uNode.SelectSingleNode("d:columnsID", $ns)
+	$verticalUnmergesRaw += @{
+		R = Read-OptionalInt ($uNode.SelectSingleNode("d:r", $ns))
+		C = Read-OptionalInt ($uNode.SelectSingleNode("d:c", $ns))
+		H = Read-OptionalInt ($uNode.SelectSingleNode("d:h", $ns))
+		W = Read-OptionalInt ($uNode.SelectSingleNode("d:w", $ns))
+		ColumnsId = $(if ($cidNode) { $cidNode.InnerText } else { '' })
+	}
+}
+$horizontalUnmergesRaw = @()
+foreach ($uNode in $root.SelectNodes("d:horizontalUnmerge", $ns)) {
+	$cidNode = $uNode.SelectSingleNode("d:columnsID", $ns)
+	$horizontalUnmergesRaw += @{
+		R = Read-OptionalInt ($uNode.SelectSingleNode("d:r", $ns))
+		C = Read-OptionalInt ($uNode.SelectSingleNode("d:c", $ns))
+		H = Read-OptionalInt ($uNode.SelectSingleNode("d:h", $ns))
+		W = Read-OptionalInt ($uNode.SelectSingleNode("d:w", $ns))
+		ColumnsId = $(if ($cidNode) { $cidNode.InnerText } else { '' })
+	}
 }
 
 # --- 7. Extract named items ---
@@ -1557,6 +1599,156 @@ if ($colWidthMap.Count -gt 0) {
 	}
 }
 
+# --- 13a. Group global merges and anti-merges ---
+# Сквозные объединения выводятся отдельными ключами; verticalUnmerge/horizontalUnmerge,
+# относящиеся к ним, вкладываются в exceptRows/exceptCols. Вложенность — только
+# представление: в XML запись unmerge от выбора объединения не зависит. Несовпавшие
+# анти-объединения едут в служебные списки без потерь.
+function ConvertTo-AxisRangeText {
+	param([int]$From, [int]$To)
+	if ($To -gt $From) { return "$From-$To" }
+	return $From
+}
+
+function Get-RowColumnsIdForMerge {
+	param([int]$R)
+	if ($rowData.ContainsKey($R) -and $rowData[$R].ColumnsId) { return $rowData[$R].ColumnsId }
+	return ''
+}
+
+function Find-MergeCandidateIndex {
+	param($Cands, $RawList, [string]$Cid)
+	if ($null -eq $Cands) { return -1 }
+	$candList = @($Cands)
+	if ($candList.Count -eq 0) { return -1 }
+	if ($candList.Count -eq 1) { return [int]$candList[0] }
+	foreach ($i in $candList) {
+		if ("$($RawList[$i].ColumnsId)" -ceq $Cid) { return [int]$i }
+	}
+	foreach ($i in $candList) {
+		if (-not $RawList[$i].ColumnsId) { return [int]$i }
+	}
+	return -1
+}
+
+$columnCands = @{}
+for ($i = 0; $i -lt $columnMergesRaw.Count; $i++) {
+	$key = "$($columnMergesRaw[$i].C),$($columnMergesRaw[$i].W)"
+	$list = @()
+	if ($columnCands.ContainsKey($key)) { $list = @($columnCands[$key]) }
+	$list += $i
+	$columnCands[$key] = $list
+}
+$rowCands = @{}
+for ($i = 0; $i -lt $rowMergesRaw.Count; $i++) {
+	$key = "$($rowMergesRaw[$i].R),$($rowMergesRaw[$i].H)"
+	$list = @()
+	if ($rowCands.ContainsKey($key)) { $list = @($rowCands[$key]) }
+	$list += $i
+	$rowCands[$key] = $list
+}
+
+$columnMergeExcepts = @{}
+$rowMergeExcepts = @{}
+$verticalUnmergesOut = @()
+$horizontalUnmergesOut = @()
+
+foreach ($u in $verticalUnmergesRaw) {
+	$chosen = -1
+	if ($u.H -eq 0 -and -not $u.ColumnsId) {
+		$key = "$($u.C),$($u.W)"
+		if ($columnCands.ContainsKey($key)) {
+			$chosen = Find-MergeCandidateIndex $columnCands[$key] $columnMergesRaw (Get-RowColumnsIdForMerge $u.R)
+		}
+	}
+	if ($chosen -ge 0) {
+		if ($columnMergeExcepts.ContainsKey($chosen)) {
+			$columnMergeExcepts[$chosen] = @($columnMergeExcepts[$chosen]) + ($u.R + 1)
+		} else {
+			$columnMergeExcepts[$chosen] = @(($u.R + 1))
+		}
+	} else {
+		$entry = [ordered]@{}
+		if ($u.H -gt 0) {
+			$entry["rows"] = ConvertTo-AxisRangeText ($u.R + 1) ($u.R + $u.H + 1)
+		} else {
+			$entry["row"] = $u.R + 1
+		}
+		$entry["cols"] = ConvertTo-AxisRangeText ($u.C + 1) ($u.C + $u.W + 1)
+		if ($u.ColumnsId) { $entry["columnSet"] = $u.ColumnsId }
+		$verticalUnmergesOut += $entry
+	}
+}
+
+foreach ($u in $horizontalUnmergesRaw) {
+	$chosen = -1
+	if ($u.W -eq 0 -and -not $u.ColumnsId) {
+		$key = "$($u.R),$($u.H)"
+		if ($rowCands.ContainsKey($key)) {
+			$chosen = Find-MergeCandidateIndex $rowCands[$key] $rowMergesRaw (Get-RowColumnsIdForMerge $u.R)
+		}
+	}
+	if ($chosen -ge 0) {
+		if ($rowMergeExcepts.ContainsKey($chosen)) {
+			$rowMergeExcepts[$chosen] = @($rowMergeExcepts[$chosen]) + ($u.C + 1)
+		} else {
+			$rowMergeExcepts[$chosen] = @(($u.C + 1))
+		}
+	} else {
+		$entry = [ordered]@{}
+		$entry["rows"] = ConvertTo-AxisRangeText ($u.R + 1) ($u.R + $u.H + 1)
+		if ($u.W -gt 0) {
+			$entry["cols"] = ConvertTo-AxisRangeText ($u.C + 1) ($u.C + $u.W + 1)
+		} else {
+			$entry["col"] = $u.C + 1
+		}
+		if ($u.ColumnsId) { $entry["columnSet"] = $u.ColumnsId }
+		$horizontalUnmergesOut += $entry
+	}
+}
+
+$columnMergesOut = @()
+for ($i = 0; $i -lt $columnMergesRaw.Count; $i++) {
+	$cm = $columnMergesRaw[$i]
+	$entry = [ordered]@{}
+	$entry["cols"] = ConvertTo-AxisRangeText ($cm.C + 1) ($cm.C + $cm.W + 1)
+	if ($columnMergeExcepts.ContainsKey($i) -and @($columnMergeExcepts[$i]).Count -gt 0) {
+		$entry["exceptRows"] = [array]$columnMergeExcepts[$i]
+	}
+	if ($cm.ColumnsId) { $entry["columnSet"] = $cm.ColumnsId }
+	$columnMergesOut += $entry
+}
+
+$rowMergesOut = @()
+for ($i = 0; $i -lt $rowMergesRaw.Count; $i++) {
+	$rm = $rowMergesRaw[$i]
+	$entry = [ordered]@{}
+	$entry["rows"] = ConvertTo-AxisRangeText ($rm.R + 1) ($rm.R + $rm.H + 1)
+	if ($rowMergeExcepts.ContainsKey($i) -and @($rowMergeExcepts[$i]).Count -gt 0) {
+		$entry["exceptCols"] = [array]$rowMergeExcepts[$i]
+	}
+	if ($rm.ColumnsId) { $entry["columnSet"] = $rm.ColumnsId }
+	$rowMergesOut += $entry
+}
+
+# Обычный merge, у которого в строке нет ячейки-начала (в XML строка хранит только
+# часть ячеек), к ячейке не привязать. Едем служебным ключом mergedRanges без потерь.
+$cellPositions = @{}
+foreach ($rk in $rowData.Keys) {
+	$rd = $rowData[$rk]
+	if ($rd.Empty) { continue }
+	foreach ($c in $rd.Cells) { $cellPositions["$rk,$($c.Col)"] = $true }
+}
+$mergedRangesOut = @()
+foreach ($m in $normalMergesRaw) {
+	if ($cellPositions.ContainsKey("$($m.R),$($m.C)")) { continue }
+	$entry = [ordered]@{}
+	$entry["rows"] = ConvertTo-AxisRangeText ($m.R + 1) ($m.R + $m.H + 1)
+	$entry["cols"] = ConvertTo-AxisRangeText ($m.C + 1) ($m.C + $m.W + 1)
+	if ($m.ColumnsId) { $entry["columnSet"] = $m.ColumnsId }
+	$mergedRangesOut += $entry
+}
+
 # --- 14. Build fonts output ---
 
 $fontsOut = [ordered]@{}
@@ -1727,6 +1919,12 @@ foreach ($item in $drawingsOut) {
 if ($picturesOut.Count -gt 0) { $result["pictures"] = $picturesOut }
 if ($drawingsOrdered.Count -gt 0) { $result["drawings"] = [array]$drawingsOrdered }
 
+if ($columnMergesOut.Count -gt 0) { $result["columnMerges"] = [array]$columnMergesOut }
+if ($rowMergesOut.Count -gt 0) { $result["rowMerges"] = [array]$rowMergesOut }
+if ($mergedRangesOut.Count -gt 0) { $result["mergedRanges"] = [array]$mergedRangesOut }
+if ($verticalUnmergesOut.Count -gt 0) { $result["verticalUnmerges"] = [array]$verticalUnmergesOut }
+if ($horizontalUnmergesOut.Count -gt 0) { $result["horizontalUnmerges"] = [array]$horizontalUnmergesOut }
+
 $result["areas"] = [array]$dslAreas
 
 # Именованные области, не выразимые блоком, — координатами. Тип не пишем: он выводится
@@ -1738,7 +1936,9 @@ if ($overlayAreas.Count -gt 0) {
 		if ($a.BeginRow -ge 0) {
 			$entry["rows"] = if ($a.EndRow -gt $a.BeginRow) { "$($a.BeginRow + 1)-$($a.EndRow + 1)" } else { $a.BeginRow + 1 }
 		}
-		if ($a.BeginCol -ge 0) {
+		# У Columns-области платформа пишет beginColumn=-1 (начало от первой колонки);
+		# DSL 1-based даёт для неё 0 — компилятор возвращает этот sentinel как -1.
+		if ($a.BeginCol -ge 0 -or $a.EndCol -ge 0) {
 			$entry["cols"] = if ($a.EndCol -gt $a.BeginCol) { "$($a.BeginCol + 1)-$($a.EndCol + 1)" } else { $a.BeginCol + 1 }
 		}
 		# Привязку пишем, только когда она не выводится из накрытых строк.
@@ -1782,4 +1982,5 @@ if ($OutputPath) {
 }
 
 Write-Host "     Areas: $($namedAreas.Count), Rows: $($rowData.Count), Columns: $totalColumns" -ForegroundColor DarkGray
-Write-Host "     Fonts: $($fontDefs.Count), Styles: $($styleDefs.Count), Merges: $($mergeMap.Count)" -ForegroundColor DarkGray
+$totalMerges = $mergeMap.Count + $columnMergesRaw.Count + $rowMergesRaw.Count
+Write-Host "     Fonts: $($fontDefs.Count), Styles: $($styleDefs.Count), Merges: $totalMerges" -ForegroundColor DarkGray

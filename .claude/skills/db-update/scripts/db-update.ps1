@@ -1,4 +1,4 @@
-﻿# db-update v1.31 — Update 1C database configuration
+﻿# db-update v1.37 — Update 1C database configuration
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -173,6 +173,519 @@ function Find-ProjectDatabase {
     return $null
 }
 
+# --- secret:// password references -----------------------------------------
+# A password may be a reference resolved by the skill itself; only `env` and providers from the
+# user's trusted config are resolved. Every other string is a literal password. The value never
+# reaches stdout/stderr or an error message.
+$script:SecretPrefix = 'secret://'
+$script:SecretConfigEnv = 'CC_1C_SKILLS_SECRETS_CONFIG'
+$script:SecretConfigVersion = 1
+$script:SecretDefaultTimeoutMs = 10000
+$script:SecretMaxStdoutBytes = 1048576
+$script:SecretMaxTimeoutMs = 300000
+$script:SecretProviderRegex = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+
+function Test-SecretReference {
+    param([AllowNull()][object]$Value)
+    return ($Value -is [string]) -and $Value.StartsWith($script:SecretPrefix, [StringComparison]::Ordinal)
+}
+
+function Get-SecretDisplayRef {
+    param([string]$Ref)
+    $s = ($Ref -replace '\s+', ' ').Trim()
+    if ($s.Length -gt 200) { return $s.Substring(0, 197) + '...' }
+    return $s
+}
+
+function ConvertFrom-SecretReference {
+    param([string]$Value)
+    if (-not (Test-SecretReference $Value)) { return $null }
+    $rest = $Value.Substring($script:SecretPrefix.Length)
+    $i = $rest.IndexOf('/')
+    if ($i -le 0) { return $null }
+    $provider = $rest.Substring(0, $i)
+    $ref = $rest.Substring($i + 1)
+    if ($ref -eq '' -or $provider -notmatch $script:SecretProviderRegex) { return $null }
+    return @{ Provider = $provider; Ref = $ref }
+}
+
+function Get-SecretEnvValue {
+    param([string]$Name)
+    try {
+        $v = [Environment]::GetEnvironmentVariable($Name)
+        if ($null -eq $v) { return @{ Exists = $false; Value = $null } }
+        return @{ Exists = $true; Value = $v }
+    } catch {
+        return @{ Exists = $false; Value = $null }
+    }
+}
+
+function Test-SecretAbsolutePath {
+    param([string]$Path)
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    if ($Path -match '^[A-Za-z]:[\\/]') { return $true }
+    if ($Path.StartsWith('\\') -or $Path.StartsWith('/')) { return $true }
+    return $false
+}
+
+function Get-SecretConfigPath {
+    $override = Get-SecretEnvValue $script:SecretConfigEnv
+    if ($override.Exists) {
+        if (-not (Test-SecretAbsolutePath $override.Value)) {
+            throw "$($script:SecretConfigEnv) must be an absolute path"
+        }
+        return @{ Path = $override.Value; Explicit = $true }
+    }
+    $onWindows = ([System.Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
+    if ($onWindows) {
+        $base = [Environment]::GetFolderPath('ApplicationData')
+        if (-not $base) {
+            $homeDir = [Environment]::GetFolderPath('UserProfile')
+            if (-not $homeDir) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
+            $base = Join-Path $homeDir 'AppData\Roaming'
+        }
+    } else {
+        $base = $env:XDG_CONFIG_HOME
+        if (-not $base -or -not (Test-SecretAbsolutePath $base)) {
+            $homeDir = $env:HOME
+            if (-not $homeDir) { throw "cannot determine the user config directory; set $($script:SecretConfigEnv)" }
+            $base = Join-Path $homeDir '.config'
+        }
+    }
+    return @{ Path = (Join-Path (Join-Path $base 'cc-1c-skills') 'secrets.json'); Explicit = $false }
+}
+
+function Join-Win32CommandLine {
+    # Port of CPython's subprocess.list2cmdline: the only correct way to turn an argv array into
+    # a Windows command line (ProcessStartInfo.ArgumentList does not exist on .NET Framework).
+    param([string[]]$Parts)
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($arg in $Parts) {
+        if ($sb.Length -gt 0) { [void]$sb.Append(' ') }
+        $a = if ($null -eq $arg) { '' } else { [string]$arg }
+        $needQuote = ($a -eq '') -or ($a -match '[ \t]')
+        if ($needQuote) { [void]$sb.Append('"') }
+        $bs = 0
+        foreach ($ch in $a.ToCharArray()) {
+            if ($ch -eq '\') { $bs++; continue }
+            if ($ch -eq '"') {
+                if ($bs -gt 0) { [void]$sb.Append(('\' * ($bs * 2 + 1))) } else { [void]$sb.Append('\') }
+                [void]$sb.Append('"')
+                $bs = 0
+                continue
+            }
+            if ($bs -gt 0) { [void]$sb.Append(('\' * $bs)); $bs = 0 }
+            [void]$sb.Append($ch)
+        }
+        if ($bs -gt 0) {
+            if ($needQuote) { [void]$sb.Append(('\' * ($bs * 2))) } else { [void]$sb.Append(('\' * $bs)) }
+        }
+        if ($needQuote) { [void]$sb.Append('"') }
+    }
+    return $sb.ToString()
+}
+
+function Initialize-SecretProcess {
+    # Process.Start would hand the provider every inheritable handle we hold (the caller's
+    # stdout among them); a lingering grandchild could keep it open after we exit. This type
+    # passes only the three stdio handles, like the platform launcher above. Compiled once.
+    if ($null -ne $script:secretProcessReady) { return $script:secretProcessReady }
+    $script:secretProcessReady = $false
+    try {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+    using System;
+    using System.ComponentModel;
+    using System.Diagnostics;
+    using System.IO;
+    using System.Runtime.InteropServices;
+    using System.Text;
+    using System.Threading;
+    using Microsoft.Win32.SafeHandles;
+
+    public static class SecretProviderProcess {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct STARTUPINFO {
+            public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2;
+            public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct STARTUPINFOEX { public STARTUPINFO StartupInfo; public IntPtr lpAttributeList; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public bool bInheritHandle; }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CreatePipe(out IntPtr read, out IntPtr write, ref SECURITY_ATTRIBUTES sa, int size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetHandleInformation(IntPtr h, int mask, int flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, IntPtr attr, IntPtr value, IntPtr size, IntPtr prev, IntPtr retSize);
+        [DllImport("kernel32.dll")]
+        static extern void DeleteProcThreadAttributeList(IntPtr list);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool CreateProcess(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, int flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern int WaitForSingleObject(IntPtr h, int ms);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetExitCodeProcess(IntPtr h, out int code);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateFile(string name, uint access, uint share, ref SECURITY_ATTRIBUTES sa, uint creation, uint flags, IntPtr template);
+
+        const int HANDLE_FLAG_INHERIT = 1;
+        const int STARTF_USESTDHANDLES = 0x100;
+        const int EXTENDED_STARTUPINFO_PRESENT = 0x80000;
+        const int CREATE_NO_WINDOW = 0x8000000;
+        const int WAIT_TIMEOUT = 0x102;
+        const uint GENERIC_WRITE = 0x40000000;
+        const uint FILE_SHARE_READ = 1;
+        const uint FILE_SHARE_WRITE = 2;
+        const uint OPEN_EXISTING = 3;
+        static readonly IntPtr PROC_THREAD_ATTRIBUTE_HANDLE_LIST = (IntPtr)0x20002;
+        static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
+
+        class Sink { public MemoryStream Buf = new MemoryStream(); public volatile bool Overflow; }
+
+        public static int Run(string exe, string arguments, int timeoutMs, int maxStdout,
+                              out byte[] stdout, out int exitCode, out string error) {
+            stdout = new byte[0]; exitCode = -1; error = null;
+            var sa = new SECURITY_ATTRIBUTES();
+            sa.nLength = Marshal.SizeOf(sa);
+            sa.bInheritHandle = true;
+            IntPtr inR = IntPtr.Zero, inW = IntPtr.Zero, outR = IntPtr.Zero, outW = IntPtr.Zero;
+            IntPtr errNul = IntPtr.Zero, attrs = IntPtr.Zero, handles = IntPtr.Zero;
+            bool attrsReady = false, started = false;
+            var pi = new PROCESS_INFORMATION();
+            try {
+                if (!CreatePipe(out inR, out inW, ref sa, 0) || !CreatePipe(out outR, out outW, ref sa, 0))
+                    throw new Win32Exception();
+                errNul = CreateFile("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, ref sa, OPEN_EXISTING, 0, IntPtr.Zero);
+                if (errNul == INVALID_HANDLE) throw new Win32Exception();
+                SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+                SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
+
+                var size = IntPtr.Zero;
+                InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+                attrs = Marshal.AllocHGlobal(size);
+                if (!InitializeProcThreadAttributeList(attrs, 1, 0, ref size)) throw new Win32Exception();
+                attrsReady = true;
+                handles = Marshal.AllocHGlobal(3 * IntPtr.Size);
+                Marshal.WriteIntPtr(handles, 0, inR);
+                Marshal.WriteIntPtr(handles, IntPtr.Size, outW);
+                Marshal.WriteIntPtr(handles, 2 * IntPtr.Size, errNul);
+                if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles,
+                    (IntPtr)(3 * IntPtr.Size), IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
+
+                var si = new STARTUPINFOEX();
+                si.StartupInfo.cb = Marshal.SizeOf(si);
+                si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                si.StartupInfo.hStdInput = inR;
+                si.StartupInfo.hStdOutput = outW;
+                si.StartupInfo.hStdError = errNul;
+                si.lpAttributeList = attrs;
+                var program = exe.Length > 1 && exe[0] == '"' && exe[exe.Length - 1] == '"'
+                    ? exe : "\"" + exe + "\"";
+                var cmd = new StringBuilder(program + (string.IsNullOrEmpty(arguments) ? "" : " " + arguments));
+                if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, true,
+                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, IntPtr.Zero, null, ref si, out pi)) {
+                    var e = new Win32Exception();
+                    throw new Win32Exception(e.NativeErrorCode, e.Message.Replace("%1", exe));
+                }
+                started = true;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return 1;
+            } finally {
+                foreach (var h in new[] { inR, outW, errNul, inW }) {
+                    if (h != IntPtr.Zero && h != INVALID_HANDLE) CloseHandle(h);
+                }
+                if (!started) {
+                    if (outR != IntPtr.Zero) CloseHandle(outR);
+                }
+                if (attrsReady) DeleteProcThreadAttributeList(attrs);
+                if (attrs != IntPtr.Zero) Marshal.FreeHGlobal(attrs);
+                if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
+            }
+            CloseHandle(pi.hThread);
+
+            var sink = new Sink();
+            var reader = Drain(outR, sink, maxStdout);
+            int status = 0;
+            int waited = 0;
+            try {
+                while (true) {
+                    int r = WaitForSingleObject(pi.hProcess, 100);
+                    if (r == 0) break;
+                    if (r != WAIT_TIMEOUT) { status = 1; error = "wait failed"; break; }
+                    waited += 100;
+                    if (sink.Overflow) {
+                        KillTree(pi.dwProcessId);
+                        WaitForSingleObject(pi.hProcess, 2000);
+                        status = 3;
+                        break;
+                    }
+                    if (waited >= timeoutMs) {
+                        KillTree(pi.dwProcessId);
+                        WaitForSingleObject(pi.hProcess, 2000);
+                        status = 2;
+                        break;
+                    }
+                }
+                if (status == 0 && !GetExitCodeProcess(pi.hProcess, out exitCode)) {
+                    status = 1;
+                    error = "GetExitCodeProcess failed";
+                }
+            } finally {
+                CloseHandle(pi.hProcess);
+            }
+            reader.Join(1000);
+            if (status == 0 && sink.Overflow) status = 3;
+            if (status == 0) {
+                lock (sink.Buf) stdout = sink.Buf.ToArray();
+            }
+            return status;
+        }
+
+        static Thread Drain(IntPtr handle, Sink sink, int max) {
+            var t = new Thread(() => {
+                try {
+                    using (var fs = new FileStream(new SafeFileHandle(handle, true), FileAccess.Read, 4096, false)) {
+                        var chunk = new byte[65536];
+                        int n;
+                        while ((n = fs.Read(chunk, 0, chunk.Length)) > 0) {
+                            lock (sink.Buf) {
+                                sink.Buf.Write(chunk, 0, n);
+                                if (sink.Buf.Length > max) { sink.Overflow = true; break; }
+                            }
+                        }
+                    }
+                } catch (Exception) { }
+            });
+            t.IsBackground = true;
+            t.Start();
+            return t;
+        }
+
+        static void KillTree(int pid) {
+            try {
+                var psi = new ProcessStartInfo("taskkill", "/PID " + pid + " /T /F");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                using (var p = Process.Start(psi)) {
+                    if (p != null) p.WaitForExit(5000);
+                }
+            } catch (Exception) { }
+        }
+    }
+'@
+        $script:secretProcessReady = $true
+    } catch { }
+    return $script:secretProcessReady
+}
+
+function Read-SecretProviderEntry {
+    param([string]$ConfigPath, [string]$Name, [object]$Entry)
+    if ($Name -notmatch $script:SecretProviderRegex) {
+        throw "${ConfigPath}: invalid provider name `"$Name`""
+    }
+    if ($Name -ceq 'env') {
+        throw "${ConfigPath}: provider name `"env`" is reserved"
+    }
+    if ($Entry -isnot [PSCustomObject]) {
+        throw "${ConfigPath}: provider `"$Name`" must be an object"
+    }
+    foreach ($p in $Entry.PSObject.Properties) {
+        if (-not (@('command', 'args', 'timeoutMs') -ccontains $p.Name)) {
+            throw "${ConfigPath}: provider `"$Name`": unknown key `"$($p.Name)`""
+        }
+    }
+    $commandProp = $Entry.PSObject.Properties['command']
+    $commandValue = if ($commandProp) { $commandProp.Value } else { $null }
+    if (($commandValue -isnot [string]) -or [string]::IsNullOrWhiteSpace([string]$commandValue)) {
+        throw "${ConfigPath}: provider `"$Name`": `"command`" must be a non-empty string"
+    }
+    $command = ([string]$commandValue).Trim()
+    $argsProp = $Entry.PSObject.Properties['args']
+    if ($null -eq $argsProp -or $argsProp.Value -isnot [System.Array]) {
+        throw "${ConfigPath}: provider `"$Name`": `"args`" must be an array of strings"
+    }
+    $argList = @($argsProp.Value)
+    foreach ($a in $argList) {
+        if ($a -isnot [string]) {
+            throw "${ConfigPath}: provider `"$Name`": `"args`" must be an array of strings"
+        }
+    }
+    $hasRef = $false
+    foreach ($a in $argList) { if ($a.Contains('{ref}')) { $hasRef = $true } }
+    if (-not $hasRef) {
+        throw "${ConfigPath}: provider `"$Name`": `"args`" must contain `"{ref}`""
+    }
+    $timeoutMs = $null
+    $timeoutProp = $Entry.PSObject.Properties['timeoutMs']
+    if ($timeoutProp) {
+        $t = $timeoutProp.Value
+        $badType = ($t -is [bool]) -or (($t -isnot [int]) -and ($t -isnot [long]))
+        if ($badType -or $t -le 0 -or $t -gt $script:SecretMaxTimeoutMs) {
+            throw "${ConfigPath}: provider `"$Name`": `"timeoutMs`" must be a positive integer <= $($script:SecretMaxTimeoutMs)"
+        }
+        $timeoutMs = [int]$t
+    }
+    return @{ Command = $command; Args = $argList; TimeoutMs = $timeoutMs }
+}
+
+function Read-SecretConfig {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return @{
+            Path = $Path
+            Exists = $false
+            Providers = (New-Object 'System.Collections.Generic.Dictionary[string,object]' -ArgumentList ([System.StringComparer]::Ordinal))
+        }
+    }
+    try {
+        $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    } catch {
+        throw "${Path}: cannot read the config ($($_.Exception.Message))"
+    }
+    try {
+        $value = $raw | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw "${Path}: not valid JSON"
+    }
+    if ($null -eq $value -or $value -isnot [PSCustomObject]) {
+        throw "${Path}: the top level must be an object"
+    }
+    $versionProp = $value.PSObject.Properties['version']
+    if ($null -eq $versionProp) {
+        throw "${Path}: `"version`": $($script:SecretConfigVersion) is required (this is not a cc-1c-skills secrets config)"
+    }
+    $version = $versionProp.Value
+    $badVersionType = ($version -is [bool]) -or (($version -isnot [int]) -and ($version -isnot [long]))
+    if ($badVersionType -or $version -ne $script:SecretConfigVersion) {
+        throw "${Path}: unsupported `"version`": $($version | ConvertTo-Json -Compress) (expected $($script:SecretConfigVersion))"
+    }
+    $providers = New-Object 'System.Collections.Generic.Dictionary[string,object]' -ArgumentList ([System.StringComparer]::Ordinal)
+    foreach ($p in $value.PSObject.Properties) {
+        if ($p.Name -ceq 'version') { continue }
+        $providers[$p.Name] = (Read-SecretProviderEntry -ConfigPath $Path -Name $p.Name -Entry $p.Value)
+    }
+    return @{ Path = $Path; Exists = $true; Providers = $providers }
+}
+
+function Invoke-SecretProviderProcess {
+    param([string]$Command, [string[]]$ProcArgs, [int]$TimeoutMs)
+    $arguments = Join-Win32CommandLine $ProcArgs
+    if (Initialize-SecretProcess) {
+        $outBytes = $null
+        $exitCode = -1
+        $err = $null
+        $status = [SecretProviderProcess]::Run($Command, $arguments, $TimeoutMs, $script:SecretMaxStdoutBytes,
+            [ref]$outBytes, [ref]$exitCode, [ref]$err)
+        return @{ Status = $status; Stdout = $outBytes; ExitCode = $exitCode; Error = $err }
+    }
+    # No compiler: Process.Start leaks our handles, but the timeout still bounds the wait.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Command
+    $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    try {
+        $p = [Diagnostics.Process]::Start($psi)
+    } catch {
+        return @{ Status = 1; Stdout = $null; ExitCode = -1; Error = $_.Exception.Message }
+    }
+    $p.StandardInput.Close()
+    $outMs = New-Object IO.MemoryStream
+    $errTask = $p.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+    $outTask = $p.StandardOutput.BaseStream.CopyToAsync($outMs)
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        [void]$p.WaitForExit(5000)
+        return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
+    }
+    $tasks = [Threading.Tasks.Task[]]@($outTask, $errTask)
+    if (-not [Threading.Tasks.Task]::WaitAll($tasks, 1000)) {
+        # A grandchild may hold the pipe; partial stdout must not become the password.
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        [void]$p.WaitForExit(5000)
+        return @{ Status = 2; Stdout = $null; ExitCode = -1; Error = $null }
+    }
+    if ($outMs.Length -gt $script:SecretMaxStdoutBytes) {
+        return @{ Status = 3; Stdout = $null; ExitCode = -1; Error = $null }
+    }
+    return @{ Status = 0; Stdout = $outMs.ToArray(); ExitCode = $p.ExitCode; Error = $null }
+}
+
+function Invoke-SecretProvider {
+    param([string]$Provider, [object]$Spec, [string]$Ref)
+    $timeout = if ($Spec.TimeoutMs) { [int]$Spec.TimeoutMs } else { $script:SecretDefaultTimeoutMs }
+    $arguments = @($Spec.Args | ForEach-Object { $_.Replace('{ref}', $Ref) })
+    $result = Invoke-SecretProviderProcess -Command $Spec.Command -ProcArgs $arguments -TimeoutMs $timeout
+    $label = "secret://$Provider/$(Get-SecretDisplayRef $Ref)"
+    switch ($result.Status) {
+        0 { }
+        1 {
+            $hint = if ($Spec.Command -match '\.(cmd|bat)$') {
+                ' (a Windows .cmd/.bat shim needs an .exe or a Node adapter; shell is disabled)'
+            } else { '' }
+            throw "${label}: cannot start provider `"$Provider`": $($result.Error)$hint"
+        }
+        2 { throw "${label}: provider `"$Provider`" timed out after $timeout ms" }
+        3 { throw "${label}: provider `"$Provider`" output exceeded $($script:SecretMaxStdoutBytes) bytes" }
+        default { throw "${label}: provider `"$Provider`" failed" }
+    }
+    if ($result.ExitCode -ne 0) {
+        throw "${label}: provider `"$Provider`" failed (exit $($result.ExitCode))"
+    }
+    $value = [Text.Encoding]::UTF8.GetString($result.Stdout)
+    if ($value.EndsWith("`r`n")) { $value = $value.Substring(0, $value.Length - 2) }
+    elseif ($value.EndsWith("`n")) { $value = $value.Substring(0, $value.Length - 1) }
+    if ($value -eq '') { throw "${label}: provider `"$Provider`" returned an empty value" }
+    return $value
+}
+
+function Resolve-SecretValue {
+    param([AllowNull()][AllowEmptyString()][string]$Value)
+    if (-not (Test-SecretReference $Value)) { return $Value }
+    $parsed = ConvertFrom-SecretReference $Value
+    if ($null -eq $parsed) { return $Value }
+    $provider = $parsed.Provider
+    $ref = $parsed.Ref
+    if ($provider -ceq 'env') {
+        $envValue = Get-SecretEnvValue $ref
+        if (-not $envValue.Exists) {
+            $shown = Get-SecretDisplayRef $ref
+            throw "secret://env/${shown}: environment variable ${shown} is not set"
+        }
+        return $envValue.Value
+    }
+    $cfg = Get-SecretConfigPath
+    $config = Read-SecretConfig -Path $cfg.Path
+    if ($cfg.Explicit -and -not $config.Exists) {
+        throw "$($cfg.Path): secrets config not found ($($script:SecretConfigEnv))"
+    }
+    if (-not $config.Providers.ContainsKey($provider)) { return $Value }
+    $spec = $config.Providers[$provider]
+    return Invoke-SecretProvider -Provider $provider -Spec $spec -Ref $ref
+}
+
+function Assert-NoSecretReference {
+    param([string]$Name, [AllowNull()][string]$Value)
+    if (Test-SecretReference $Value) {
+        throw "${Name}: secret:// references are supported for the password only"
+    }
+}
+
 function Resolve-RepositorySettings {
     # Возвращает @{ Path; User; Password; FromRegistry }. Явные -Repository* всегда сильнее реестра.
     $dbRec = Find-ProjectDatabase
@@ -217,16 +730,6 @@ function Get-RepositoryArgs {
     return $a
 }
 
-function Protect-Secrets {
-    # Redact literal secret values from a display string (String.Replace is literal, not regex).
-    param([string]$Text, [string[]]$Secrets)
-    # A secret with a quote reaches the command line doubled (ConvertTo-QuotedText), so both
-    # forms are redacted. Longest first: a shorter form replaced earlier could break a longer
-    # one that contains it and leave part of that secret visible. (No -Unique: it ignores case.)
-    $forms = @(foreach ($s in $Secrets) { if ($s) { $s; $s.Replace('"', '""') } }) | Sort-Object -Property Length -Descending
-    foreach ($f in $forms) { $Text = $Text.Replace($f, '***') }
-    return $Text
-}
 
 function Get-ExitAnnotation {
     # Annotate an abnormal process exit code so a crash isn't reported as a bare number.
@@ -252,6 +755,7 @@ $script:V8OwnedKeys = @(
     '/UseTemplate', '/AddToList', '/Execute', '/C', '/URL', '/UC',
     '/DumpIB', '/RestoreIB', '/DumpCfg', '/LoadCfg',
     '/DumpConfigToFiles', '/LoadConfigFromFiles', '/UpdateDBCfg',
+    '-Extension', '-AllExtensions',
     '/DumpExternalDataProcessorOrReportToFiles', '/LoadExternalDataProcessorOrReportFromFiles'
 )
 # Пакетные команды платформы. В одной командной строке DESIGNER выполняет ТОЛЬКО ПОСЛЕДНЮЮ,
@@ -268,10 +772,10 @@ $script:V8BatchKeys = @(
 $script:IbcmdOwnedKeys = @(
     '--db-path', '--data', '--out', '--file', '--load', '--restore',
     '--import', '--export', '--apply', '--force', '--create-database',
-    '--user', '--password'
+    '--user', '--password', '--extension'
 )
-$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/ConfigurationRepositoryP')
-$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd')
+$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N', '/ConfigurationRepositoryN', '/ConfigurationRepositoryP')
+$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd', '--user')
 
 function Test-ArgKeyMatch {
     # A token matches a key when it equals the key, or starts with it and the next
@@ -496,6 +1000,99 @@ function Find-ProjectV8Path {
         $dir = $parent
     }
     return $null
+}
+
+function Test-SecureCommandLine {
+    # Опция проекта: передавать командную строку 1cv8 через /@-файл, чтобы пароль не попадал
+    # в argv. Порядок: databases[].secureCommandLine, затем корень, затем false. Только
+    # JSON-bool: строка "false" и числа отвергаются — иначе bool("false") в py дал бы true.
+    $pf = Find-V8Project (Get-Location).ProviderPath
+    if (-not $pf) { return $false }
+    try { $proj = Get-Content $pf -Raw -Encoding UTF8 | ConvertFrom-Json } catch {
+        Write-Host "Error: cannot parse ${pf}: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
+    $db = Find-ProjectDatabase
+    if ($db -and $db.PSObject.Properties.Name -contains 'secureCommandLine') {
+        $v = $db.secureCommandLine
+        if ($v -is [bool]) { return $v }
+        Write-Host "Error: secureCommandLine in databases[] must be a JSON boolean (true/false), got: $v" -ForegroundColor Red
+        exit 1
+    }
+    if ($proj.PSObject.Properties.Name -contains 'secureCommandLine') {
+        $v = $proj.secureCommandLine
+        if ($v -is [bool]) { return $v }
+        Write-Host "Error: secureCommandLine in ${pf} must be a JSON boolean (true/false), got: $v" -ForegroundColor Red
+        exit 1
+    }
+    return $false
+}
+
+function Build-PlatformLaunch {
+    # План запуска: что печатать, что запускать, какой файл убирать. Secure (только 1cv8):
+    # вся команда — одной строкой в /@-файл в приватном каталоге temp; иначе аргументы
+    # запускаются как есть. «Running:» в обоих случаях — маскированная проекция.
+    param(
+        [string]$PlatformPath,
+        [string[]]$Arguments,
+        [string]$Engine,
+        [bool]$Secure
+    )
+    $projection = (Format-ArgsForDisplay $Arguments $Engine) -join ' '
+    if (-not $Secure) {
+        return [pscustomobject]@{ Arguments = $Arguments; Display = $projection; CommandFile = $null; Projection = $null }
+    }
+    if ($Engine -ne '1cv8') {
+        Write-Host "Error: secureCommandLine is supported for 1cv8 only (ibcmd has no parameter-file mode)" -ForegroundColor Red
+        exit 1
+    }
+    $line = $Arguments -join ' '
+    if (-not $line) {
+        Write-Host "Error: empty platform command" -ForegroundColor Red
+        exit 1
+    }
+    if ($line.IndexOf([char]13) -ge 0 -or $line.IndexOf([char]10) -ge 0 -or $line.IndexOf([char]0) -ge 0) {
+        Write-Host "Error: the platform command contains a line break or NUL; a /@ file is one line. Disable secureCommandLine for this base." -ForegroundColor Red
+        exit 1
+    }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("1c-secure-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    try {
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().User,
+            'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+        Set-Acl -Path $dir -AclObject $acl
+        $ansi = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage
+        if ($ansi -eq 65001) {
+            $enc = New-Object System.Text.UTF8Encoding($false, $true)
+        } else {
+            $enc = [System.Text.Encoding]::GetEncoding(
+                $ansi,
+                [System.Text.EncoderFallback]::ExceptionFallback,
+                [System.Text.DecoderFallback]::ExceptionFallback)
+        }
+        $file = Join-Path $dir 'command.txt'
+        [System.IO.File]::WriteAllText($file, $line, $enc)
+        if ([System.IO.File]::ReadAllText($file, $enc) -ne $line) {
+            throw "read-back differs from the command built"
+        }
+    } catch {
+        Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+        Write-Host "Error: cannot prepare the /@ file: $($_.Exception.Message). It is written in the system ANSI codepage on Windows, so a password, path or comment outside it cannot be used. Disable secureCommandLine for this base or change the value." -ForegroundColor Red
+        exit 1
+    }
+    $token = '/@"' + $file + '"'
+    return [pscustomobject]@{ Arguments = @($token); Display = $token; CommandFile = $file; Projection = $projection }
+}
+
+function Remove-PlatformLaunch {
+    # Уборка /@-файла сразу после выхода платформы (синхронные навыки).
+    param($Plan)
+    if (-not $Plan -or -not $Plan.CommandFile) { return }
+    try { Remove-Item -Recurse -Force (Split-Path $Plan.CommandFile -Parent) -ErrorAction SilentlyContinue } catch {}
 }
 
 if (-not $V8Path) {
@@ -812,7 +1409,8 @@ function Find-SilentRejections {
 #
 # Проверку умеет только 1cv8; если навык работал через ibcmd, берём соседний исполняемый файл.
 function Invoke-ApplyCheck {
-    param([string]$Exe, [string[]]$ConnArgs, [string]$Extension, [string[]]$ExtraArgs)
+    param([string]$Exe, [string[]]$ConnArgs, [string]$Extension, [string[]]$ExtraArgs,
+          [bool]$Secure = $false)
     $exeDir = Split-Path $Exe -Parent
     $exeLeaf = Split-Path $Exe -Leaf
     $v8 = if ($exeLeaf -match '^ibcmd') { Join-Path $exeDir ("1cv8" + [System.IO.Path]::GetExtension($Exe)) } else { $Exe }
@@ -825,7 +1423,12 @@ function Invoke-ApplyCheck {
         $outFile = Join-Path $dir "check_log.txt"
         $a += "/Out", "`"$outFile`"", "/DisableStartupDialogs"
         $a += @($ExtraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
-        $res = Invoke-PlatformProcess $v8 $a -PreQuoted
+        $plan = Build-PlatformLaunch -PlatformPath $v8 -Arguments $a -Engine '1cv8' -Secure $Secure
+        try {
+            $res = Invoke-PlatformProcess $v8 $plan.Arguments -PreQuoted
+        } finally {
+            Remove-PlatformLaunch $plan
+        }
         $lines = @()
         if (Test-Path $outFile) {
             $raw = Get-Content $outFile -Raw -ErrorAction SilentlyContinue
@@ -840,14 +1443,15 @@ function Invoke-ApplyCheck {
 # Проверить и напечатать. $true, если платформа расширение не применит — вызывающий решает,
 # поднимать ли код возврата (строгий режим).
 function Invoke-ApplyCheckReport {
-    param([string]$Exe, [string[]]$ConnArgs, [string]$Extension, [string[]]$ExtraArgs)
-    $ac = Invoke-ApplyCheck $Exe $ConnArgs $Extension $ExtraArgs
+    param([string]$Exe, [string[]]$ConnArgs, [string]$Extension, [string[]]$ExtraArgs,
+          [bool]$Secure = $false)
+    $ac = Invoke-ApplyCheck $Exe $ConnArgs $Extension $ExtraArgs -Secure $Secure
     if ($ac.Skipped) {
         Write-Host "[note] applicability check skipped: $($ac.Reason)" -ForegroundColor Yellow
         return $false
     }
     if ($ac.ExitCode -ne 0 -or $ac.Lines.Count -gt 0) {
-        Write-Host "[warning] the extension is loaded, but the platform will not apply it:" -ForegroundColor Yellow
+        Write-Host "[warning] applicability check reports problems; the extension may not be applied or may be applied partially:" -ForegroundColor Yellow
         foreach ($l in $ac.Lines) { Write-Host "  $l" -ForegroundColor Yellow }
         return $true
     }
@@ -868,14 +1472,135 @@ function Get-ApplyCheckEnabled {
     return $true
 }
 
+function Invoke-UpdateScope {
+    # Один /UpdateDBCfg: основная конфигурация (пустое имя) или одно расширение.
+    param(
+        [string]$Extension,
+        [string[]]$ConnArgs,
+        [string[]]$ExtraArgs,
+        [bool]$Secure,
+        [string]$TempDir,
+        [string]$Dynamic,
+        [bool]$Server,
+        [bool]$WarningsAsErrors,
+        [bool]$NoApplyCheckFlag,
+        [bool]$Strict
+    )
+    $a = @("DESIGNER") + $ConnArgs + @("/UpdateDBCfg")
+    if ($Dynamic) { $a += "-Dynamic$Dynamic" }
+    if ($Server) { $a += "-Server" }
+    if ($WarningsAsErrors) { $a += "-WarningsAsErrors" }
+    if ($Extension) { $a += "-Extension", "`"$Extension`"" }
+    $outFile = Join-Path $TempDir ("update_" + [guid]::NewGuid().ToString('N') + ".txt")
+    $a += "/Out", "`"$outFile`"", "/DisableStartupDialogs"
+    $a += @($ExtraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
+    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $a -Engine '1cv8' -Secure $Secure
+    Write-Host "Running: 1cv8.exe $($plan.Display)"
+    if ($plan.CommandFile) { Write-Host "Command: $($plan.Projection)" }
+    try {
+        $res = Invoke-PlatformProcess $V8Path $plan.Arguments -PreQuoted
+    } finally {
+        Remove-PlatformLaunch $plan
+    }
+    $exitCode = $res.ExitCode
+    if ($exitCode -eq 0) {
+        if ($Extension) { Write-Host "Extension '$Extension' updated successfully" -ForegroundColor Green }
+        else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
+    } else {
+        Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
+    }
+    $logContent = $null
+    if (Test-Path $outFile) {
+        $logContent = Get-Content $outFile -Raw -ErrorAction SilentlyContinue
+        if ($logContent) {
+            Write-Host "--- Log ---"
+            Write-Host $logContent
+            Write-Host "--- End ---"
+        }
+    }
+    Write-PlatformOutput $res.Output
+    $strictFailed = $false
+    $silentFailures = @(Find-SilentRejections $logContent)
+    if ($exitCode -eq 0 -and $silentFailures.Count -gt 0) {
+        Write-Host "[warning] platform reported success, but the log contains $($silentFailures.Count) problem(s):" -ForegroundColor Yellow
+        foreach ($f in $silentFailures) { Write-Host "  $f" -ForegroundColor Yellow }
+        if ($Strict) { $strictFailed = $true }
+    }
+    if ($exitCode -eq 0 -and $Extension -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheckFlag)) {
+        if ((Invoke-ApplyCheckReport $V8Path $ConnArgs $Extension $ExtraArgs -Secure $Secure) -and $Strict) { $strictFailed = $true }
+    }
+    return @{ ExitCode = $exitCode; StrictFailed = $strictFailed }
+}
+
+function Get-AllExtensionNames1cv8 {
+    # Имена расширений базы — Конфигуратором: работает и на серверной базе.
+    param([string[]]$ConnArgs, [string[]]$ExtraArgs, [bool]$Secure, [string]$TempDir)
+    $a = @("DESIGNER") + $ConnArgs + @("/DumpDBCfgList", "-AllExtensions")
+    $outFile = Join-Path $TempDir ("extensions_" + [guid]::NewGuid().ToString('N') + ".txt")
+    $a += "/Out", "`"$outFile`"", "/DisableStartupDialogs"
+    $a += @($ExtraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
+    $plan = Build-PlatformLaunch -PlatformPath $V8Path -Arguments $a -Engine '1cv8' -Secure $Secure
+    Write-Host "Running: 1cv8.exe $($plan.Display)"
+    if ($plan.CommandFile) { Write-Host "Command: $($plan.Projection)" }
+    try {
+        $res = Invoke-PlatformProcess $V8Path $plan.Arguments -PreQuoted
+    } finally {
+        Remove-PlatformLaunch $plan
+    }
+    if ($res.ExitCode -ne 0) {
+        Write-Host "Error listing extensions (code: $($res.ExitCode))$(Get-ExitAnnotation $res.ExitCode)" -ForegroundColor Red
+        Write-PlatformOutput $res.Output
+        exit $res.ExitCode
+    }
+    $names = @()
+    if (Test-Path $outFile) {
+        $names = @(Get-Content $outFile -Raw -ErrorAction SilentlyContinue |
+            ForEach-Object { $_ -split "`r?`n" } |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ })
+    }
+    return $names
+}
+
+function Get-AllExtensionNamesIbcmd {
+    # Имена расширений файловой базы — ibcmd extension list.
+    param([string]$InfoBasePath, [string]$UserName, [string]$Password, [string[]]$ExtraArgs)
+    $a = @("infobase", "config", "extension", "list", "--db-path=$InfoBasePath")
+    if ($UserName) { $a += "--user=$UserName" }
+    if ($Password) { $a += "--password=$Password" }
+    $a += $ExtraArgs
+    Write-Host "Running: ibcmd $((Format-ArgsForDisplay $a 'ibcmd') -join ' ')"
+    $res = Invoke-PlatformProcess $V8Path $a
+    if ($res.ExitCode -ne 0) {
+        Write-Host "Error listing extensions (code: $($res.ExitCode))$(Get-ExitAnnotation $res.ExitCode)" -ForegroundColor Red
+        Write-PlatformOutput $res.Output
+        exit $res.ExitCode
+    }
+    $names = @()
+    foreach ($line in ($res.Output -split "`r?`n")) {
+        if ($line -match '^\s*name\s*:\s*"?(.*?)"?\s*$') {
+            $n = $matches[1].Trim()
+            if ($n) { $names += $n }
+        }
+    }
+    return $names
+}
+
 
 $engine = if ((Split-Path $V8Path -Leaf) -match '^ibcmd') { "ibcmd" } else { "1cv8" }
 
 # --- Resolve additional arguments for the selected engine ---
-$argHints = @{ '/F' = '-InfoBasePath'; '/S' = '-InfoBaseServer + -InfoBaseRef'; '/N' = '-UserName'; '/P' = '-Password'; '--db-path' = '-InfoBasePath'; '--user' = '-UserName'; '--password' = '-Password' }
+$argHints = @{ '/F' = '-InfoBasePath'; '/S' = '-InfoBaseServer + -InfoBaseRef'; '/N' = '-UserName'; '/P' = '-Password'; '--db-path' = '-InfoBasePath'; '--user' = '-UserName'; '--password' = '-Password'; '-Extension' = '-Extension <имя>'; '-AllExtensions' = '-AllExtensions'; '--extension' = '-Extension <имя>' }
 $extraArgs = @(Resolve-ExtraArgs $engine $AdditionalV8Arguments $AdditionalIbcmdArguments $argHints)
 
 # --- Validate connection ---
+try {
+    Assert-NoSecretReference '-UserName' $UserName
+    $Password = Resolve-SecretValue $Password
+} catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
 if ($engine -eq "ibcmd") {
     if (-not $InfoBasePath) {
         Write-Host "Error: ibcmd supports file infobases only (use -InfoBasePath)" -ForegroundColor Red
@@ -886,6 +1611,18 @@ if ($engine -eq "ibcmd") {
     exit 1
 }
 
+# --- Secure command line (opt-in, 1cv8 only) ---
+$secure = Test-SecureCommandLine
+if ($secure -and $engine -ne '1cv8') {
+    Write-Host "Error: secureCommandLine is supported for 1cv8 only (ibcmd has no parameter-file mode)" -ForegroundColor Red
+    exit 1
+}
+
+if ($Extension -and $AllExtensions) {
+    Write-Host "Error: -Extension and -AllExtensions are mutually exclusive; pass one" -ForegroundColor Red
+    exit 1
+}
+
 # --- Temp dir ---
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) "db_update_$(Get-Random)"
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
@@ -893,35 +1630,55 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     if ($engine -eq "ibcmd") {
         # --- ibcmd branch (file infobase only) ---
+        $scopes = @($null)
         if ($AllExtensions) {
-            Write-Host "Error: ibcmd config apply does not support -AllExtensions (use -Extension)" -ForegroundColor Red
-            exit 1
+            $names = @(Get-AllExtensionNamesIbcmd -InfoBasePath $InfoBasePath -UserName $UserName -Password $Password -ExtraArgs $extraArgs)
+            if ($names.Count -eq 0) {
+                Write-Host "No extensions to update"
+                exit 0
+            }
+            $scopes = @($names)
+            Write-Host "Extensions to update: $($names.Count)"
+        } elseif ($Extension) {
+            $scopes = @($Extension)
         }
-        $arguments = @("infobase", "config", "apply", "--db-path=$InfoBasePath", "--force")
-        if ($Dynamic -eq "+") { $arguments += "--dynamic=auto" }
-        elseif ($Dynamic -eq "-") { $arguments += "--dynamic=disable" }
-        if ($Extension) { $arguments += "--extension=$Extension" }
-        if ($UserName) { $arguments += "--user=$UserName" }
-        if ($Password) { $arguments += "--password=$Password" }
-        $arguments += "--data=$tempDir"
-        $arguments += $extraArgs
-        Write-Host "Running: ibcmd $(Protect-Secrets ((Format-ArgsForDisplay $arguments $engine) -join ' ') @($Password, $UserName))"
-        $__ib = Invoke-PlatformProcess $V8Path $arguments
-        $output = $__ib.Output
-        $exitCode = $__ib.ExitCode
-        if ($exitCode -eq 0) {
-            Write-Host "Database configuration updated successfully" -ForegroundColor Green
-        } else {
-            Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
+        $exitCode = 0
+        $strictFailed = $false
+        $i = 0
+        foreach ($scope in $scopes) {
+            $i++
+            if ($scope) { Write-Host "Updating extension '$scope' ($i/$($scopes.Count))..." }
+            $arguments = @("infobase", "config", "apply", "--db-path=$InfoBasePath", "--force")
+            if ($Dynamic -eq "+") { $arguments += "--dynamic=auto" }
+            elseif ($Dynamic -eq "-") { $arguments += "--dynamic=disable" }
+            if ($scope) { $arguments += "--extension=$scope" }
+            if ($UserName) { $arguments += "--user=$UserName" }
+            if ($Password) { $arguments += "--password=$Password" }
+            $arguments += "--data=$tempDir"
+            $arguments += $extraArgs
+            Write-Host "Running: ibcmd $((Format-ArgsForDisplay $arguments $engine) -join ' ')"
+            $__ib = Invoke-PlatformProcess $V8Path $arguments
+            $output = $__ib.Output
+            $exitCode = $__ib.ExitCode
+            Write-PlatformOutput $output
+            if ($exitCode -ne 0) {
+                Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
+                break
+            }
+            if ($scope) { Write-Host "Extension '$scope' updated successfully" -ForegroundColor Green }
+            else { Write-Host "Database configuration updated successfully" -ForegroundColor Green }
+            # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
+            if ($scope -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
+                $acConn = @("/F", "`"$InfoBasePath`"")
+                if ($UserName) { $acConn += ("/N" + (ConvertTo-QuotedText $UserName)) }
+                if ($Password) { $acConn += ("/P" + (ConvertTo-QuotedText $Password)) }
+                if ((Invoke-ApplyCheckReport $V8Path $acConn $scope @() -Secure $secure) -and $StrictLog) { $strictFailed = $true }
+            }
         }
-        # Проверку применимости умеет только 1cv8 — соединение для неё собираем в его форме.
-        if ($exitCode -eq 0 -and ($Extension -or $AllExtensions) -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
-            $acConn = @("/F", "`"$InfoBasePath`"")
-            if ($UserName) { $acConn += ("/N" + (ConvertTo-QuotedText $UserName)) }
-            if ($Password) { $acConn += ("/P" + (ConvertTo-QuotedText $Password)) }
-            if ((Invoke-ApplyCheckReport $V8Path $acConn $Extension @()) -and $StrictLog) { $exitCode = 1 }
+        if ($strictFailed -and $exitCode -eq 0) {
+            Write-Host "[strict] applicability warnings were found; the exit code is 1" -ForegroundColor Yellow
+            $exitCode = 1
         }
-        Write-PlatformOutput $output
         exit $exitCode
     }
 
@@ -942,76 +1699,43 @@ try {
     # База под хранилищем не примет НИ ОДНОЙ операции конфигуратора без этих реквизитов, а для
     # базы вне хранилища они безвредны — поэтому подставляем всегда, когда они известны.
     $__repo = Resolve-RepositorySettings
+    try {
+        Assert-NoSecretReference '-RepositoryUser' $__repo.User
+        $__repo.Password = Resolve-SecretValue $__repo.Password
+    } catch {
+        Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
     $connArgs += Get-RepositoryArgs $__repo
 
-    $arguments = @("DESIGNER") + $connArgs
-
-    $arguments += "/UpdateDBCfg"
-
-    # --- Options ---
-    if ($Dynamic) {
-        $arguments += "-Dynamic$Dynamic"
-    }
-    if ($Server) {
-        $arguments += "-Server"
-    }
-    if ($WarningsAsErrors) {
-        $arguments += "-WarningsAsErrors"
-    }
-
-    # --- Extensions ---
-    if ($Extension) {
-        $arguments += "-Extension", "`"$Extension`""
-    } elseif ($AllExtensions) {
-        $arguments += "-AllExtensions"
-    }
-
-    # --- Output ---
-    $outFile = Join-Path $tempDir "update_log.txt"
-    $arguments += "/Out", "`"$outFile`""
-    $arguments += "/DisableStartupDialogs"
-    $arguments += @($extraArgs | ForEach-Object { ConvertTo-QuotedIfNeeded $_ })
-
-    # --- Execute ---
-    Write-Host "Running: 1cv8.exe $(Protect-Secrets ((Format-ArgsForDisplay $arguments $engine) -join ' ') @($Password, $UserName, $__repo.Password))"
-    $__v8 = Invoke-PlatformProcess $V8Path $arguments -PreQuoted
-    $exitCode = $__v8.ExitCode
-
-    # --- Result ---
-    if ($exitCode -eq 0) {
-        Write-Host "Database configuration updated successfully" -ForegroundColor Green
-    } else {
-        Write-Host "Error updating database configuration (code: $exitCode)$(Get-ExitAnnotation $exitCode)" -ForegroundColor Red
-    }
-
-    $logContent = $null
-    if (Test-Path $outFile) {
-        $logContent = Get-Content $outFile -Raw -ErrorAction SilentlyContinue
-        if ($logContent) {
-            Write-Host "--- Log ---"
-            Write-Host $logContent
-            Write-Host "--- End ---"
+    $scopes = @($null)
+    if ($AllExtensions) {
+        $names = @(Get-AllExtensionNames1cv8 -ConnArgs $connArgs -ExtraArgs $extraArgs -Secure $secure -TempDir $tempDir)
+        if ($names.Count -eq 0) {
+            Write-Host "No extensions to update"
+            exit 0
         }
+        $scopes = @($names)
+        Write-Host "Extensions to update: $($names.Count)"
+    } elseif ($Extension) {
+        $scopes = @($Extension)
     }
-    Write-PlatformOutput $__v8.Output
-
-    # Причину не называем: строки лога печатаются следом и говорят за себя, а класс проблемы
-    # разный — от отброшенного свойства до нерабочей на этой платформе конфигурации. Подсказку
-    # про -StrictLog не даём: операция уже выполнена, повторять её ради того же текста незачем.
-    $silentFailures = @(Find-SilentRejections $logContent)
-    # Только при успехе: при провале лог уже выведен целиком, а блок повторял бы его строки
-    # под заголовком «reported success» — неправдой рядом с «Error … (code: N)».
-    if ($exitCode -eq 0 -and $silentFailures.Count -gt 0) {
-        Write-Host "[warning] platform reported success, but the log contains $($silentFailures.Count) problem(s):" -ForegroundColor Yellow
-        foreach ($f in $silentFailures) { Write-Host "  $f" -ForegroundColor Yellow }
-        if ($StrictLog) { $exitCode = 1 }
+    $exitCode = 0
+    $strictFailed = $false
+    $i = 0
+    foreach ($scope in $scopes) {
+        $i++
+        if ($scope) { Write-Host "Updating extension '$scope' ($i/$($scopes.Count))..." }
+        $upd = Invoke-UpdateScope -Extension $scope -ConnArgs $connArgs -ExtraArgs $extraArgs `
+            -Secure $secure -TempDir $tempDir -Dynamic $Dynamic -Server:$Server `
+            -WarningsAsErrors:$WarningsAsErrors -NoApplyCheckFlag:$NoApplyCheck -Strict:$StrictLog
+        if ($upd.ExitCode -ne 0) { $exitCode = $upd.ExitCode; break }
+        if ($upd.StrictFailed) { $strictFailed = $true }
     }
-
-    # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
-    if ($exitCode -eq 0 -and ($Extension -or $AllExtensions) -and (Get-ApplyCheckEnabled -Disabled:$NoApplyCheck)) {
-        if ((Invoke-ApplyCheckReport $V8Path $connArgs $Extension $extraArgs) -and $StrictLog) { $exitCode = 1 }
+    if ($strictFailed -and $exitCode -eq 0) {
+        Write-Host "[strict] applicability warnings were found; the exit code is 1" -ForegroundColor Yellow
+        $exitCode = 1
     }
-
     exit $exitCode
 
 } finally {

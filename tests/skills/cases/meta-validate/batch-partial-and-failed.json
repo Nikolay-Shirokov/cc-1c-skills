@@ -1,0 +1,22 @@
+{
+  "name": "meta-validate: смешанный батч — partial-корень и настоящая ошибка считаются раздельно",
+  "setup": "empty-config",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "Broken.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\" version=\"2.17\"><Catalog uuid=\"44444444-4444-4444-4444-444444444444\"><InternalInfo/><Properties/></Catalog></MetaDataObject>"
+      }
+    }
+  ],
+  "cwd": "workDir",
+  "params": { "objectPath": "Configuration.xml|Broken.xml" },
+  "expectError": true,
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expect": {
+    "stdoutContains": [
+      "[ERROR] 3. Properties: Name is missing or empty",
+      "=== Batch: 2 objects, 0 passed, 1 failed, 1 partial (wrong validator) ==="
+    ]
+  }
+}

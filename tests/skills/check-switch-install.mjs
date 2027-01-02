@@ -27,6 +27,35 @@ const check = (cond, msg) => cond ? pass(msg) : fail(msg);
 const ourSkills = readdirSync(SRC_SKILLS, { withFileTypes: true })
   .filter(e => e.isDirectory() && existsSync(join(SRC_SKILLS, e.name, 'SKILL.md')))
   .map(e => e.name).sort();
+// Плагин хуков OpenCode: установщик копирует *.mjs из hooks/ без test/ и opencode/
+const PLUGIN_PREFIX = '.opencode/plugins/cc-1c-skills-hooks';
+const PLUGIN_DIR = join(...PLUGIN_PREFIX.split('/'));
+const PLUGIN_ROOT_FILES = ['index.js', 'adapter.mjs', 'README.md'];
+const HOOKS_SRC = join(ROOT, 'hooks');
+const HOOKS_SKIP = new Set(['test', 'opencode']);
+
+// Файлы дерева относительно dir. Для hooks/ — только *.mjs вне каталогов
+// разработки: проверяем правило установщика, а не список файлов.
+function treeFiles(dir, rel = '') {
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (HOOKS_SKIP.has(e.name)) continue;
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) out.push(...treeFiles(join(dir, e.name), r));
+    else if (e.name.endsWith('.mjs')) out.push(r);
+  }
+  return out.sort();
+}
+
+function allFiles(dir, rel = '') {
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) out.push(...allFiles(join(dir, e.name), r));
+    else out.push(r);
+  }
+  return out.sort();
+}
 
 // cwd по умолчанию — песочница, а не репозиторий: путь вида «C:» на Windows указывает на текущий
 // каталог, и сломанная защита манифеста снесла бы его
@@ -240,6 +269,60 @@ try {
   check(run(['--undo', 'cursor', '--project-dir', p10], { script: nosrc }) === 0, 'undo');
   check(ourSkills.every(s => !existsSync(join(t10, s))), 'навыки из манифеста удалены');
   check(existsSync(join(t10, 'my-skill', 'SKILL.md')), 'my-skill на месте');
+
+  // 13. opencode --hooks: плагин хуков ставится только по флагу и снимается --undo
+  console.log('\n13. opencode: плагин хуков (--hooks)');
+  const p13 = join(work, 'p13');
+  const t13 = join(p13, '.opencode', 'skills');
+  const plugin13 = join(p13, PLUGIN_DIR);
+  const foreign13 = join(p13, '.opencode', 'plugins', 'my-plugin', 'index.js');
+  put(foreign13);
+  put(join(plugin13, 'index.js'), '// своя разработка с тем же именем\n');
+  check(run(['opencode', '--project-dir', p13]) === 0, 'установка без --hooks');
+  check(!existsSync(join(plugin13, 'adapter.mjs')) && !('hooks' in readManifest(t13)),
+    'без --hooks плагин не ставится и в манифесте его нет');
+  check(run(['opencode', '--project-dir', p13, '--hooks']) === 0, 'установка с --hooks');
+  check(run.last.stderr.includes(`${PLUGIN_PREFIX} не из прошлой установки`), 'предупреждение о чужом каталоге плагина');
+  check(PLUGIN_ROOT_FILES.every(f => existsSync(join(plugin13, f))), `${PLUGIN_ROOT_FILES.join(', ')} на месте`);
+  check(!readFileSync(join(plugin13, 'index.js'), 'utf8').includes('своя разработка'), 'чужой файл заменён');
+  const srcHooks = treeFiles(HOOKS_SRC);
+  const dstHooks = treeFiles(join(plugin13, 'hooks'));
+  const dstAll = allFiles(join(plugin13, 'hooks'));
+  check(srcHooks.length > 0 && JSON.stringify(dstHooks) === JSON.stringify(srcHooks),
+    'состав hooks совпадает с источником (*.mjs)');
+  check(dstAll.every(f => f.endsWith('.mjs') && !f.startsWith('test/') && !f.startsWith('opencode/')),
+    'в plugin/hooks только *.mjs без dev-каталогов');
+  check(srcHooks.every(f => readFileSync(join(HOOKS_SRC, ...f.split('/')))
+    .equals(readFileSync(join(plugin13, 'hooks', ...f.split('/'))))), 'содержимое hooks совпадает с источником');
+  check(readManifest(t13).hooks === true, 'манифест: hooks = true');
+  put(join(plugin13, 'stale.txt'), 'stale\n');
+  check(run(['opencode', '--project-dir', p13]) === 0, 'переустановка без --hooks');
+  check(!existsSync(join(plugin13, 'stale.txt')), 'каталог плагина пересоздан, устаревший файл удалён');
+  check(existsSync(join(plugin13, 'index.js')) && readManifest(t13).hooks === true, 'стоявший плагин пережил переустановку без флага');
+  // Источник без исходников плагина (копия с навыками, но без hooks/): плагин не обновляется,
+  // но и не теряется из манифеста — иначе --undo его не найдёт
+  put(join(plugin13, 'keep.txt'), 'keep\n');
+  check(run(['opencode', '--project-dir', p13], { script: script6 }) === 0, 'переустановка из источника без плагина');
+  check(run.last.stderr.includes('стоящий плагин не обновлён') && readManifest(t13).hooks === true
+    && existsSync(join(plugin13, 'adapter.mjs')) && existsSync(join(plugin13, 'keep.txt')),
+    'плагин без исходников оставлен и остаётся в манифесте');
+  check(run(['--undo', 'opencode', '--project-dir', p13]) === 0, 'undo');
+  check(!existsSync(plugin13), 'плагин удалён');
+  check(existsSync(foreign13) && existsSync(join(p13, '.opencode', 'plugins')), 'чужой плагин и его каталог на месте');
+  const p13b = join(work, 'p13b');
+  mkdirSync(p13b);
+  check(run(['opencode', '--project-dir', p13b, '--hooks']) === 0 && run(['--undo', 'opencode', '--project-dir', p13b]) === 0,
+    'install --hooks + undo в чистом проекте');
+  check(!existsSync(join(p13b, '.opencode')), '.opencode/ удалён целиком');
+  check(run(['cursor', '--project-dir', p13b, '--hooks'], { expectFail: true }) !== 0, '--hooks с другой платформой — отказ');
+  check(run(['--undo', 'opencode', '--project-dir', p13b, '--hooks'], { expectFail: true }) !== 0, '--hooks с --undo — отказ');
+  const p13c = join(work, 'p13c');
+  check(run(['opencode', '--project-dir', p13c, '--hooks']) === 0, 'установка для undo без исходников');
+  check(run(['--undo', 'opencode', '--project-dir', p13c], { script: nosrc }) === 0, 'undo из копии без исходников');
+  check(!existsSync(join(p13c, PLUGIN_DIR)) && !existsSync(join(p13c, '.opencode', 'plugins')), 'плагин и его каталог удалены по одному манифесту');
+  // Без исходников установщик не отличает свой .gitignore от пользовательского и оставляет его —
+  // так же, как у прочих платформ (сценарий 12).
+  check(JSON.stringify(readdirSync(join(p13c, '.opencode', 'skills'))) === '[".gitignore"]', 'без исходников остаётся только .gitignore навыков');
 } finally {
   // Ссылки из сценария 5 снимаем сами: уборка не должна пройти по ним в исходные навыки
   const t5 = join(work, 'p5', '.claude', 'skills');

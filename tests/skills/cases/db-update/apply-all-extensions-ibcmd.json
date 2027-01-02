@@ -1,0 +1,29 @@
+{
+  "name": "ibcmd: -AllExtensions получает список и обновляет по одному",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["extension", "list"], "stdout": "name : \"ExtA\"\nname : \"ExtB\"\n" },
+      { "require": ["config apply", "--extension=ExtA"], "log": "" },
+      { "require": ["config apply", "--extension=ExtB"], "log": "" },
+      { "require": ["config apply"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakeIbcmd}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-AllExtensions",
+    "-NoApplyCheck"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "Extensions to update: 2",
+      "Updating extension 'ExtA' (1/2)...",
+      "Extension 'ExtA' updated successfully",
+      "Updating extension 'ExtB' (2/2)...",
+      "Extension 'ExtB' updated successfully"
+    ]
+  },
+  "noSnapshot": "проверяется список и цикл обновления"
+}

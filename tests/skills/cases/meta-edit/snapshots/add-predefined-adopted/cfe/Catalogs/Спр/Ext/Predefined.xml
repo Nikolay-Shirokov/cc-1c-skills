@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PredefinedData xmlns="http://v8.1c.ru/8.3/xcf/predef" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CatalogPredefinedItems" version="2.20">
+	<Item id="UUID-001">
+		<Name>Первый</Name>
+		<Code xsi:type="xs:decimal">01</Code>
+		<Description>Первый</Description>
+		<IsFolder>false</IsFolder>
+		<ExtensionState>Native</ExtensionState>
+	</Item>
+	<Item id="UUID-002">
+		<Name>Группа</Name>
+		<Code/>
+		<Description>Группа</Description>
+		<IsFolder>true</IsFolder>
+		<ExtensionState>Native</ExtensionState>
+		<ChildItems>
+			<Item id="UUID-003">
+				<Name>Вложенный</Name>
+				<Code xsi:type="xs:decimal">02</Code>
+				<Description>Вложенный</Description>
+				<IsFolder>false</IsFolder>
+				<ExtensionState>Native</ExtensionState>
+			</Item>
+		</ChildItems>
+	</Item>
+</PredefinedData>

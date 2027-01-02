@@ -1,4 +1,4 @@
-﻿# skd-info v1.15 — Analyze 1C DCS structure
+﻿# skd-info v1.17 — Analyze 1C DCS structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -17,6 +17,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+if ($Offset -lt 0) { $Offset = 0 }
 
 # --- Resolve path ---
 
@@ -1965,22 +1966,40 @@ elseif ($Mode -eq "templates") {
 
 $result = $lines.ToArray()
 $totalLines = $result.Count
-
-# OutFile
-if ($OutFile) {
-	$utf8Bom = New-Object System.Text.UTF8Encoding($true)
-	if ([System.IO.Path]::IsPathRooted($OutFile)) {
-		$outPath = [System.IO.Path]::GetFullPath($OutFile)
-	} else {
-		$outPath = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).ProviderPath $OutFile))
+if ($Raw) {
+	if (($PSBoundParameters.ContainsKey('Limit') -and $Limit -ne 0) -or ($PSBoundParameters.ContainsKey('Offset') -and $Offset -ne 0)) {
+		[Console]::Error.WriteLine("[WARN] -Limit/-Offset ignored with -Raw: full raw output is written.")
 	}
-	[System.IO.File]::WriteAllLines($outPath, $result, $utf8Bom)
-	Write-Host "Written $totalLines lines to $OutFile"
-	exit 0
 }
 
 # Pagination
-if ($Offset -gt 0) {
+# --- Paging footer: line range + ready next-page command ---
+function Format-PagingCommand([object[]]$pairs) {
+	$parts = @()
+	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
+		$name = [string]$pairs[$i]
+		$value = $pairs[$i + 1]
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
+		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
+		$s = [string]$value
+		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
+			$s = "'" + ($s -replace "'", "''") + "'"
+		}
+		$parts += "$name $s"
+	}
+	return ($parts -join ' ')
+}
+function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command) {
+	$limit = $end - $offset
+	$nextEnd = [Math]::Min($end + $limit, $total)
+	return @(
+		"",
+		"[TRUNCATED] Showing lines $($offset + 1)-$end of $total ($($total - $end) more).",
+		"NEXT PAGE (lines $($end + 1)-$nextEnd): $command"
+	)
+}
+
+if (-not $Raw -and $Offset -gt 0) {
 	if ($Offset -ge $totalLines) {
 		Write-Host "[INFO] Offset $Offset exceeds total lines ($totalLines). Nothing to show."
 		exit 0
@@ -1988,11 +2007,22 @@ if ($Offset -gt 0) {
 	$result = $result[$Offset..($totalLines - 1)]
 }
 
-if (-not $Raw -and $result.Count -gt $Limit) {
-	$shown = $result[0..($Limit - 1)]
-	foreach ($l in $shown) { Write-Host $l }
-	Write-Host ""
-	Write-Host "[TRUNCATED] Shown $Limit of $totalLines lines. Use -Offset $($Offset + $Limit) to continue."
+$page = $result
+if (-not $Raw -and $Limit -gt 0 -and $page.Count -gt $Limit) {
+	$shown = $page[0..($Limit - 1)]
+	$end = $Offset + $Limit
+	$pagingCmd = '/skd-info ' + (Format-PagingCommand @('-TemplatePath', $originalPath, '-Mode', $Mode, '-Name', $Name, '-Batch', $(if ($Batch -gt 0) { $Batch } else { '' }), '-Limit', $Limit, '-Offset', $end, '-Raw', [bool]$Raw, '-OutFile', $OutFile))
+	$page = $shown + (Get-PagingFooter $totalLines $Offset $end $pagingCmd)
+}
+if ($OutFile) {
+	$utf8Bom = New-Object System.Text.UTF8Encoding($true)
+	if ([System.IO.Path]::IsPathRooted($OutFile)) {
+		$outPath = [System.IO.Path]::GetFullPath($OutFile)
+	} else {
+		$outPath = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).ProviderPath $OutFile))
+	}
+	[System.IO.File]::WriteAllLines($outPath, [string[]]$page, $utf8Bom)
+	Write-Host "Written $($page.Count) lines to $OutFile"
 } else {
-	foreach ($l in $result) { Write-Host $l }
+	foreach ($l in $page) { Write-Host $l }
 }

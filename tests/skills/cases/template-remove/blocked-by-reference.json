@@ -1,0 +1,63 @@
+{
+  "name": "Внешняя ссылка на макет блокирует удаление и показывает план",
+  "setup": "empty-config",
+  "preRun": [
+    {
+      "script": "erf-init/scripts/init",
+      "args": {
+        "-Name": "МойОтчёт",
+        "-SrcDir": "{workDir}"
+      }
+    },
+    {
+      "script": "template-add/scripts/add-template",
+      "args": {
+        "-ObjectName": "МойОтчёт",
+        "-TemplateName": "Макет",
+        "-TemplateType": "SpreadsheetDocument",
+        "-SrcDir": "{workDir}"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "Catalogs/Ссылка.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Root>\n<DefaultTemplate>ExternalReport.МойОтчёт.Template.Макет</DefaultTemplate>\n</Root>\n"
+      }
+    }
+  ],
+  "params": {
+    "objectName": "МойОтчёт",
+    "templateName": "Макет"
+  },
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "Delete directory:",
+      "Delete file:",
+      "Modify root XML:",
+      "remove <Template>Макет</Template> from ChildObjects",
+      "Found 1 reference(s) to ExternalReport.МойОтчёт.Template.Макет:",
+      "[unresolved] Catalogs",
+      "Ссылка.xml — <DefaultTemplate>",
+      "[BLOCKED] Removal stopped: 1 reference(s) found. No changes made.",
+      "-Force would remove the template but would NOT fix the listed reference(s);",
+      "Rerun with -Force only after the user confirms this plan"
+    ],
+    "files": [
+      "МойОтчёт.xml",
+      "МойОтчёт/Templates/Макет.xml",
+      "Catalogs/Ссылка.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "МойОтчёт.xml",
+        "text": "<Template>Макет</Template>"
+      },
+      {
+        "file": "Catalogs/Ссылка.xml",
+        "text": "<DefaultTemplate>ExternalReport.МойОтчёт.Template.Макет</DefaultTemplate>"
+      }
+    ]
+  }
+}

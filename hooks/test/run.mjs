@@ -1,4 +1,4 @@
-// run.mjs v1.1 — standalone tests for hook common/ modules against the cfsrc corpus
+// run.mjs v1.3 — standalone tests for hook common/ modules against the cfsrc corpus
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 //
 // No live hook registration needed: exercises decideSupport / getEditMode / findConfigRoot
@@ -8,6 +8,7 @@ import { decideSupport, findConfigRoot, rootUuid, isExternalObjectRoot } from '.
 import { getEditMode, getSuggesterMode } from '../common/project.mjs';
 import { processInput as guard } from '../support-guard.mjs';
 import { processInput as suggest } from '../skill-suggester.mjs';
+import { createHookHandlers } from '../opencode/adapter.mjs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -290,6 +291,119 @@ console.log('=== skill-suggester: PostToolUse nudge ===');
   const rOff = suggest({ tool_name: 'Read', session_id: 'F', cwd: SYNTH, tool_input: { file_path: join(SYNTH, 'Catalogs', 'Locked.xml') } }, { throttleDir: THR });
   check('suggest skillSuggester=off → silent', rOff.stdout === '', rOff.stdout);
   removePathSync(join(SYNTH, '.v8-project.json'));
+}
+
+console.log('=== opencode plugin: adapter ===');
+{
+  // События плагина OpenCode в том виде, в каком их присылает харнесс (сверено на 2.4.2):
+  // оценка прав — { action, resources (пути от каталога сессии), source.id = id вызова },
+  // после вызова — { tool, status, id, result }.
+  const SYNTH = join(REPO, 'test-tmp', 'hooks-synth');
+  const THR = join(REPO, 'test-tmp', 'hooks-throttle-opencode');
+  removePathSync(THR);
+  mkdirSync(THR, { recursive: true });
+  // Проглоченные ошибки собираем: на рабочем пути их быть не должно.
+  const swallowedErrors = [];
+  const handlers = createHookHandlers({ guard, suggester: suggest },
+    { throttleDirectory: THR, reportError: (error) => swallowedErrors.push(error) });
+
+  const evaluate = (action, resources, callID, sessionID = 's1') => {
+    const event = { sessionID, action, resources, effect: 'allow' };
+    if (callID) event.source = { type: 'tool', id: callID, messageID: 'm1' };
+    handlers.onPermissionEvaluate(event, SYNTH);
+    return event;
+  };
+  const completed = (tool, callID, sessionID = 's1') => {
+    const event = { tool, status: 'completed', id: callID, sessionID, input: {},
+      result: { content: [{ type: 'text', text: 'ok' }] } };
+    handlers.onToolExecuteAfter(event);
+    return event;
+  };
+  const noticeText = (event) => event.result.content.map((part) => part.text).join('\n');
+
+  // deny (default): путь из resources считается от каталога сессии
+  const denied = evaluate('edit', [join('Catalogs', 'Locked.xml')], 'c1');
+  check('evaluate edit locked → effect deny', denied.effect === 'deny', JSON.stringify(denied));
+  const denyReason = denied.message || '';
+  check('deny reason → -Set editable with real path',
+    /-Set editable/.test(denyReason) && denyReason.includes(join(SYNTH, 'Catalogs', 'Locked.xml')), denyReason);
+  const rejectedCall = { tool: 'edit', status: 'error', id: 'c1', sessionID: 's1', error: { message: 'rejected' } };
+  handlers.onToolExecuteAfter(rejectedCall);
+  check('execute.after on rejected call → nothing appended', rejectedCall.result === undefined);
+  const noCallID = { sessionID: 's1', action: 'edit', resources: [join('Catalogs', 'Locked.xml')], effect: 'allow' };
+  handlers.onPermissionEvaluate(noCallID, SYNTH);
+  check('evaluate edit locked without call id → still denied', noCallID.effect === 'deny', JSON.stringify(noCallID));
+
+  // allow: nudge toward the mutator skill rides on the tool result
+  const allowed = evaluate('edit', [join('Catalogs', 'Editable.xml')], 'c2');
+  check('evaluate edit editable → effect stays allow, no message', allowed.effect === 'allow' && !allowed.message, JSON.stringify(allowed));
+  const allowedAfter = completed('edit', 'c2');
+  check('execute.after editable edit → meta-edit nudge', /\[1c-skills\].*meta-edit/.test(noticeText(allowedAfter)), noticeText(allowedAfter));
+  check('original result text stays first', noticeText(allowedAfter).startsWith('ok\n'), noticeText(allowedAfter));
+
+  // read → info-skill, throttled per session
+  evaluate('read', [join('Catalogs', 'Editable.xml')], 'r1', 's2');
+  const readAfter = completed('read', 'r1', 's2');
+  check('execute.after read → meta-info nudge', /\[1c-skills\].*meta-info/.test(noticeText(readAfter)), noticeText(readAfter));
+  evaluate('read', [join('Catalogs', 'Editable.xml')], 'r2', 's2');
+  check('second read same session → throttled', completed('read', 'r2', 's2').result.content.length === 1);
+  evaluate('read', [join('Catalogs', 'Editable.xml')], 'r3', 's3');
+  check('read in another session → nudge again', completed('read', 'r3', 's3').result.content.length === 2);
+
+  // write tool and string content
+  evaluate('edit', [join('Catalogs', 'Editable.xml')], 'w1', 's7');
+  const written = { tool: 'write', status: 'completed', id: 'w1', sessionID: 's7', result: { content: 'written' } };
+  handlers.onToolExecuteAfter(written);
+  check('write with string content → text kept, nudge appended',
+    written.result.content.length === 2 && written.result.content[0].text === 'written', JSON.stringify(written.result));
+
+  // silence: other tools, unknown calls, non-1C files
+  evaluate('shell', ['ls'], 'b1');
+  check('execute.after shell → untouched', completed('shell', 'b1').result.content.length === 1);
+  check('execute.after without evaluate record → untouched', completed('edit', 'unknown-call').result.content.length === 1);
+  evaluate('edit', [join(REPO, 'README.md')], 'x1'); // вне выгрузки: ни защиты, ни подсказки
+  check('execute.after edit non-1C file → untouched', completed('edit', 'x1').result.content.length === 1);
+
+  // warn: the edit goes through, the warning rides on the tool result
+  writeFileSync(join(SYNTH, '.v8-project.json'), JSON.stringify({ editingAllowedCheck: 'warn' }));
+  try {
+    const warned = evaluate('edit', [join('Catalogs', 'Locked.xml')], 'c3', 's4');
+    check('evaluate edit locked (warn) → effect stays allow', warned.effect === 'allow' && !warned.message, JSON.stringify(warned));
+    const warnedAfter = completed('edit', 'c3', 's4');
+    check('execute.after (warn) → warning in result', /support-guard\] ПРЕДУПРЕЖДЕНИЕ/.test(noticeText(warnedAfter)), noticeText(warnedAfter));
+
+    // Два evaluate для одного вызова: второй (без warning) не должен затирать первый
+    evaluate('edit', [join('Catalogs', 'Locked.xml')], 'c5', 's4');
+    evaluate('edit', [join('Catalogs', 'Editable.xml')], 'c5', 's4');
+    const mergedAfter = completed('edit', 'c5', 's4');
+    check('merged evaluate → warning survives',
+      /support-guard\] ПРЕДУПРЕЖДЕНИЕ/.test(noticeText(mergedAfter)), noticeText(mergedAfter));
+
+    // off: neither deny nor warning
+    writeFileSync(join(SYNTH, '.v8-project.json'), JSON.stringify({ editingAllowedCheck: 'off' }));
+    const off = evaluate('edit', [join('Catalogs', 'Locked.xml')], 'c4', 's5');
+    check('evaluate edit locked (off) → allow', off.effect === 'allow', JSON.stringify(off));
+  } finally {
+    removePathSync(join(SYNTH, '.v8-project.json'));
+  }
+  check('no swallowed errors on the working path', swallowedErrors.length === 0,
+    swallowedErrors.map(String).join('; '));
+
+  // a failing hook must never block the edit — and the swallowed error is reported
+  const reportedErrors = [];
+  const failing = createHookHandlers({
+    guard: () => { throw new Error('boom'); },
+    suggester: () => { throw new Error('boom'); },
+  }, { throttleDirectory: THR, reportError: (error) => reportedErrors.push(error) });
+  const resilient = { sessionID: 's6', action: 'edit', resources: [join('Catalogs', 'Locked.xml')], effect: 'allow',
+    source: { type: 'tool', id: 'f1' } };
+  failing.onPermissionEvaluate(resilient, SYNTH);
+  check('guard throws → edit still allowed', resilient.effect === 'allow', JSON.stringify(resilient));
+  const resilientAfter = { tool: 'edit', status: 'completed', id: 'f1', sessionID: 's6',
+    result: { content: [{ type: 'text', text: 'ok' }] } };
+  failing.onToolExecuteAfter(resilientAfter);
+  check('suggester throws → result untouched', resilientAfter.result.content.length === 1);
+  check('both swallowed errors are reported', reportedErrors.length === 2, String(reportedErrors.length));
 }
 
 console.log(`\n${fail === 0 ? 'ALL OK' : 'FAILURES'}: ${pass} passed, ${fail} failed`);

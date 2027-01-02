@@ -24,6 +24,7 @@
   "params": { "templatePath": "Template.xml" },
   "args_extra": ["-Format", "json"],
   "expect": {
-    "stdoutContains": "areas"
+    "stdoutContains": "areas",
+    "stderrNotContains": ["[WARN]"]
   }
 }

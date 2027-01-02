@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# form-info v1.16 — Analyze 1C managed form structure
+# form-info v1.17 — Analyze 1C managed form structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -643,6 +643,34 @@ def get_support_status_for_path(target_path):
         return "не на поддержке"
 
 
+# ── Paging footer: line range + ready next-page command ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value is False or (isinstance(value, str) and value == ""):
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
+            s = "'" + s.replace("'", "'\\''") + "'"
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
+    return [
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
+    ]
+
+
 # --- Main ---
 
 def main():
@@ -658,7 +686,7 @@ def main():
 
     form_path = args.FormPath
     limit = args.Limit
-    offset = args.Offset
+    offset = max(0, args.Offset)
     expand = args.Expand
 
     # --- Resolve FormPath ---
@@ -989,10 +1017,7 @@ def main():
         hints.append("Hint: use -Expand <name> to expand a collapsed section, -Expand * for all")
     if not args.Handlers and root.xpath(".//d:Events/d:Event | d:Commands/d:Command/d:Action", namespaces=NSMAP):
         hints.append("Hint: use -Handlers to show handler names with their line ranges in Form/Module.bsl")
-    if hints:
-        lines.append("")
-        lines.extend(hints)
-
+    # Подсказки не входят в страницу: печатаются после неё и после футера.
     # --- Truncation protection ---
     total_lines = len(lines)
 
@@ -1002,19 +1027,24 @@ def main():
             sys.exit(0)
         lines = lines[offset:]
 
-    if len(lines) > limit:
+    if limit > 0 and len(lines) > limit:
         shown = lines[:limit]
         for l in shown:
             print(l)
-        remaining = total_lines - offset - limit
-        print("")
-        print(f"[TRUNCATED] Shown {limit} of {total_lines} lines. Use -Offset {offset + limit} to continue.")
-        # Подсказки стоят в конце вывода — при обрезке повторяем их здесь
-        for h in hints:
-            print(h)
+        end = offset + limit
+        paging_cmd = "/form-info " + format_paging_command([
+            "-FormPath", args.FormPath, "-Expand", expand, "-Handlers", bool(args.Handlers),
+            "-Limit", limit, "-Offset", end,
+        ])
+        for fl in paging_footer(total_lines, offset, end, paging_cmd):
+            print(fl)
     else:
         for l in lines:
             print(l)
+    if hints:
+        print("")
+        for h in hints:
+            print(h)
 
 
 if __name__ == "__main__":

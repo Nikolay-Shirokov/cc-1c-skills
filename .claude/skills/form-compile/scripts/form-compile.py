@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# form-compile v1.244 — Compile 1C managed form from JSON or object metadata
+# form-compile v1.248 — Compile 1C managed form from JSON or object metadata
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import copy
@@ -2005,7 +2005,8 @@ def esc_xml_text(s):
 def di_attr(el):
     # DisplayImportance — атрибут открывающего тега элемента (адаптивная важность). "" если нет.
     if isinstance(el, dict) and el.get('displayImportance'):
-        return f' DisplayImportance="{esc_xml(str(el["displayImportance"]))}"'
+        di = normalize_enum_value('DisplayImportance', str(el["displayImportance"]))
+        return f' DisplayImportance="{esc_xml(di)}"'
     return ''
 
 
@@ -4222,9 +4223,11 @@ def resolve_ml_formatted(val):
 COMPANION_STRUCT_KEYS = {
     'width', 'autoMaxWidth', 'maxWidth', 'height', 'autoMaxHeight', 'maxHeight', 'verticalAlign', 'titleHeight',
     'horizontalStretch', 'verticalStretch', 'horizontalAlign', 'groupHorizontalAlign', 'groupVerticalAlign',
-    'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip',
+    'visible', 'hidden', 'enabled', 'disabled', 'hyperlink', 'events', 'tooltip', 'displayImportance',
+    'userVisible', 'skipOnInput', 'shortcut',
     'textColor', 'backColor', 'borderColor', 'font', 'border', 'цветтекста', 'цветфона', 'цветрамки', 'шрифт', 'рамка',
 }
+_LANG_CODE_RE = re.compile(r'^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$')
 
 
 def emit_companion_title(lines, content, indent):
@@ -4241,24 +4244,55 @@ def emit_companion(lines, tag, name, indent, content=None):
         lines.append(f'{indent}<{tag} name="{name}" id="{cid}"/>')
         return
     inner = f'{indent}\t'
+    # DI-only объект ({ displayImportance }) — self-closing, как у платформы.
+    if isinstance(content, dict) and len(content) == 1:
+        k0 = next(iter(content))
+        if isinstance(k0, str) and k0.lower() == 'displayimportance':
+            lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(content)}/>')
+            return
     # DI-Attr от собственного объекта компаньона (не от владельца) — зеркало ps1
     lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(content if isinstance(content, dict) else None)}>')
-    if isinstance(content, dict) and any(k in content for k in COMPANION_STRUCT_KEYS):
+    is_obj = isinstance(content, dict)
+    txt_present = is_obj and 'text' in content
+    lang_map = {}
+    fmt_present = False
+    fmt_val = None
+    if is_obj:
+        lang_map = {k: v for k, v in content.items()
+                    if isinstance(k, str) and _LANG_CODE_RE.match(k)}
+        if 'formatted' in content:
+            fmt_val = content.get('formatted')
+        fmt_present = fmt_val is not None and str(fmt_val) != ''
+    if is_obj and any(k in content for k in COMPANION_STRUCT_KEYS):
         # own-content ПЕРЕД Title (в корпусе layout-first 582 vs 10).
         emit_common_flags(lines, content, inner)
         if get_dsl_bool(content, ['hyperlink'], False):
             lines.append(f'{inner}<Hyperlink>true</Hyperlink>')
         emit_layout(lines, content, inner)
         emit_appearance(lines, content, inner, 'decoration')
-        if 'text' in content:
+        if txt_present:
             emit_companion_title(lines, content, inner)
+        elif lang_map:
+            if fmt_present:
+                emit_companion_title(lines, {'text': lang_map, 'formatted': fmt_val}, inner)
+            else:
+                emit_companion_title(lines, lang_map, inner)
         # ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
         if content.get('tooltip'):
             emit_mltext(lines, inner, 'ToolTip', content['tooltip'])
         # События компаньона (ExtendedTooltip = LabelDecoration: напр. URLProcessing у hyperlink-подсказки)
         emit_events(lines, content, name, inner, 'ExtendedTooltip')
     else:
-        emit_companion_title(lines, content, inner)
+        if is_obj and not txt_present:
+            if lang_map:
+                if fmt_present:
+                    emit_companion_title(lines, {'text': lang_map, 'formatted': fmt_val}, inner)
+                else:
+                    emit_companion_title(lines, lang_map, inner)
+            elif not fmt_present:
+                emit_companion_title(lines, content, inner)
+        else:
+            emit_companion_title(lines, content, inner)
     lines.append(f'{indent}</{tag}>')
 
 
@@ -4280,10 +4314,11 @@ def emit_companion_panel(lines, tag, name, indent, panel):
     has_children = bool(children) and len(children) > 0
     # Платформа пишет <Autofill> только при false; true = дефолт (тег опускается).
     emit_af_false = (autofill is False)
+    di = di_attr(panel)
     if not emit_af_false and not has_children and not halign:
-        lines.append(f'{indent}<{tag} name="{name}" id="{cid}"/>')
+        lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di}/>')
         return
-    lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di_attr(panel if isinstance(panel, dict) else None)}>')
+    lines.append(f'{indent}<{tag} name="{name}" id="{cid}"{di}>')
     if halign:
         lines.append(f'{indent}\t<HorizontalAlign>{halign}</HorizontalAlign>')
     if emit_af_false:
@@ -4368,7 +4403,7 @@ def emit_table_addition(lines, type_key, table_name, indent, override=None):
     m = ADDITION_TYPE_MAP[type_key]
     add_name = f'{table_name}{m["suffix"]}'
     aid = new_id()
-    lines.append(f'{indent}<{m["tag"]} name="{add_name}" id="{aid}">')
+    lines.append(f'{indent}<{m["tag"]} name="{add_name}" id="{aid}"{di_attr(override)}>')
     emit_addition_body(lines, override, table_name, m['type'], add_name, indent)
     lines.append(f'{indent}</{m["tag"]}>')
 

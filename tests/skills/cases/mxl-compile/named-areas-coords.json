@@ -9,7 +9,8 @@
       { "name": "ПолосаСтрок", "rows": "1-2" },
       { "name": "ПолосаКолонок", "cols": "2-4" },
       { "name": "Прямоугольник", "rows": 2, "cols": "2-3" },
-      { "name": "Ячейка", "rows": 1, "cols": 1 }
+      { "name": "Ячейка", "rows": 1, "cols": 1 },
+      { "name": "ПолосаСНачала", "cols": "0-3" }
     ]
   },
   "params": {
@@ -20,7 +21,7 @@
     "files": ["Template.xml"],
     "fileContains": {
       "file": "Template.xml",
-      "text": ["<type>Rows</type>", "<type>Columns</type>", "<type>Rectangle</type>"]
+      "text": ["<type>Rows</type>", "<type>Columns</type>", "<type>Rectangle</type>", "<beginColumn>-1</beginColumn>"]
     }
   }
 }

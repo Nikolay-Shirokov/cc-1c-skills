@@ -1,0 +1,107 @@
+{
+  "name": "Вложенная подсистема: -Actualize без -Object обходит вложенные и возвращает канон каркаса",
+  "setup": "empty-config-221",
+  "idempotent": true,
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Налоги" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Сбор" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел/Subsystems/Налоги.xml"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Subsystem.Раздел.Subsystem.Налоги.Subsystem.Сбор"
+      }
+    },
+    {
+      "editFile": "cfe/Subsystems/Раздел.xml",
+      "replace": "\t\t\t<Content/>\r\n",
+      "with": ""
+    },
+    {
+      "editFile": "cfe/Subsystems/Раздел.xml",
+      "replace": "\t\t<InternalInfo>\r\n\t\t\t<xr:PropertyState>\r\n\t\t\t\t<xr:Property>CommandInterface</xr:Property>\r\n\t\t\t\t<xr:State>Extended</xr:State>\r\n\t\t\t</xr:PropertyState>\r\n\t\t</InternalInfo>",
+      "with": "\t\t<InternalInfo/>"
+    },
+    {
+      "editFile": "cfe/Subsystems/Раздел/Subsystems/Налоги.xml",
+      "replace": "\t\t\t<Content/>\r\n",
+      "with": ""
+    },
+    {
+      "editFile": "cfe/Subsystems/Раздел/Subsystems/Налоги.xml",
+      "replace": "\t\t<InternalInfo>\r\n\t\t\t<xr:PropertyState>\r\n\t\t\t\t<xr:Property>CommandInterface</xr:Property>\r\n\t\t\t\t<xr:State>Extended</xr:State>\r\n\t\t\t</xr:PropertyState>\r\n\t\t</InternalInfo>",
+      "with": "\t\t<InternalInfo/>"
+    },
+    {
+      "editFile": "cfe/Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+      "replace": "\t\t\t<Content/>\r\n",
+      "with": ""
+    },
+    {
+      "editFile": "cfe/Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+      "replace": "\t\t<InternalInfo>\r\n\t\t\t<xr:PropertyState>\r\n\t\t\t\t<xr:Property>CommandInterface</xr:Property>\r\n\t\t\t\t<xr:State>Extended</xr:State>\r\n\t\t\t</xr:PropertyState>\r\n\t\t</InternalInfo>",
+      "with": "\t\t<InternalInfo/>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe"
+  },
+  "args_extra": [
+    "-Actualize"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "[ACTUALIZED] Subsystem.Раздел",
+      "[ACTUALIZED] Subsystem.Раздел.Subsystem.Налоги",
+      "[ACTUALIZED] Subsystem.Раздел.Subsystem.Налоги.Subsystem.Сбор",
+      "old shell: added <Content/>, PropertyState"
+    ],
+    "fileContains": [
+      {
+        "file": "cfe/Subsystems/Раздел.xml",
+        "text": ["<Content/>", "<xr:Property>CommandInterface</xr:Property>"]
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги.xml",
+        "text": ["<Content/>", "<xr:Property>CommandInterface</xr:Property>"]
+      },
+      {
+        "file": "cfe/Subsystems/Раздел/Subsystems/Налоги/Subsystems/Сбор.xml",
+        "text": ["<Content/>", "<xr:Property>CommandInterface</xr:Property>"]
+      }
+    ]
+  }
+}

@@ -1,10 +1,10 @@
 {
-  "name": "Ошибка: -AllExtensions — загрузка частями идёт по одному расширению",
+  "name": "Ошибка: -AllExtensions не поддерживается, грузим по одному",
   "args_extra": ["-ConfigDir", ".", "-Source", "Staged", "-DryRun", "-AllExtensions"],
   "expectError": true,
   "expect": {
     "stdoutContains": [
-      "-AllExtensions cannot be combined with a partial load",
+      "db-load-git does not support -AllExtensions",
       "Загружайте расширения по одному: -Extension <имя>"
     ]
   }

@@ -1,0 +1,46 @@
+{
+  "name": "1cv8: load-only -AllExtensions проверяет каждое расширение с именем",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["LoadConfigFromFiles", "UpdateDBCfg"], "exit": 23 },
+      { "require": ["LoadConfigFromFiles", "-AllExtensions"], "forbid": ["UpdateDBCfg"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtA"], "log": "ExtA: bad\r\n", "exit": 1 },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtB"], "log": "" }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AllExtensions",
+    "-StrictLog"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "Checking extension 'ExtA'...",
+      "Checking extension 'ExtB'...",
+      "ExtA: bad",
+      "may not be applied",
+      "[strict] applicability warnings were found"
+    ]
+  },
+  "noSnapshot": "проверяется заголовок проверки каждого расширения",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/ExtA/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtA</Name></Properties></Configuration></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/ExtB/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtB</Name></Properties></Configuration></MetaDataObject>"
+      }
+    }
+  ]
+}

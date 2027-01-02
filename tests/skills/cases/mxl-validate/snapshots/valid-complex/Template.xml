@@ -135,7 +135,6 @@
 		<r>1</r>
 		<c>0</c>
 		<h>1</h>
-		<w>0</w>
 	</merge>
 	<merge>
 		<r>1</r>
@@ -146,7 +145,6 @@
 		<r>1</r>
 		<c>3</c>
 		<h>1</h>
-		<w>0</w>
 	</merge>
 	<namedItem xsi:type="NamedItemCells">
 		<name>Заголовок</name>

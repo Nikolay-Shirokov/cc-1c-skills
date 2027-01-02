@@ -1,0 +1,60 @@
+{
+  "name": "-Force удаляет макет, но не правит внешнюю ссылку и предупреждает о ней",
+  "setup": "empty-config",
+  "preRun": [
+    {
+      "script": "erf-init/scripts/init",
+      "args": {
+        "-Name": "МойОтчёт",
+        "-SrcDir": "{workDir}"
+      }
+    },
+    {
+      "script": "template-add/scripts/add-template",
+      "args": {
+        "-ObjectName": "МойОтчёт",
+        "-TemplateName": "Макет",
+        "-TemplateType": "SpreadsheetDocument",
+        "-SrcDir": "{workDir}"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "Catalogs/Ссылка.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Root>\n<DefaultTemplate>ExternalReport.МойОтчёт.Template.Макет</DefaultTemplate>\n</Root>\n"
+      }
+    }
+  ],
+  "params": {
+    "objectName": "МойОтчёт",
+    "templateName": "Макет"
+  },
+  "args_extra": [
+    "-Force"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "[unresolved] Catalogs",
+      "Ссылка.xml — <DefaultTemplate>",
+      "[WARN]  -Force: external reference(s) will NOT be modified and will remain broken",
+      "Deleted directory:",
+      "Deleted file:",
+      "Template Макет removed"
+    ],
+    "filesAbsent": [
+      "МойОтчёт/Templates/Макет.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "Catalogs/Ссылка.xml",
+        "text": "<DefaultTemplate>ExternalReport.МойОтчёт.Template.Макет</DefaultTemplate>"
+      },
+      {
+        "file": "МойОтчёт.xml",
+        "text": "<ChildObjects/>"
+      }
+    ]
+  },
+  "noSnapshot": "Проверяется план, удаление макета и неизменность внешней ссылки; временный путь не фиксируется снэпшотом."
+}

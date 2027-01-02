@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# template-add v1.30 — Add template to 1C object (+write_xml_file/write_utf8_bom: общий эталон записи)
+# template-add v1.31 — Add template to 1C object (+write_xml_file/write_utf8_bom: общий эталон записи)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -693,15 +693,11 @@ def main():
         write_utf8_bom(template_file_path, "")
 
     elif template_type == "SpreadsheetDocument":
-        # Пустой макет — самозакрывающимся корнем: пустых пар платформа не пишет
-        # ни в одной форме (0 на 65 040 XML выгрузки acc_8.3.27, включая разнесённые
-        # по строкам). Для XML `<A/>` и `<A></A>` тождественны по спецификации.
+        # Пустой макет — самозакрывающимся каноническим <document>: платформа
+        # принимает его (8.3.24 и 8.5.1) и при выгрузке пишет именно эту форму.
         content = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<SpreadsheetDocument xmlns="http://v8.1c.ru/spreadsheet/document"'
-            ' xmlns:ss="http://v8.1c.ru/spreadsheet/document"'
-            ' xmlns:v8="http://v8.1c.ru/8.1/data/core"'
-            ' xmlns:xs="http://www.w3.org/2001/XMLSchema"/>'
+            '<document xmlns="http://v8.1c.ru/8.2/data/spreadsheet"/>'
         )
         write_xml_file(template_file_path, content)
 

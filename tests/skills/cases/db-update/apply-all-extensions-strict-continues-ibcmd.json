@@ -1,0 +1,33 @@
+{
+  "name": "ibcmd: strict-предупреждение не обрывает остальные расширения",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["extension", "list"], "stdout": "name : \"ExtA\"\nname : \"ExtB\"\n" },
+      { "require": ["config apply", "--extension=ExtA"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtA"], "log": "ExtA: bad\r\n", "exit": 1 },
+      { "require": ["config apply", "--extension=ExtB"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtB"], "log": "" },
+      { "require": ["config apply"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakeIbcmd}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-AllExtensions",
+    "-StrictLog"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "Updating extension 'ExtA' (1/2)...",
+      "Extension 'ExtA' updated successfully",
+      "Updating extension 'ExtB' (2/2)...",
+      "Extension 'ExtB' updated successfully",
+      "ExtA: bad",
+      "[strict] applicability warnings were found"
+    ]
+  },
+  "noSnapshot": "проверяется продолжение цикла после strict"
+}

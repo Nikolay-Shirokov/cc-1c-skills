@@ -1,0 +1,26 @@
+{
+  "name": "Ошибка: недопустимый диапазон cols в columnMerges",
+  "input": {
+    "columns": 3,
+    "columnMerges": [
+      {
+        "cols": "2-1"
+      }
+    ],
+    "areas": [
+      {
+        "rows": [
+          [
+            "A",
+            "B",
+            "C"
+          ]
+        ]
+      }
+    ]
+  },
+  "params": {
+    "outputPath": "Template.xml"
+  },
+  "expectError": "Invalid 'cols' value \"2-1\": columnMerges item 1"
+}

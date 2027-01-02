@@ -29,7 +29,7 @@ import {
   pickFromSelectionForm, isTypeDialog, pickFromTypeDialog,
   fillReferenceField, selectValue,
 } from '../forms/select-value.mjs';
-import { pasteText } from '../core/clipboard.mjs';
+import { pasteText, isClipboardLockTimeout } from '../core/clipboard.mjs';
 
 /**
  * Fill a choice cell (_CB iCB, buttonKind==='choice') whose INPUT is already focused.
@@ -125,6 +125,7 @@ async function fillChoiceCell(formNum, text, { type = null, fieldLabel = '' } = 
     try {
       await pickFromTypeDialog(choiceForm, type || text);
     } catch (e) {
+      if (isClipboardLockTimeout(e)) throw e;
       return { ok: false, error: 'not_found', message: e.message };
     }
     await waitForStable(formNum);
@@ -377,6 +378,7 @@ export async function fillTableRow(fields, { tab, add, row, table, scroll } = {}
             try {
               await pickFromTypeDialog(selForm, info.value);
             } catch (e) {
+              if (isClipboardLockTimeout(e)) throw e;
               return { field: key, ok: false, error: 'not_found', message: e.message };
             }
             await waitForStable(formNum);
@@ -963,6 +965,8 @@ export async function fillTableRow(fields, { tab, add, row, table, scroll } = {}
 
   } catch (e) {
     if (e.message.startsWith('fillTableRow:')) throw e;
-    throw new Error(`fillTableRow: ${e.message}`);
+    const wrapped = new Error(`fillTableRow: ${e.message}`, { cause: e });
+    if (e.code) wrapped.code = e.code;
+    throw wrapped;
   }
 }

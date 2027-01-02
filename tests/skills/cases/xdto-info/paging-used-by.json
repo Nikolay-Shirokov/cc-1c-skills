@@ -1,0 +1,22 @@
+{
+  "name": "Режим used-by тоже режется по строкам с NEXT PAGE",
+  "caseFiles": ["common.xsd", "uses-common.xsd"],
+  "preRun": [
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/common.xsd", "-OutputDir": "{workDir}" } },
+    { "script": "xdto-compile/scripts/xdto-compile", "args": { "-XsdPath": "{workDir}/uses-common.xsd", "-OutputDir": "{workDir}" } }
+  ],
+  "params": { "packagePath": ".", "outFile": "paging-used-by.txt" },
+  "args_extra": ["-Mode", "used-by", "-Name", "Справочник", "-Limit", "2"],
+  "expect": {
+    "fileContains": {
+      "file": "paging-used-by.txt",
+      "text": [
+        "[TRUNCATED] Showing lines 1-2 of 5 (3 more).",
+        "NEXT PAGE (lines 3-4): /xdto-info",
+        "-Name Справочник -Mode used-by",
+        "-Limit 2 -Offset 2"
+      ]
+    }
+  },
+  "noSnapshot": "навык только читает — проверяется вывод в файле"
+}

@@ -1,4 +1,4 @@
-﻿# db-create v1.25 — Create 1C information base
+﻿# db-create v1.28 — Create 1C information base
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 # NB: *nix-раскладку платформы (/opt/1cv8/<ver>/1cv8, без .exe) знает только .py-порт — PS на *nix не исполняется.
 <#
@@ -25,10 +25,10 @@
     Путь к файлу шаблона (.cf или .dt)
 
 .PARAMETER AddToList
-    Добавить в список баз 1С
+    Добавить в список баз 1С (только 1cv8)
 
 .PARAMETER ListName
-    Имя базы в списке
+    Имя базы в списке (только 1cv8; подразумевает -AddToList)
 
 .PARAMETER AdditionalV8Arguments
     Дополнительные аргументы запуска 1cv8.exe (например /UseHwLicenses+)
@@ -109,8 +109,8 @@ $script:IbcmdOwnedKeys = @(
     '--import', '--export', '--apply', '--force', '--create-database',
     '--user', '--password'
 )
-$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP')
-$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd')
+$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N')
+$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd', '--user')
 
 function Test-ArgKeyMatch {
     # A token matches a key when it equals the key, or starts with it and the next
@@ -691,12 +691,15 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     if ($engine -eq "ibcmd") {
         # --- ibcmd branch (file infobase only) ---
+        if ($AddToList -or $ListName) {
+            Write-Host "[WARN] -AddToList/-ListName are not supported by ibcmd — the base will not be added to the 1C base list." -ForegroundColor Yellow
+        }
         $arguments = @("infobase", "create", "--db-path=$InfoBasePath", "--create-database")
         if ($UseTemplate) {
             if ([System.IO.Path]::GetExtension($UseTemplate) -ieq ".dt") {
                 $arguments += "--restore=$UseTemplate"
             } else {
-                $arguments += "--load=$UseTemplate", "--apply"
+                $arguments += "--load=$UseTemplate", "--apply", "--force"
             }
         }
         $arguments += "--data=$tempDir"
@@ -736,7 +739,7 @@ try {
     }
 
     # --- Add to list ---
-    if ($AddToList) {
+    if ($AddToList -or $ListName) {
         if ($ListName) {
             $arguments += "/AddToList", (ConvertTo-QuotedText $ListName)
         } else {

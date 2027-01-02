@@ -1,0 +1,30 @@
+{
+  "name": "dataSetLinks: linkConditionExpression до startExpression — порядок XSD",
+  "params": { "outputPath": "Template.xml" },
+  "input": {
+    "dataSets": [
+      {
+        "name": "Н1",
+        "query": "ВЫБРАТЬ 1 КАК Поле1, 2 КАК Поле2",
+        "fields": ["Поле1: decimal(10,0)", "Поле2: decimal(10,0)"]
+      },
+      {
+        "name": "Н2",
+        "query": "ВЫБРАТЬ 1 КАК Поле1, 2 КАК Поле2",
+        "fields": ["Поле1: decimal(10,0)", "Поле2: decimal(10,0)"]
+      }
+    ],
+    "dataSetLinks": [{
+      "source": "Н1",
+      "dest": "Н2",
+      "sourceExpr": "Поле1",
+      "destExpr": "Поле1",
+      "parameter": "ПарамСвязи",
+      "parameterListAllowed": true,
+      "startExpression": "Поле1 = 1",
+      "linkConditionExpression": "Поле1 = Поле1"
+    }]
+  },
+  "validatePath": "Template.xml",
+  "expect": { "files": ["Template.xml"] }
+}

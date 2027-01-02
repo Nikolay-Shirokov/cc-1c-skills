@@ -1,0 +1,44 @@
+{
+  "name": "Объект с тем же префиксом в имени не исключается из скана ссылок",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Заказ"
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "Catalogs/ЗаказКлиента/Ext/Module.bsl",
+        "content": "Процедура Тест()\n\tСправочники.Заказ;\nКонецПроцедуры\n"
+      }
+    }
+  ],
+  "params": {
+    "object": "Catalog.Заказ"
+  },
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "Found 1 reference(s) to Catalog.Заказ:",
+      "[unresolved] Catalogs",
+      "Module.bsl — pattern: Справочники.Заказ",
+      "[BLOCKED] Removal stopped: 1 reference(s) found. No changes made."
+    ],
+    "files": [
+      "Catalogs/Заказ.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "Catalogs/ЗаказКлиента/Ext/Module.bsl",
+        "text": "Справочники.Заказ"
+      }
+    ]
+  }
+}

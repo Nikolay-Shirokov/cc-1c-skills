@@ -1,0 +1,12 @@
+{
+  "name": "mxl-validate: legacy <SpreadsheetDocument> с содержимым — отказ, а не ложный OK",
+  "setup": "fixture:legacy-root-with-content",
+  "params": { "templatePath": "Template.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "[ERROR] 1. Legacy <SpreadsheetDocument> root has content — re-save it as the canonical <document>; only an empty legacy scaffold is accepted"
+    ]
+  }
+}

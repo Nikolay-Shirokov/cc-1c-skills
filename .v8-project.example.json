@@ -1,5 +1,6 @@
 {
   "v8path": "C:\\Program Files\\1cv8\\8.3.24.1691\\bin",
+  "secureCommandLine": false,
   "databases": [
     {
       "id": "dev",
@@ -57,6 +58,9 @@
     }
   ],
   "default": "dev",
+  "webTest": {
+    "stateDir": ".web-test-state"
+  },
   "webPath": "C:\\tools\\apache24",
   "ffmpegPath": "C:\\tools\\ffmpeg\\bin\\ffmpeg.exe",
   "tts": {

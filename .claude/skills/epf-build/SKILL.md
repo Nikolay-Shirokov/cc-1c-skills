@@ -11,6 +11,8 @@ allowed-tools:
 
 # /epf-build — Сборка обработки
 
+> Пароль может быть ссылкой `secret://provider/ref` — навык разрешит её.
+
 ## Usage
 
 ```

@@ -1,4 +1,4 @@
-// web-test cli/commands/slides v1.5 — play / preview: slides without 1C (blank Chromium page 1920×1080)
+// web-test cli/commands/slides v1.6 — play / preview / deck: slides without 1C (blank Chromium page 1920×1080)
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 //
 // A slides module: `export default [spec, ...]`, optional `export const tts = {...}` and `export const theme = {...}`.
@@ -16,7 +16,7 @@ import { resolveMusic, PRESETS } from '../../engine/recording/music.mjs';
 import { out, die } from '../util.mjs';
 
 async function loadModule(file) {
-  if (!file) die('Usage: run.mjs play <slides.mjs> --out=<file.mp4> | run.mjs preview <slides.mjs> [--out-dir=<dir>]');
+  if (!file) die('Usage: run.mjs play <slides.mjs> --out=<file.mp4> | run.mjs preview <slides.mjs> [--out-dir=<dir>] | run.mjs deck <slides.mjs> --out=<file.html>');
   const abs = resolve(file);
   let mod;
   try { mod = await import(pathToFileURL(abs).href); }
@@ -111,6 +111,16 @@ export async function cmdPreview(file, outDir) {
       }
       return { ok: true, dir, shots: shots.length, addresses, warnings };
     });
+    out(res);
+  } catch (e) { fail(e); }
+}
+
+export async function cmdDeck(file, outFile, { thumbs = true } = {}) {
+  const { slides, theme } = await loadModule(file);
+  if (!outFile) die('deck: --out=<file.html> is required');
+  try {
+    const { buildDeck } = await import('../../engine/recording/slides/deck.mjs');
+    const res = await buildDeck({ slides, theme, outFile: resolve(outFile), thumbs });
     out(res);
   } catch (e) { fail(e); }
 }

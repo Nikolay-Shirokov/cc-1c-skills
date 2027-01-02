@@ -15,6 +15,8 @@ allowed-tools:
 отдельным шагом после загрузки. У `/db-load-xml` и `/db-load-git` то же самое делает
 ключ `-UpdateDB`.
 
+> Пароль может быть ссылкой `secret://provider/ref` — навык разрешит её.
+
 ## Usage
 
 ```

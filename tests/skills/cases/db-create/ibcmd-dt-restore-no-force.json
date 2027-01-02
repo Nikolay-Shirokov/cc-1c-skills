@@ -1,0 +1,37 @@
+{
+  "name": "ibcmd: шаблон DT восстанавливается без --force",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "ibcmd.cmd",
+        "content": "@echo off\r\necho ARGS: %*\r\nif not exist \"%~dp0ib\\\" mkdir \"%~dp0ib\"\r\n> \"%~dp0ib\\1Cv8.1CD\" echo stub\r\nexit /b 0\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "template.dt",
+        "content": "stub"
+      }
+    }
+  ],
+  "expect": {
+    "stdoutContains": [
+      "ARGS: infobase create",
+      "--restore="
+    ],
+    "stdoutNotContains": "--force",
+    "files": [
+      "ib/1Cv8.1CD"
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{workDir}\\ibcmd.cmd",
+    "-InfoBasePath",
+    "{workDir}\\ib",
+    "-UseTemplate",
+    "{workDir}\\template.dt"
+  ],
+  "noSnapshot": "проверяется вызов платформы",
+  "osOnly": "win32"
+}

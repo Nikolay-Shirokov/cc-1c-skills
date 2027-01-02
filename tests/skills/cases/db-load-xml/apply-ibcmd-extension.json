@@ -1,0 +1,39 @@
+{
+  "name": "ibcmd: -Extension с -UpdateDB передаёт --extension и в import, и в apply",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["all-extensions"], "exit": 23 },
+      { "require": ["config import", "--extension=Demo"], "log": "" },
+      { "require": ["config import"], "exit": 23 },
+      { "require": ["config apply", "--extension=Demo"], "log": "" },
+      { "require": ["config apply"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakeIbcmd}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-Extension",
+    "Demo",
+    "-UpdateDB",
+    "-NoApplyCheck"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "--extension=Demo",
+      "Extension 'Demo' updated successfully"
+    ]
+  },
+  "noSnapshot": "проверяется вызов платформы",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ]
+}

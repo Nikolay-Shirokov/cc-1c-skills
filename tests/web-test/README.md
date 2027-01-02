@@ -97,6 +97,8 @@ node .claude/skills/web-test/scripts/run.mjs test tests/web-test/ -- --rebuild-e
 | Переменная | Значение |
 |---|---|
 | `WEB_TEST_PRESERVE_CLIPBOARD=0` | Отключить save/restore буфера обмена вокруг `pasteText` |
+| `WEB_TEST_USER` / `WEB_TEST_PASSWORD` | Логин для `start`/`run`; флаг важнее, env очищается до запуска браузера |
+| `CC_1C_SKILLS_SECRETS_CONFIG` | Абсолютный путь к пользовательскому конфигу провайдеров `secret://` |
 | `WEBTEST_HOOKS_RUNTIME=python` | Использовать py-версии скиллов вместо ps1 (для не-Windows) |
 
 ## Фикстура зависания — `_hang/`
@@ -227,9 +229,74 @@ node tests/web-test/_login/check.mjs
 **Когда гонять:** правки `navigateTo` / `describeStartRefusal` в `engine/core/session.mjs`, разбора
 `--user=` / `--password=` в `run.mjs` и проверки полей входа в `cli/commands/test.mjs`.
 
+## Фикстура сеансов — `_sessions/`
+
+Не часть регресса: проверяет именованные сеансы и каталог состояния без 1С и Chromium.
+
+```bash
+node tests/web-test/_sessions/check.mjs
+```
+
+`check.mjs` закрепляет: валидацию имён `--session`, приоритет `WEB_TEST_STATE_DIR` → `webTest.stateDir` → `.web-test-state` проекта → копия навыка, прощающий разбор путей, двухфазный резерв (`wx`) и атомарную замену, матрицу liveness по `/status`, token mismatch, legacy-мост, листинг `sessions`, имена скриншотов ошибок и CLI-smoke без браузера.
+
+**Когда гонять:** правки `cli/session-store.mjs`, `cli/session.mjs`, разбора `--session` в `run.mjs` и `cli/exec-context.mjs`.
+
+## Фикстура clipboard — `_clipboard/`
+
+Не часть регресса: проверяет межпроцессную сериализацию вставок через OS clipboard без 1С и браузера.
+
+```bash
+node tests/web-test/_clipboard/check.mjs
+```
+
+`check.mjs` закрепляет: путь lock-файла (хэш пользователя в tmpdir), claim/release, режим `0600`, свежий частично записанный файл не отбирается, старый битый/мёртвый pid — stale, живой держатель не отбирается по возрасту, release по токену, межпроцессный contention через `holder.mjs`, crash recovery и кириллический путь. `WEB_TEST_PRESERVE_CLIPBOARD=0` отключает save/restore, но не сериализацию.
+
+**Когда гонять:** правки `engine/core/clipboard-lock.mjs`, `engine/core/clipboard.mjs` или мест вызова `pasteText`.
+
+## Фикстура источников логина — `_credentials/`
+
+Не часть регресса: проверяет `WEB_TEST_USER` / `WEB_TEST_PASSWORD` для `start`/`run` без 1С и Chromium.
+
+```bash
+node tests/web-test/_credentials/check.mjs
+```
+
+`check.mjs` закрепляет: приоритет по каждому полю (флаг → env), смешивание источников, пустой пароль как допустимое значение, ошибки пустого user и пароля без user с указанием источника, игнор env при `--web`, очистку env и отсутствие наследования дочерним процессом. CLI-кейсы падают на валидации до запуска браузера.
+
+**Когда гонять:** правки `cli/credentials.mjs`, разбора логина в `run.mjs`, доков про `--user`/`--password`.
+
+## Фикстура ссылок на секреты — `_secrets/`
+
+Не часть регресса: проверяет `secret://`-пароли и провайдеров без 1С и Chromium.
+
+```bash
+node tests/web-test/_secrets/check.mjs
+```
+
+`check.mjs` закрепляет: всё, что не является ссылкой на `env` или зарегистрированного провайдера, уходит литералом; `env` (значение, пусто, отсутствие, регистр Windows, own-property); exec-провайдера (значение, пробелы, `\n`/`\r\n`, пустой stdout, exit, таймаут, spawn failure, подстановка всех `{ref}`); конфиг (`version`, пути Windows/POSIX, `CC_1C_SKILLS_SECRETS_CONFIG`, валидацию, кэш); отказ для ссылки в `user`; резолв `connect`/`createContext` **до** запуска браузера.
+
+**Когда гонять:** правки `engine/core/secrets.mjs`, `engine/core/session.mjs` (`connect`/`createContext`), доков про `secret://`.
+
+## Фикстура одного `exec` на сеанс — `_exec-busy/`
+
+Не часть регресса: проверяет `execBusy` в HTTP-сервере `start` без 1С и Chromium.
+
+```bash
+node tests/web-test/_exec-busy/check.mjs
+```
+
+`check.mjs` поднимает настоящий `createHandler` в процессе теста (фейковый только `/status`) и пишет
+временный файл сеанса. Первый `exec` паркуется внутри `executeScript`; пока он жив, прямой `POST /exec`
+и второй CLI-`exec` получают `409 session-busy` (код второго не выполняется, подсказка не предлагает
+`stop`), `/status` продолжает отвечать. После завершения первого флаг снимается и повторный `exec` проходит.
+
+**Когда гонять:** правки `/exec` в `cli/server.mjs`, `cli/commands/exec.mjs` или `cli/exec-context.mjs`
+(глобальное состояние `console`/`page`).
+
 ## Артефакты
 
 - `tests/web-test/error-*.png` — скриншоты упавших шагов (auto на `--screenshot=on-failure`)
+- `.web-test-state/error-shots/` — скриншоты ошибок `exec`/`run` в каталоге состояния проекта
 - `tests/web-test/_allure/` — Allure-результаты (на `--format=allure`)
 - `tests/skills/.cache/webtest-stand/` — lockfiles стенда (config-hash, epf-hash, data-hash)
 

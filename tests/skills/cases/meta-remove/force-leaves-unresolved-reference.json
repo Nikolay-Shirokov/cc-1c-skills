@@ -1,0 +1,41 @@
+{
+  "name": "-Force очищает form-слоты, но предупреждает об unresolved-ссылке",
+  "setup": "fixture:commonform-referenced",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "Reports/Отчёт/Ext/Module.bsl",
+        "content": "Процедура Тест()\n\tСообщить(CommonForms.МояФорма);\nКонецПроцедуры\n"
+      }
+    }
+  ],
+  "object": "CommonForm.МояФорма",
+  "args_extra": [
+    "-Force"
+  ],
+  "noSnapshot": "Проверяются предупреждение об unresolved-ссылке и очистка слотов; временный путь не фиксируется снэпшотом.",
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "[WARN]  -Force: proceeding despite 3 reference(s)",
+      "will clear 2 form slot reference(s)",
+      "will NOT fix 1 reference(s); they will remain broken in: Reports",
+      "Cleared in Configuration.xml: DefaultReportForm",
+      "[WARN]  Unresolved reference(s) were NOT modified and remain broken:",
+      "Module.bsl — pattern: CommonForms.МояФорма"
+    ],
+    "filesAbsent": [
+      "CommonForms/МояФорма.xml"
+    ],
+    "fileContains": [
+      {
+        "file": "Reports/Отчёт/Ext/Module.bsl",
+        "text": "CommonForms.МояФорма"
+      },
+      {
+        "file": "Configuration.xml",
+        "text": "<DefaultReportForm/>"
+      }
+    ]
+  }
+}

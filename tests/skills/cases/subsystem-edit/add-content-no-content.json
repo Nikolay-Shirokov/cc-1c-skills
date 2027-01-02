@@ -1,0 +1,54 @@
+{
+  "name": "Состав без <Content>: remove — предупреждение, add-content создаёт элемент",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": { "type": "Catalog", "name": "Товары" },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": { "type": "Document", "name": "Заказ" },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Склад" },
+      "args": { "-DefinitionFile": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "editFile": "Subsystems/Склад.xml",
+      "replace": "\t\t\t<Content/>\r\n",
+      "with": ""
+    }
+  ],
+  "params": { "subsystemPath": "Subsystems/Склад.xml" },
+  "input": [
+    { "operation": "remove-content", "value": "Catalog.Товары" },
+    { "operation": "add-content", "value": "Document.Заказ" }
+  ],
+  "expect": {
+    "stdoutContains": [
+      "Content item not found: Catalog.Товары",
+      "Created <Content> element",
+      "Added content: Document.Заказ"
+    ],
+    "fileContains": {
+      "file": "Subsystems/Склад.xml",
+      "text": [
+        "<Content>",
+        "<xr:Item xsi:type=\"xr:MDObjectRef\">Document.Заказ</xr:Item>"
+      ]
+    },
+    "fileNotContains": [
+      {
+        "file": "Subsystems/Склад.xml",
+        "text": "</Content></Properties>"
+      },
+      {
+        "file": "Subsystems/Склад.xml",
+        "text": "\r\n\t\t<Content>"
+      }
+    ]
+  }
+}

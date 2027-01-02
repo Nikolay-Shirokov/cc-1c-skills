@@ -4,7 +4,7 @@
 
 import { execFileSync, execFile } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, unlinkSync, readFileSync, writeFileSync,
-         readdirSync, statSync, copyFileSync, chmodSync } from 'fs';
+         readdirSync, statSync, copyFileSync, chmodSync, realpathSync } from 'fs';
 import { createHash } from 'crypto';
 import { join, resolve, dirname, relative, basename, extname } from 'path';
 import { tmpdir, cpus } from 'os';
@@ -214,42 +214,76 @@ function resolveExecCwd(cwd, workDir) {
   return undefined;
 }
 
-function execSkillRaw(runtime, scriptPath, args, cwd) {
-  const execCwd = cwd || REPO_ROOT;
-  if (runtime === 'python') {
-    return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
-      encoding: 'utf8',
-      timeout: 60_000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      cwd: execCwd,
-    });
-  }
-  // PowerShell
-  return execFileSync(process.env.POWERSHELL || 'powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', scriptPath, ...args
-  ], {
-    encoding: 'utf8',
-    timeout: 60_000,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    cwd: execCwd,
-  });
+function caseTimeoutMs(caseData) {
+  const v = caseData && caseData.timeoutMs;
+  return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : 60_000;
 }
 
-function execSkillAsync(runtime, scriptPath, args, cwd) {
+function stepTimeoutMs(step, caseData) {
+  const v = step && step.timeoutMs;
+  return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : caseTimeoutMs(caseData);
+}
+
+function isTimeout(error) {
+  return !!(error && (error.killed || error.signal === 'SIGTERM'));
+}
+
+function timeoutError(error, timeoutMs) {
+  const err = new Error(`timed out after ${timeoutMs} ms`);
+  err.status = error.status ?? null;
+  err.signal = error.signal;
+  err.stdout = error.stdout;
+  err.stderr = error.stderr;
+  err.timedOut = true;
+  return err;
+}
+
+function execSkillRaw(runtime, scriptPath, args, cwd, timeoutMs = 60_000, extraEnv = {}) {
+  const execCwd = cwd || REPO_ROOT;
+  const env = { ...process.env, ...extraEnv };
+  try {
+    if (runtime === 'python') {
+      return execFileSync(process.env.PYTHON || 'python', [scriptPath, ...args], {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: execCwd,
+        env,
+      });
+    }
+    // PowerShell
+    return execFileSync(process.env.POWERSHELL || 'powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath, ...args
+    ], {
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: execCwd,
+      env,
+    });
+  } catch (e) {
+    if (isTimeout(e)) throw timeoutError(e, timeoutMs);
+    throw e;
+  }
+}
+
+function execSkillAsync(runtime, scriptPath, args, cwd, timeoutMs = 60_000, extraEnv = {}) {
   return new Promise((resolve, reject) => {
     const execCwd = cwd || REPO_ROOT;
+    const env = { ...process.env, ...extraEnv };
     const cmd = runtime === 'python'
       ? [process.env.PYTHON || 'python', [scriptPath, ...args]]
       : [process.env.POWERSHELL || 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args]];
 
     const child = execFile(cmd[0], cmd[1], {
       encoding: 'utf8',
-      timeout: 60_000,
+      timeout: timeoutMs,
       cwd: execCwd,
+      env,
     }, (error, stdout, stderr) => {
       if (error) {
-        const err = new Error(error.message);
+        const err = isTimeout(error) ? timeoutError(error, timeoutMs) : new Error(error.message);
         err.status = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 1 : (error.code ?? 1);
         err.stdout = stdout || '';
         err.stderr = stderr || '';
@@ -270,7 +304,10 @@ function createWorkspace(fixturePath, readOnly) {
     // Use fixture path directly without copying (for large external dirs)
     return { path: fixturePath, readOnly: true };
   }
-  const tmp = mkdtempSync(join(tmpdir(), 'skill-test-'));
+  // Канонический путь нужен для сверки с Resolve-Path/abspath ребёнка: на macOS /var → /private/var,
+  // на Windows TEMP может быть 8.3-коротким. Без него ожидания {workDir} расходятся с фактическим
+  // путём в сообщениях.
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'skill-test-')));
   if (fixturePath) {
     copyTreeSync(fixturePath, tmp);
   }
@@ -298,7 +335,22 @@ function cleanupWorkspace(ws) {
 // выбор платформы пришлось бы писать двумя копиями под osOnly.
 function substPlaceholders(s, workDir) {
   const fakePath = join(workDir, process.platform === 'win32' ? 'fake.cmd' : 'fake.sh');
-  return s.replaceAll('{workDir}', workDir).replaceAll('{fakePlatform}', fakePath).replaceAll('{repoRoot}', REPO_ROOT);
+  const fakeIbcmd = join(workDir, process.platform === 'win32' ? 'ibcmd.cmd' : 'ibcmd.sh');
+  const pathSep = process.platform === 'win32' ? '\\' : '/';
+  return s.replaceAll('{workDir}', workDir).replaceAll('{pathSep}', pathSep)
+    .replaceAll('{fakePlatform}', fakePath).replaceAll('{fakeIbcmd}', fakeIbcmd)
+    .replaceAll('{repoRoot}', REPO_ROOT)
+    .replaceAll('{node}', process.execPath);
+}
+
+// Per-case environment for the skill invocation. Values are strings with the same
+// placeholders as args; merged over process.env (the case can override, e.g. PATH).
+function caseEnv(caseData, workDir) {
+  const out = {};
+  for (const [k, v] of Object.entries(caseData.env || {})) {
+    out[k] = substPlaceholders(String(v), workDir);
+  }
+  return out;
 }
 
 function substDeep(value, workDir) {
@@ -368,6 +420,12 @@ function buildArgs(skillConfig, caseData, workDir, inputFilePath, runtime) {
             break;
           }
           args.push(join(workDir, ''));
+        } else if (String(wpVal).includes('|') &&
+          ((caseData.cwd || skillConfig.cwd) === 'workDir' ||
+            (typeof (caseData.cwd || skillConfig.cwd) === 'string' && (caseData.cwd || skillConfig.cwd).startsWith('workDir/')))) {
+          // Batch: paths must stay relative so the child resolves them against its cwd.
+          // Joining the whole pipe string would make only the first path absolute.
+          args.push(substPlaceholders(String(wpVal), workDir));
         } else {
           args.push(join(workDir, wpVal));
         }
@@ -401,14 +459,105 @@ function buildArgs(skillConfig, caseData, workDir, inputFilePath, runtime) {
 
 // ─── Фейковая платформа ─────────────────────────────────────────────────────
 // Кейс объявляет ЛОГ и код возврата, а не механику запуска. Раннер сам кладёт .cmd или .sh
-// под текущую ОС, поэтому один кейс проверяется на обеих. Раньше каждый такой сценарий
-// приходилось дублировать -posix двойником, и забытый двойник означал дыру: у db-repo на
-// маке выполнялся 1 кейс из 12, и заметили это случайно.
-// Второй ответ — на проверку применимости расширения: навык запускает её ОТДЕЛЬНЫМ процессом
-// (в одной командной строке платформа выполнила бы только последнюю команду), поэтому фейк
-// отличает проверку по составу аргументов, а не по номеру вызова.
-const FAKE_PLATFORM_CMD = "@echo off\r\nrem SELF запоминаем ДО цикла: shift сдвигает и %0, после него %~dp0 указывает не на скрипт\r\nset SELF=%~dp0\r\nset KIND=main\r\n:loop\r\nif \"%~1\"==\"\" goto done\r\nif /i \"%~1\"==\"/Out\" set OUT=%~2\r\nif /i \"%~1\"==\"/CheckCanApplyConfigurationExtensions\" set KIND=check\r\nif /i \"%~1\"==\"/CheckConfig\" set KIND=check\r\nshift\r\ngoto loop\r\n:done\r\nLINGERif \"%KIND%\"==\"check\" if exist \"%SELF%log_check.txt\" (copy /y \"%SELF%log_check.txt\" \"%OUT%\" >nul & exit /b CHECKCODE)\r\ncopy /y \"%SELF%log.txt\" \"%OUT%\" >nul\r\nexit /b EXITCODE\r\n";
-const FAKE_PLATFORM_SH = "#!/bin/sh\n# Фейк платформы для *nix: вычитывает путь из /Out и кладёт туда готовый лог.\n# Значение /Out несёт кавычки ВНУТРИ токена (соглашение 1С, см. run_v8) — в batch их\n# снимает %~2, в sh их надо снять руками, иначе cp целится в имя с кавычками.\nSELF=$(dirname \"$0\")\nOUT=\"\"\nKIND=main\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"/CheckCanApplyConfigurationExtensions\" ] || [ \"$1\" = \"/CheckConfig\" ]; then\n    KIND=check\n  fi\n  if [ \"$1\" = \"/Out\" ]; then\n    OUT=\"$2\"\n    OUT=\"${OUT#\\\"}\"\n    OUT=\"${OUT%\\\"}\"\n  fi\n  shift\ndone\nLINGERif [ \"$KIND\" = check ] && [ -f \"$SELF/log_check.txt\" ]; then\n  cp \"$SELF/log_check.txt\" \"$OUT\"\n  exit CHECKCODE\nfi\ncp \"$SELF/log.txt\" \"$OUT\"\nexit EXITCODE\n";
+// под текущую ОС, поэтому один кейс проверяется на обеих. Второй ответ — на проверку
+// применимости расширения: навык запускает её ОТДЕЛЬНЫМ процессом (в одной командной строке
+// платформа выполнила бы только последнюю команду), поэтому фейк отличает проверку по составу
+// аргументов, а не по номеру вызова.
+//
+// Разбор общий (Node-хелпер): он же раскрывает опциональный /@-файл (issue #143) — иначе в
+// защищённом режиме argv содержит только /@"путь", и /Out фейку не виден. Кодировка файла —
+// по умолчанию windows-1251 на Windows (на Windows с другой ANSI-кодировкой задайте
+// spec.commandFileEncoding) и utf-8 на POSIX. Обёртки .cmd/.sh остаются точками входа.
+const FAKE_PLATFORM_HELPER = String.raw`import { readFileSync, copyFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+
+const SELF = dirname(fileURLToPath(import.meta.url));
+const EXITCODE = Number('@@EXIT@@');
+const CHECKCODE = Number('@@CHECK@@');
+const LINGER = Number('@@LINGER@@');
+const ECHOARGS = @@ECHO@@;
+const ENCODING = '@@ENC@@';
+
+// Разбиение командной строки 1С: пробел вне кавычек — разделитель, удвоенная кавычка
+// внутри значения — литеральная кавычка. Кавычки в токене снимаются.
+function splitLine(line) {
+  const out = [];
+  let cur = '';
+  let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+      else inQ = !inQ;
+    } else if (!inQ && (c === ' ' || c === '\t' || c === '\r' || c === '\n')) {
+      if (cur) { out.push(cur); cur = ''; }
+    } else {
+      cur += c;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function expand(argv) {
+  const out = [];
+  for (const a of argv) {
+    if (!a.startsWith('/@')) { out.push(a); continue; }
+    let file = a.slice(2);
+    if (file.length > 1 && file[0] === '"' && file[file.length - 1] === '"') file = file.slice(1, -1);
+    out.push(...splitLine(new TextDecoder(ENCODING).decode(readFileSync(file))));
+  }
+  return out;
+}
+
+const args = expand(process.argv.slice(2));
+if (ECHOARGS) console.log('ARGS: ' + args.join(' '));
+let out = '';
+let kind = 'main';
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '/Out') out = args[i + 1] || '';
+  if (args[i] === '/CheckCanApplyConfigurationExtensions' || args[i] === '/CheckConfig') kind = 'check';
+}
+if (LINGER > 0) {
+  spawn(process.execPath, ['-e', 'setTimeout(()=>{},' + (LINGER * 1000) + ')'],
+        { detached: true, stdio: 'inherit' }).unref();
+}
+// spec.commands: правила по составу argv — для кейсов с несколькими запусками
+// (загрузка + отдельный UpdateDBCfg, по одному расширению).
+const rulesFile = join(SELF, 'rules.json');
+if (existsSync(rulesFile)) {
+  let rules = [];
+  try { rules = JSON.parse(readFileSync(rulesFile, 'utf8')); } catch (e) { rules = []; }
+  const joined = args.join(' ');
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    const req = Array.isArray(r.require) ? r.require : (r.require ? [r.require] : []);
+    const forb = Array.isArray(r.forbid) ? r.forbid : (r.forbid ? [r.forbid] : []);
+    if (req.every(x => joined.includes(x)) && forb.every(x => !joined.includes(x))) {
+      if (r.stdout) console.log(r.stdout);
+      const lf = join(SELF, 'rule_log_' + i + '.txt');
+      if (out && existsSync(lf)) copyFileSync(lf, out);
+      process.exit(Number.isInteger(r.exit) ? r.exit : EXITCODE);
+    }
+  }
+}
+// /Out может отсутствовать (например, при создании стаб-базы): старый фейк копировал
+// в пустое имя, получал ошибку copy и всё равно возвращал код — сохраняем эту терпимость.
+if (kind === 'check' && existsSync(join(SELF, 'log_check.txt'))) {
+  if (out) copyFileSync(join(SELF, 'log_check.txt'), out);
+  process.exit(CHECKCODE);
+}
+if (out) copyFileSync(join(SELF, 'log.txt'), out);
+process.exit(EXITCODE);
+`;
+
+function fakeWrapper(isWin) {
+  return isWin
+    ? `@echo off\r\n"${process.execPath}" "%~dp0fake-platform.mjs" %*\r\nexit /b %ERRORLEVEL%\r\n`
+    : `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/fake-platform.mjs" "$@"\n`;
+}
 
 function writeFakePlatform(workDir, spec) {
   const isWin = process.platform === 'win32';
@@ -420,17 +569,40 @@ function writeFakePlatform(workDir, spec) {
   // каналы вывода: так ведёт себя crashpad_handler платформы 8.5 (#128). Навык обязан ждать
   // выхода платформы, а не закрытия канала.
   const linger = Number.isInteger(spec.linger) ? spec.linger : 0;
-  const lingerLine = !linger ? ''
-    : isWin ? `start "" /b ping -n ${linger + 1} 127.0.0.1 >nul\r\n`
-    : `sleep ${linger} &\n`;
-  const body = (isWin ? FAKE_PLATFORM_CMD : FAKE_PLATFORM_SH)
-    .replaceAll('LINGER', lingerLine)
-    .replaceAll('EXITCODE', String(code))
-    .replaceAll('CHECKCODE', String(checkCode));
+  const enc = spec.commandFileEncoding || (isWin ? 'windows-1251' : 'utf-8');
+  const helper = FAKE_PLATFORM_HELPER
+    .replaceAll('@@EXIT@@', String(code))
+    .replaceAll('@@CHECK@@', String(checkCode))
+    .replaceAll('@@LINGER@@', String(linger))
+    .replaceAll('@@ECHO@@', spec.echoArgs ? 'true' : 'false')
+    .replaceAll('@@ENC@@', enc);
+  writeFileSync(join(workDir, 'fake-platform.mjs'), helper, 'utf8');
+  // Правила по составу argv + логи: несколько запусков в одном кейсе.
+  // Дополнительные имена (ibcmd/1cv8) пишем только для таких кейсов, чтобы не
+  // добавлять файлы в workDir снапшотных кейсов со старым fakePlatform.
+  const rules = Array.isArray(spec.commands) ? spec.commands : null;
+  if (rules) {
+    writeFileSync(join(workDir, 'rules.json'), JSON.stringify(rules, null, 2), 'utf8');
+    rules.forEach((r, i) => writeFileSync(join(workDir, `rule_log_${i}.txt`), r.log ?? '', 'utf8'));
+  }
   const exe = join(workDir, isWin ? 'fake.cmd' : 'fake.sh');
-  writeFileSync(exe, body, 'utf8');
+  writeFileSync(exe, fakeWrapper(isWin), 'utf8');
+  let ibcmdExe = null;
+  let v8Exe = null;
+  if (rules) {
+    // Второе имя для ibcmd-ветки: движок выбирается по имени exe, не по содержимому.
+    ibcmdExe = join(workDir, isWin ? 'ibcmd.cmd' : 'ibcmd.sh');
+    writeFileSync(ibcmdExe, fakeWrapper(isWin), 'utf8');
+    // Соседний 1cv8 нужен навыку для apply-check из ibcmd-ветки.
+    v8Exe = join(workDir, isWin ? '1cv8.cmd' : '1cv8.sh');
+    writeFileSync(v8Exe, fakeWrapper(isWin), 'utf8');
+  }
   // Бит исполнения: на *nix навык запускает платформу через exec, без +x фейк не стартует.
-  if (!isWin) chmodSync(exe, 0o755);
+  if (!isWin) {
+    chmodSync(exe, 0o755);
+    if (ibcmdExe) chmodSync(ibcmdExe, 0o755);
+    if (v8Exe) chmodSync(v8Exe, 0o755);
+  }
   // Лог пишется как есть — вместе с BOM и CRLF, если кейс их объявил: /Out платформы
   // выглядит именно так, и разбор должен проверяться на настоящей форме.
   writeFileSync(join(workDir, 'log.txt'), spec.log ?? '', 'utf8');
@@ -441,6 +613,18 @@ function writeFakePlatform(workDir, spec) {
     mkdirSync(ib, { recursive: true });
     writeFileSync(join(ib, '1Cv8.1CD'), 'stub', 'utf8');
   }
+}
+
+// expect.commandFileRemoved: после выхода навыка /@-файла и его приватного каталога быть не
+// должно. Путь берём из строки «Running:» — в кавычках на Windows, без них на POSIX.
+function checkCommandFileRemoved(stdout) {
+  const m = /\/@"([^"]+)"|\/@(\S+)/.exec(stdout);
+  const file = m && (m[1] || m[2]);
+  if (!file) return 'commandFileRemoved: no /@ command file in stdout';
+  if (existsSync(file)) return `commandFileRemoved: ${file} still exists`;
+  const dir = dirname(file);
+  if (existsSync(dir)) return `commandFileRemoved: ${dir} still exists`;
+  return null;
 }
 
 // ─── Snapshot normalization ─────────────────────────────────────────────────
@@ -526,7 +710,7 @@ function checkFileContains(workDir, spec, expectPresent) {
 // поэтому он ошибка, а не игнор.
 const KNOWN_EXPECT_KEYS = new Set([
   'files', 'filesAbsent', 'stdoutContains', 'stdoutNotContains', 'stderrContains', 'stderrNotContains', 'preserves',
-  'fileContains', 'fileNotContains', 'filesEqual', 'maxDurationMs',
+  'fileContains', 'fileNotContains', 'filesEqual', 'maxDurationMs', 'commandFileRemoved',
 ]);
 
 // Сверка stderr (expectError, stderrContains/NotContains) без переводов строк: PS 5.1 режет
@@ -828,7 +1012,7 @@ function runPostValidation(postValidate, caseData, workDir, runtime) {
   const script = resolveScript(postValidate.script, runtime);
   const args = [postValidate.flag, targetPath];
   try {
-    execSkillRaw(runtime, script, args);
+    execSkillRaw(runtime, script, args, undefined, caseTimeoutMs(caseData));
     return null; // validation passed
   } catch (e) {
     const detail = e.stderr?.trim() || e.stdout?.trim() || e.message;
@@ -843,7 +1027,7 @@ async function runPostValidationAsync(postValidate, caseData, workDir, runtime) 
   const script = resolveScript(postValidate.script, runtime);
   const args = [postValidate.flag, targetPath];
   try {
-    await execSkillAsync(runtime, script, args);
+    await execSkillAsync(runtime, script, args, undefined, caseTimeoutMs(caseData), caseEnv(caseData, workDir));
     return null;
   } catch (e) {
     const detail = e.stderr?.trim() || e.stdout?.trim() || e.message;
@@ -965,7 +1149,7 @@ async function runCaseAsync(testCase, opts) {
         }
         try {
           const preCwd = step.cwd === '{workDir}' ? workDir : undefined;
-          await execSkillAsync(opts.runtime, preScript, preArgs, preCwd);
+          await execSkillAsync(opts.runtime, preScript, preArgs, preCwd, stepTimeoutMs(step, caseData), caseEnv(caseData, workDir));
         } catch (e) {
           throw new Error(`preRun step "${step.script}" failed: ${e.stderr || e.message}`);
         }
@@ -986,15 +1170,16 @@ async function runCaseAsync(testCase, opts) {
 
     // Execute
     const { scriptPath, args } = buildArgs(skillConfig, caseData, workDir, inputFile, opts.runtime);
-    let stdout = '', stderr = '', exitCode = 0;
+    let stdout = '', stderr = '', exitCode = 0, execError = null;
     const execT0 = performance.now();
     try {
       const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-      ({ stdout, stderr } = await execSkillAsync(opts.runtime, scriptPath, args, execCwd));
+      ({ stdout, stderr } = await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData), caseEnv(caseData, workDir)));
     } catch (e) {
       exitCode = e.status ?? 1;
       stdout = e.stdout || '';
       stderr = e.stderr || '';
+      if (e.timedOut) execError = e.message;
     }
     const execMs = performance.now() - execT0;
 
@@ -1011,7 +1196,7 @@ async function runCaseAsync(testCase, opts) {
       }
     } else {
       if (exitCode !== 0) {
-        errors.push(`exitCode=${exitCode}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
+        errors.push(`exitCode=${exitCode}${execError ? ` (${execError})` : ''}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
       }
       if (caseData.expect?.files) {
         for (const f of caseData.expect.files) {
@@ -1035,6 +1220,10 @@ async function runCaseAsync(testCase, opts) {
         for (const needle of needles) {
           if (stdout.includes(substPlaceholders(needle, workDir))) errors.push(`stdout unexpectedly contains "${needle}"`);
         }
+      }
+      if (caseData.expect?.commandFileRemoved) {
+        const err = checkCommandFileRemoved(stdout);
+        if (err) errors.push(err);
       }
       // Предупреждение — не отказ: навык печатает его в stderr и продолжает работу. Без
       // отдельного ключа такой кейс проверял бы только exit 0, то есть молчание вместо текста.
@@ -1106,9 +1295,9 @@ async function runCaseAsync(testCase, opts) {
         const before = snapshotWorkDirBytes(workDir);
         try {
           const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-          await execSkillAsync(opts.runtime, scriptPath, args, execCwd);
+          await execSkillAsync(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData), caseEnv(caseData, workDir));
         } catch (e) {
-          errors.push(`Idempotency rerun failed: exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`);
+          errors.push(`Idempotency rerun failed: ${e.timedOut ? e.message : `exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`}`);
         }
         if (errors.length === 0) {
           const after = snapshotWorkDirBytes(workDir);
@@ -1208,7 +1397,7 @@ function runCase(testCase, opts) {
         }
         try {
           const preCwd = step.cwd === '{workDir}' ? workDir : undefined;
-          execSkillRaw(opts.runtime, preScript, preArgs, preCwd);
+          execSkillRaw(opts.runtime, preScript, preArgs, preCwd, stepTimeoutMs(step, caseData));
         } catch (e) {
           throw new Error(`preRun step "${step.script}" failed: ${e.stderr || e.message}`);
         }
@@ -1227,16 +1416,17 @@ function runCase(testCase, opts) {
 
     // 4. Build CLI args and execute
     const { scriptPath, args } = buildArgs(skillConfig, caseData, workDir, inputFile, opts.runtime);
-    let stdout = '', stderr = '', exitCode = 0;
+    let stdout = '', stderr = '', exitCode = 0, execError = null;
 
     const execT0 = performance.now();
     try {
       const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-      stdout = execSkillRaw(opts.runtime, scriptPath, args, execCwd);
+      stdout = execSkillRaw(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData));
     } catch (e) {
       exitCode = e.status ?? 1;
       stdout = e.stdout || '';
       stderr = e.stderr || '';
+      if (e.timedOut) execError = e.message;
     }
     const execMs = performance.now() - execT0;
 
@@ -1259,7 +1449,7 @@ function runCase(testCase, opts) {
     } else {
       // Positive case — expect success
       if (exitCode !== 0) {
-        errors.push(`exitCode=${exitCode}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
+        errors.push(`exitCode=${exitCode}${execError ? ` (${execError})` : ''}\nstdout: ${stdout.substring(0, 300)}\nstderr: ${stderr.substring(0, 300)}`);
       }
 
       // expect.files
@@ -1289,6 +1479,10 @@ function runCase(testCase, opts) {
         for (const needle of needles) {
           if (stdout.includes(substPlaceholders(needle, workDir))) errors.push(`stdout unexpectedly contains "${needle}"`);
         }
+      }
+      if (caseData.expect?.commandFileRemoved) {
+        const err = checkCommandFileRemoved(stdout);
+        if (err) errors.push(err);
       }
       // Предупреждение — не отказ: навык печатает его в stderr и продолжает работу. Без
       // отдельного ключа такой кейс проверял бы только exit 0, то есть молчание вместо текста.
@@ -1362,9 +1556,9 @@ function runCase(testCase, opts) {
         const before = snapshotWorkDirBytes(workDir);
         try {
           const execCwd = resolveExecCwd(caseData.cwd || skillConfig.cwd, workDir);
-          execSkillRaw(opts.runtime, scriptPath, args, execCwd);
+          execSkillRaw(opts.runtime, scriptPath, args, execCwd, caseTimeoutMs(caseData));
         } catch (e) {
-          errors.push(`Idempotency rerun failed: exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`);
+          errors.push(`Idempotency rerun failed: ${e.timedOut ? e.message : `exitCode=${e.status}\nstderr: ${(e.stderr || '').substring(0, 300)}`}`);
         }
         if (errors.length === 0) {
           const after = snapshotWorkDirBytes(workDir);

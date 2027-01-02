@@ -1,0 +1,81 @@
+{
+  "name": "Вложенная подсистема: -Check по новому имени сообщает RENAMED и ничего не пишет",
+  "setup": "empty-config-221",
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Налоги" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Subsystem.Раздел.Subsystem.Налоги"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел/Subsystems/Налоги.xml",
+      "replace": "<Name>Налоги</Name>",
+      "with": "<Name>Налоги2</Name>"
+    },
+    {
+      "movePath": {
+        "from": "Subsystems/Раздел/Subsystems/Налоги.xml",
+        "to": "Subsystems/Раздел/Subsystems/Налоги2.xml"
+      }
+    },
+    {
+      "editFile": "Subsystems/Раздел.xml",
+      "replace": "<Subsystem>Налоги</Subsystem>",
+      "with": "<Subsystem>Налоги2</Subsystem>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Subsystem.Раздел.Subsystem.Налоги2"
+  },
+  "args_extra": [
+    "-Check"
+  ],
+  "expectError": true,
+  "noSnapshot": "«-Check» ничего не пишет: проверяется отчёт и отсутствие новых файлов",
+  "expect": {
+    "stdoutContains": [
+      "[RENAMED] Subsystem.Раздел.Subsystem.Налоги",
+      "renamed in the source: Subsystem.Раздел.Subsystem.Налоги -> Subsystem.Раздел.Subsystem.Налоги2"
+    ],
+    "files": [
+      "cfe/Subsystems/Раздел/Subsystems/Налоги.xml"
+    ],
+    "filesAbsent": [
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2.xml",
+      "cfe/Subsystems/Раздел/Subsystems/Налоги2"
+    ],
+    "fileContains": {
+      "file": "cfe/Subsystems/Раздел/Subsystems/Налоги.xml",
+      "text": "<Name>Налоги</Name>"
+    }
+  }
+}

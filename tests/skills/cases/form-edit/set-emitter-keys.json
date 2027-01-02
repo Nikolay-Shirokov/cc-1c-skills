@@ -29,6 +29,8 @@
         "set": "Товары",
         "footer": true
       },
+      { "set": "Товары", "displayImportance": "low" },
+      { "set": "Товары", "displayImportance": null },
       {
         "button": "КнЗакрыть",
         "stdCommand": "Close",

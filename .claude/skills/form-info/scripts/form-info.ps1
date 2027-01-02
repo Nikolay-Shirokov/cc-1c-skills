@@ -1,4 +1,4 @@
-﻿# form-info v1.16 — Analyze 1C managed form structure
+﻿# form-info v1.17 — Analyze 1C managed form structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -13,8 +13,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+if ($Offset -lt 0) { $Offset = 0 }
 
 # --- Resolve FormPath ---
+$rawFormPath = $FormPath
 if (-not [System.IO.Path]::IsPathRooted($FormPath)) {
 	$FormPath = Join-Path (Get-Location).ProviderPath $FormPath
 }
@@ -893,12 +895,33 @@ if ($script:hasCollapsed) { $hints += "Hint: use -Expand <name> to expand a coll
 if (-not $Handlers -and $null -ne $root.SelectSingleNode(".//d:Events/d:Event | d:Commands/d:Command/d:Action", $ns)) {
 	$hints += "Hint: use -Handlers to show handler names with their line ranges in Form/Module.bsl"
 }
-if ($hints.Count -gt 0) {
-	$lines += ""
-	$lines += $hints
-}
-
+# Подсказки не входят в страницу: печатаются после неё и после футера.
 # --- Truncation protection ---
+# --- Paging footer: line range + ready next-page command ---
+function Format-PagingCommand([object[]]$pairs) {
+	$parts = @()
+	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
+		$name = [string]$pairs[$i]
+		$value = $pairs[$i + 1]
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
+		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
+		$s = [string]$value
+		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
+			$s = "'" + ($s -replace "'", "''") + "'"
+		}
+		$parts += "$name $s"
+	}
+	return ($parts -join ' ')
+}
+function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command) {
+	$limit = $end - $offset
+	$nextEnd = [Math]::Min($end + $limit, $total)
+	return @(
+		"",
+		"[TRUNCATED] Showing lines $($offset + 1)-$end of $total ($($total - $end) more).",
+		"NEXT PAGE (lines $($end + 1)-$nextEnd): $command"
+	)
+}
 
 $totalLines = $lines.Count
 
@@ -910,14 +933,16 @@ if ($Offset -gt 0) {
 	$lines = $lines[$Offset..($totalLines - 1)]
 }
 
-if ($lines.Count -gt $Limit) {
+if ($Limit -gt 0 -and $lines.Count -gt $Limit) {
 	$shown = $lines[0..($Limit - 1)]
 	foreach ($l in $shown) { Write-Host $l }
-	$remaining = $totalLines - $Offset - $Limit
-	Write-Host ""
-	Write-Host "[TRUNCATED] Shown $Limit of $totalLines lines. Use -Offset $($Offset + $Limit) to continue."
-	# Подсказки стоят в конце вывода — при обрезке повторяем их здесь
-	foreach ($h in $hints) { Write-Host $h }
+	$end = $Offset + $Limit
+	$pagingCmd = '/form-info ' + (Format-PagingCommand @('-FormPath', $rawFormPath, '-Expand', $Expand, '-Handlers', [bool]$Handlers, '-Limit', $Limit, '-Offset', $end))
+	foreach ($fl in (Get-PagingFooter $totalLines $Offset $end $pagingCmd)) { Write-Host $fl }
 } else {
 	foreach ($l in $lines) { Write-Host $l }
+}
+if ($hints.Count -gt 0) {
+	Write-Host ""
+	foreach ($h in $hints) { Write-Host $h }
 }

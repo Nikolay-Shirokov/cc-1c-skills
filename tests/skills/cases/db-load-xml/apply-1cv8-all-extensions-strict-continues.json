@@ -1,0 +1,49 @@
+{
+  "name": "1cv8: strict-предупреждение не обрывает обновление остальных расширений",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["LoadConfigFromFiles", "UpdateDBCfg"], "exit": 23 },
+      { "require": ["LoadConfigFromFiles", "-AllExtensions"], "forbid": ["UpdateDBCfg"], "log": "" },
+      { "require": ["UpdateDBCfg", "-Extension", "ExtA"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtA"], "log": "ExtA: bad\r\n", "exit": 1 },
+      { "require": ["UpdateDBCfg", "-Extension", "ExtB"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "ExtB"], "log": "" },
+      { "require": ["UpdateDBCfg"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AllExtensions",
+    "-UpdateDB",
+    "-StrictLog"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "Extension 'ExtA' updated successfully",
+      "Extension 'ExtB' updated successfully",
+      "ExtA: bad",
+      "[strict] applicability warnings were found"
+    ]
+  },
+  "noSnapshot": "проверяется продолжение цикла после strict",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/ExtA/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtA</Name></Properties></Configuration></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/ExtB/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtB</Name></Properties></Configuration></MetaDataObject>"
+      }
+    }
+  ]
+}

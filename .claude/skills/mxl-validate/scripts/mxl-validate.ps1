@@ -1,4 +1,4 @@
-﻿# mxl-validate v1.12 — Validate 1C spreadsheet
+﻿# mxl-validate v1.16 — Validate 1C spreadsheet
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -99,6 +99,79 @@ function Format-XmlParseError {
 	return $out
 }
 
+# Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
+# тело копируется во все *-validate без изменений. Возвращает $null, если корень не распознан
+# или неоднозначен (Configuration без маркеров или с обоими наборами).
+function Get-ForeignValidatorHint($Root, $Path) {
+	if (-not $Root) { return $null }
+	$mdNs = "http://v8.1c.ru/8.3/MDClasses"
+	$mxNs = "http://v8.1c.ru/8.2/data/spreadsheet"
+	$mxDocNs = "http://v8.1c.ru/spreadsheet/document"
+	$typeHints = @{
+		"ExternalDataProcessor" = @("an external data processor", "epf-validate")
+		"ExternalReport"        = @("an external report", "erf-validate")
+		"Subsystem"             = @("a subsystem", "subsystem-validate")
+		"XDTOPackage"           = @("an XDTO package", "xdto-validate")
+	}
+	$rootHints = @{
+		"Form"                  = @("a managed form", "form-validate")
+		"Rights"                = @("a role", "role-validate")
+		"CommandInterface"      = @("a command interface", "interface-validate")
+		"DataCompositionSchema" = @("a data composition schema", "skd-validate")
+	}
+	$rootName = $Root.LocalName
+	$rootNs = $Root.NamespaceURI
+	$family = $null
+	$skill = $null
+	if ($rootName -eq "MetaDataObject" -and $rootNs -eq $mdNs) {
+		$typeNodes = @()
+		foreach ($c in $Root.ChildNodes) {
+			if ($c.NodeType -eq 'Element' -and $c.NamespaceURI -eq $mdNs) { $typeNodes += $c }
+		}
+		if ($typeNodes.Count -ne 1) { return $null }
+		$typeName = $typeNodes[0].LocalName
+		if ($typeName -eq "Configuration") {
+			$props = $null
+			foreach ($c in $typeNodes[0].ChildNodes) {
+				if ($c.NodeType -eq 'Element' -and $c.LocalName -ceq "Properties" -and $c.NamespaceURI -eq $mdNs) { $props = $c; break }
+			}
+			$hasExt = $false
+			$hasBase = $false
+			if ($props) {
+				foreach ($p in $props.ChildNodes) {
+					if ($p.NodeType -ne 'Element') { continue }
+					if ($p.LocalName -ceq "ObjectBelonging" -or $p.LocalName -ceq "ConfigurationExtensionPurpose") { $hasExt = $true }
+					if ($p.LocalName -ceq "CompatibilityMode" -or $p.LocalName -ceq "DataLockControlMode" -or $p.LocalName -ceq "ObjectAutonumerationMode") { $hasBase = $true }
+				}
+			}
+			if ($hasExt -and -not $hasBase) { $family = "a configuration extension root"; $skill = "cfe-validate" }
+			elseif ($hasBase -and -not $hasExt) { $family = "a configuration root"; $skill = "cf-validate" }
+			else { return $null }
+		} elseif ($typeHints.ContainsKey($typeName)) {
+			$family = $typeHints[$typeName][0]
+			$skill = $typeHints[$typeName][1]
+		} else {
+			$family = "a metadata object"
+			$skill = "meta-validate"
+		}
+	} elseif ((($rootName -ceq "document") -and ($rootNs -eq $mxNs)) -or (($rootName -ceq "SpreadsheetDocument") -and ($rootNs -eq $mxDocNs))) {
+		$family = "a spreadsheet document"
+		$skill = "mxl-validate"
+	} elseif ($rootHints.ContainsKey($rootName)) {
+		$family = $rootHints[$rootName][0]
+		$skill = $rootHints[$rootName][1]
+	} else {
+		return $null
+	}
+	$invoke = if ($Path) { "use /$skill `"$Path`"" } else { "use /$skill" }
+	return [pscustomobject]@{
+		Family  = $family
+		Skill   = $skill
+		Error   = "1. Wrong validator: this is $family — $invoke"
+		Warning = "1. Wrong validator: this is $family — $invoke; only the basic structure was checked here"
+	}
+}
+
 $resolvedPath = (Resolve-Path $TemplatePath).ProviderPath
 # Имя — из разрешённого пути, как в py: у голого «Template.xml» GetDirectoryName даёт пустую
 # строку, и второй вызов на ней бросает исключение.
@@ -169,6 +242,42 @@ function Report-Warn {
 
 if ($Detailed) { Write-Header }
 
+# Корень макета — <document> в пространстве имён табличного документа. Пустые макеты
+# template-add пишут в парной форме <SpreadsheetDocument>; обе формы платформа принимает.
+$mxlNs = "http://v8.1c.ru/8.2/data/spreadsheet"
+$mxlDocNs = "http://v8.1c.ru/spreadsheet/document"
+$isMxlRoot = (($root.LocalName -ceq "document") -and ($root.NamespaceURI -ceq $mxlNs)) -or (($root.LocalName -ceq "SpreadsheetDocument") -and ($root.NamespaceURI -ceq $mxlDocNs))
+if (-not $isMxlRoot) {
+	$mxlHint = Get-ForeignValidatorHint $root $resolvedPath
+	if ($mxlHint) {
+		Report-Error $mxlHint.Error
+	} else {
+		Report-Error "1. Root element is '$($root.LocalName)', expected 'document' in namespace $mxlNs — file: `"$resolvedPath`""
+	}
+	$checks = $script:okCount + $errors + $warnings
+	Write-Host ""
+	Write-Host "=== Result: $errors errors, $warnings warnings ($checks checks) ==="
+	if ($errors -gt 0) { exit 1 }
+	exit 0
+}
+
+# Legacy <SpreadsheetDocument> принимаем только пустым (scaffold template-add).
+# С содержимым проверки его не читают (они про namespace data/spreadsheet) — лучше отказать,
+# чем напечатать ложный OK.
+if (($root.LocalName -ceq "SpreadsheetDocument")) {
+	$legacyHasContent = $false
+	foreach ($c in $root.ChildNodes) {
+		if ($c.NodeType -eq 'Element') { $legacyHasContent = $true; break }
+	}
+	if ($legacyHasContent) {
+		Report-Error "1. Legacy <SpreadsheetDocument> root has content — re-save it as the canonical <document>; only an empty legacy scaffold is accepted — file: `"$resolvedPath`""
+		$checks = $script:okCount + $errors + $warnings
+		Write-Host ""
+		Write-Host "=== Result: $errors errors, $warnings warnings ($checks checks) ==="
+		exit 1
+	}
+}
+
 # --- Collect palettes ---
 
 $lineNodes = $root.SelectNodes("d:line", $nsMgr)
@@ -222,9 +331,18 @@ foreach ($ri in $rowNodes) {
 	}
 }
 
+$allRowsEmpty = $rowNodes.Count -gt 0
+foreach ($ri in $rowNodes) {
+	$rowNode = $ri.SelectSingleNode("d:row", $nsMgr)
+	$emptyNode = if ($rowNode) { $rowNode.SelectSingleNode("d:empty", $nsMgr) } else { $null }
+	if (-not $emptyNode -or $emptyNode.InnerText.Trim() -cne 'true') { $allRowsEmpty = $false; break }
+}
+$isEmptyDoc = ($docHeight -eq 0 -and $allRowsEmpty -and $maxRowIndex -le 0)
 $expectedMinHeight = $maxRowIndex + 1
 if ($docHeight -ge $expectedMinHeight) {
 	Report-OK "height ($docHeight) >= max row index + 1 ($expectedMinHeight), rowsItem count=$($rowNodes.Count)"
+} elseif ($isEmptyDoc) {
+	Report-OK "height (0) with an empty row placeholder — empty document"
 } else {
 	Report-Error "height=$docHeight but max row index=$maxRowIndex (need at least $expectedMinHeight)"
 }
@@ -450,7 +568,7 @@ foreach ($merge in $root.SelectNodes("d:merge", $nsMgr)) {
 		Report-Error "Merge at row=${r}, col=${c}: row >= height ($docHeight)"
 	}
 
-	if ($hNode -and $r -ne -1) {
+	if ($hNode -and $r -ne -1 -and $hNode.InnerText -ne '') {
 		$h = [int]$hNode.InnerText
 		if (($r + $h) -ge $docHeight) {
 			Report-Error "Merge at row=${r}: extends to row $($r + $h) >= height ($docHeight)"
@@ -459,10 +577,42 @@ foreach ($merge in $root.SelectNodes("d:merge", $nsMgr)) {
 
 	# Check columnsID in merge
 	$colsIdNode = $merge.SelectSingleNode("d:columnsID", $nsMgr)
-	if ($colsIdNode) {
+	if ($colsIdNode -and $colsIdNode.InnerText) {
 		$colsId = $colsIdNode.InnerText
 		if (-not $columnSets.ContainsKey($colsId)) {
-			Report-Error "Merge at row=${r}, col=${c}: columnsID '$($colsId.Substring(0,8))...' not found"
+			$shown = if ($colsId.Length -gt 8) { $colsId.Substring(0,8) } else { $colsId }
+			Report-Error "Merge at row=${r}, col=${c}: columnsID '${shown}...' not found"
+		}
+	}
+}
+
+# Anti-merges (verticalUnmerge/horizontalUnmerge). Границы по строкам проверяем, а по
+# колонкам — нет: в макетах с несколькими колоночными раскладками платформа сама пишет
+# значения за пределами ширины раскладки по умолчанию, и строгая проверка давала бы
+# ложные ошибки на её собственных файлах.
+foreach ($tag in @('verticalUnmerge', 'horizontalUnmerge')) {
+	$label = if ($tag -eq 'verticalUnmerge') { 'VerticalUnmerge' } else { 'HorizontalUnmerge' }
+	foreach ($unmerge in $root.SelectNodes("d:$tag", $nsMgr)) {
+		if ($stopped) { break }
+		$ur = [int]$unmerge.SelectSingleNode("d:r", $nsMgr).InnerText
+		$uc = [int]$unmerge.SelectSingleNode("d:c", $nsMgr).InnerText
+		$uhNode = $unmerge.SelectSingleNode("d:h", $nsMgr)
+		if ($ur -ge $docHeight) {
+			Report-Error "${label} at row=${ur}, col=${uc}: row >= height ($docHeight)"
+		}
+		if ($uhNode -and $uhNode.InnerText -ne '') {
+			$uh = [int]$uhNode.InnerText
+			if (($ur + $uh) -ge $docHeight) {
+				Report-Error "${label} at row=${ur}: extends to row $($ur + $uh) >= height ($docHeight)"
+			}
+		}
+		$cidNode = $unmerge.SelectSingleNode("d:columnsID", $nsMgr)
+		if ($cidNode -and $cidNode.InnerText) {
+			$cid = $cidNode.InnerText
+			if (-not $columnSets.ContainsKey($cid)) {
+				$shown = if ($cid.Length -gt 8) { $cid.Substring(0,8) } else { $cid }
+				Report-Error "${label} at row=${ur}, col=${uc}: columnsID '${shown}...' not found"
+			}
 		}
 	}
 }

@@ -1,0 +1,69 @@
+{
+  "name": "Вложенная подсистема: -Check — заимствованная UP-TO-DATE, незаимствованная NOT BORROWED",
+  "setup": "empty-config-221",
+  "preRun": [
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Раздел" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Налоги" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "subsystem-compile/scripts/subsystem-compile",
+      "input": { "name": "Второй" },
+      "args": {
+        "-DefinitionFile": "{inputFile}",
+        "-OutputDir": "{workDir}",
+        "-Parent": "{workDir}/Subsystems/Раздел.xml"
+      }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": {
+        "-Name": "Тест",
+        "-OutputDir": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}"
+      }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Subsystem.Раздел.Subsystem.Налоги"
+      }
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Subsystem.Раздел.Subsystem.Налоги ;; Subsystem.Раздел.Subsystem.Второй"
+  },
+  "args_extra": [
+    "-Check"
+  ],
+  "expectError": true,
+  "noSnapshot": "«-Check» ничего не пишет: проверяется отчёт и код возврата",
+  "expect": {
+    "stdoutContains": [
+      "[UP-TO-DATE] Subsystem.Раздел.Subsystem.Налоги",
+      "[NOT BORROWED] Subsystem.Раздел.Subsystem.Второй"
+    ],
+    "stdoutNotContains": [
+      "[OUTDATED]"
+    ],
+    "filesAbsent": [
+      "cfe/Subsystems/Раздел/Subsystems/Второй.xml"
+    ]
+  }
+}

@@ -3,12 +3,30 @@
   "preRun": [
     {
       "script": "erf-init/scripts/init",
-      "args": { "-Name": "МойОтчёт", "-SrcDir": "{workDir}" }
+      "args": {
+        "-Name": "МойОтчёт",
+        "-SrcDir": "{workDir}"
+      }
     },
     {
       "script": "template-add/scripts/add-template",
-      "args": { "-ObjectName": "МойОтчёт", "-TemplateName": "Макет", "-TemplateType": "SpreadsheetDocument", "-SrcDir": "{workDir}" }
+      "args": {
+        "-ObjectName": "МойОтчёт",
+        "-TemplateName": "Макет",
+        "-TemplateType": "SpreadsheetDocument",
+        "-SrcDir": "{workDir}"
+      }
     }
   ],
-  "params": { "objectName": "МойОтчёт", "templateName": "Макет" }
+  "params": {
+    "objectName": "МойОтчёт",
+    "templateName": "Макет"
+  },
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "Modify root XML:",
+      "Template Макет removed"
+    ]
+  }
 }

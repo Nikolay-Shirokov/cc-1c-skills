@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-validate v1.12 — Validate 1C spreadsheet document Template.xml
+# mxl-validate v1.16 — Validate 1C spreadsheet document Template.xml
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 """Validates spreadsheet Template.xml: height, palette refs, column/row indices, areas, merges."""
 import sys, os, re, argparse
@@ -116,6 +116,85 @@ def format_xml_parse_error(path, exception):
     return out
 
 
+# Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
+# тело копируется во все *-validate без изменений. Возвращает None, если корень не распознан
+# или неоднозначен (Configuration без маркеров или с обоими наборами).
+def foreign_validator_hint(root, path=None):
+    """Возвращает подсказку валидатора для чужого корня или None."""
+    if root is None or not isinstance(root.tag, str):
+        return None
+    md_ns = "http://v8.1c.ru/8.3/MDClasses"
+    mx_ns = "http://v8.1c.ru/8.2/data/spreadsheet"
+    mx_doc_ns = "http://v8.1c.ru/spreadsheet/document"
+    type_hints = {
+        "externaldataprocessor": ("an external data processor", "epf-validate"),
+        "externalreport": ("an external report", "erf-validate"),
+        "subsystem": ("a subsystem", "subsystem-validate"),
+        "xdtopackage": ("an XDTO package", "xdto-validate"),
+    }
+    root_hints = {
+        "form": ("a managed form", "form-validate"),
+        "rights": ("a role", "role-validate"),
+        "commandinterface": ("a command interface", "interface-validate"),
+        "datacompositionschema": ("a data composition schema", "skd-validate"),
+    }
+    q = etree.QName(root.tag)
+    root_name = q.localname
+    root_ns = q.namespace or ""
+    family = None
+    skill = None
+    if root_name.lower() == "metadataobject" and root_ns == md_ns:
+        type_nodes = []
+        for c in root:
+            if isinstance(c.tag, str) and (etree.QName(c.tag).namespace or "") == md_ns:
+                type_nodes.append(c)
+        if len(type_nodes) != 1:
+            return None
+        tn = etree.QName(type_nodes[0].tag).localname.lower()
+        if tn == "configuration":
+            props = None
+            for c in type_nodes[0]:
+                if isinstance(c.tag, str) and etree.QName(c.tag).localname == "Properties" and (etree.QName(c.tag).namespace or "") == md_ns:
+                    props = c
+                    break
+            has_ext = False
+            has_base = False
+            if props is not None:
+                for p in props:
+                    if not isinstance(p.tag, str):
+                        continue
+                    ln = etree.QName(p.tag).localname
+                    if ln in ("ObjectBelonging", "ConfigurationExtensionPurpose"):
+                        has_ext = True
+                    if ln in ("CompatibilityMode", "DataLockControlMode", "ObjectAutonumerationMode"):
+                        has_base = True
+            if has_ext and not has_base:
+                family = "a configuration extension root"
+                skill = "cfe-validate"
+            elif has_base and not has_ext:
+                family = "a configuration root"
+                skill = "cf-validate"
+            else:
+                return None
+        elif tn in type_hints:
+            family, skill = type_hints[tn]
+        else:
+            family, skill = "a metadata object", "meta-validate"
+    elif (root_name == "document" and root_ns == mx_ns) or (root_name == "SpreadsheetDocument" and root_ns == mx_doc_ns):
+        family, skill = "a spreadsheet document", "mxl-validate"
+    elif root_name.lower() in root_hints:
+        family, skill = root_hints[root_name.lower()]
+    else:
+        return None
+    invoke = f'use /{skill} "{path}"' if path else f'use /{skill}'
+    return {
+        "family": family,
+        "skill": skill,
+        "error": f"1. Wrong validator: this is {family} — {invoke}",
+        "warning": f"1. Wrong validator: this is {family} — {invoke}; only the basic structure was checked here",
+    }
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -195,6 +274,33 @@ def main():
     r.lines.append(f'=== Validation: Template.{template_display_name} ===')
     r.lines.append('')
 
+    # Корень макета — <document> в пространстве имён табличного документа. Пустые макеты
+    # template-add пишут в парной форме <SpreadsheetDocument>; обе формы платформа принимает.
+    root_q = etree.QName(root.tag)
+    is_mxl_root = (root_q.localname == "document" and (root_q.namespace or "") == NS_D) or (
+        root_q.localname == "SpreadsheetDocument" and (root_q.namespace or "") == "http://v8.1c.ru/spreadsheet/document"
+    )
+    if not is_mxl_root:
+        mxl_hint = foreign_validator_hint(root, resolved_path)
+        if mxl_hint is not None:
+            r.error(mxl_hint["error"])
+        else:
+            r.error(f"1. Root element is '{etree.QName(root.tag).localname}', expected 'document' in namespace {NS_D} — file: \"{resolved_path}\"")
+        r.lines.append('')
+        r.lines.append(f"=== Result: {r.errors} errors, {r.warnings} warnings ({r.ok_count + r.errors + r.warnings} checks) ===")
+        print("\n".join(r.lines))
+        sys.exit(1)
+
+    # Legacy <SpreadsheetDocument> принимаем только пустым (scaffold template-add).
+    # С содержимым проверки его не читают (они про namespace data/spreadsheet) — лучше отказать,
+    # чем напечатать ложный OK.
+    if root_q.localname == "SpreadsheetDocument" and any(isinstance(c.tag, str) for c in root):
+        r.error(f'1. Legacy <SpreadsheetDocument> root has content — re-save it as the canonical <document>; only an empty legacy scaffold is accepted — file: "{resolved_path}"')
+        r.lines.append('')
+        r.lines.append(f"=== Result: {r.errors} errors, {r.warnings} warnings ({r.ok_count + r.errors + r.warnings} checks) ===")
+        print("\n".join(r.lines))
+        sys.exit(1)
+
     # --- Collect palettes ---
     line_nodes = root.findall(f'{{{NS_D}}}line')
     line_count = len(line_nodes)
@@ -235,9 +341,19 @@ def main():
             if idx > max_row_index:
                 max_row_index = idx
 
+    all_rows_empty = len(row_nodes) > 0
+    for ri in row_nodes:
+        row_node = ri.find(f'{{{NS_D}}}row')
+        empty_node = row_node.find(f'{{{NS_D}}}empty') if row_node is not None else None
+        if empty_node is None or (empty_node.text or '').strip() != 'true':
+            all_rows_empty = False
+            break
+    is_empty_doc = doc_height == 0 and all_rows_empty and max_row_index <= 0
     expected_min_height = max_row_index + 1
     if doc_height >= expected_min_height:
         r.ok(f'height ({doc_height}) >= max row index + 1 ({expected_min_height}), rowsItem count={len(row_nodes)}')
+    elif is_empty_doc:
+        r.ok('height (0) with an empty row placeholder — empty document')
     else:
         r.error(f'height={doc_height} but max row index={max_row_index} (need at least {expected_min_height})')
 
@@ -435,7 +551,7 @@ def main():
         if merge_r != -1 and merge_r >= doc_height:
             r.error(f'Merge at row={merge_r}, col={merge_c}: row >= height ({doc_height})')
 
-        if h_node is not None and merge_r != -1:
+        if h_node is not None and h_node.text and merge_r != -1:
             h = int_text(h_node)
             if (merge_r + h) >= doc_height:
                 r.error(f'Merge at row={merge_r}: extends to row {merge_r + h} >= height ({doc_height})')
@@ -446,6 +562,30 @@ def main():
             cols_id = cols_id_node.text
             if cols_id not in column_sets:
                 r.error(f"Merge at row={merge_r}, col={merge_c}: columnsID '{cols_id[:8]}...' not found")
+
+    # Anti-merges (verticalUnmerge/horizontalUnmerge). Границы по строкам проверяем, а по
+    # колонкам — нет: в макетах с несколькими колоночными раскладками платформа сама пишет
+    # значения за пределами ширины раскладки по умолчанию, и строгая проверка давала бы
+    # ложные ошибки на её собственных файлах.
+    for _tag, _label in (('verticalUnmerge', 'VerticalUnmerge'),
+                         ('horizontalUnmerge', 'HorizontalUnmerge')):
+        for unmerge in root.findall(f'{{{NS_D}}}{_tag}'):
+            if r.stopped:
+                break
+            ur_node = unmerge.find(f'{{{NS_D}}}r')
+            uc_node = unmerge.find(f'{{{NS_D}}}c')
+            ur = int_text(ur_node) if ur_node is not None else 0
+            uc = int_text(uc_node) if uc_node is not None else 0
+            uh_node = unmerge.find(f'{{{NS_D}}}h')
+            if ur >= doc_height:
+                r.error(f'{_label} at row={ur}, col={uc}: row >= height ({doc_height})')
+            if uh_node is not None and uh_node.text:
+                uh = int_text(uh_node)
+                if (ur + uh) >= doc_height:
+                    r.error(f'{_label} at row={ur}: extends to row {ur + uh} >= height ({doc_height})')
+            cid_node = unmerge.find(f'{{{NS_D}}}columnsID')
+            if cid_node is not None and cid_node.text and cid_node.text not in column_sets:
+                r.error(f"{_label} at row={ur}, col={uc}: columnsID '{cid_node.text[:8]}...' not found")
 
     # --- Check 12: drawing picture indices ---
     for drawing in root.findall(f'{{{NS_D}}}drawing'):

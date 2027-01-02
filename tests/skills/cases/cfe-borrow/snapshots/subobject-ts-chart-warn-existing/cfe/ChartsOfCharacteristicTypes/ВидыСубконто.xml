@@ -32,6 +32,8 @@
 			<Name>ВидыСубконто</Name>
 			<Comment/>
 			<ExtendedConfigurationObject>UUID-014</ExtendedConfigurationObject>
+			<CodeLength>9</CodeLength>
+			<CodeAllowedLength>Variable</CodeAllowedLength>
 		</Properties>
 		<ChildObjects>
 			<TabularSection uuid="UUID-015">

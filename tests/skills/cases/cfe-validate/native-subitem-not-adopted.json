@@ -1,0 +1,70 @@
+{
+  "name": "Native-реквизит заимствованного объекта и собственный Native-объект не считаются заимствованными",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Товары"
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-NamePrefix": "Тест_", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Catalog.Товары"
+      }
+    },
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Тест_Свой",
+        "attributes": ["Реквизит: String(10)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}/cfe" }
+    },
+    {
+      "script": "meta-edit/scripts/meta-edit",
+      "args": {
+        "-ObjectPath": "{workDir}/cfe/Catalogs/Товары.xml",
+        "-Operation": "add-attribute",
+        "-Value": "Локальный: String(10)",
+        "-NoValidate": true
+      }
+    },
+    {
+      "editFile": "cfe/Catalogs/Товары.xml",
+      "replace": "<Name>Локальный</Name>",
+      "with": "<ObjectBelonging>Native</ObjectBelonging><Name>Локальный</Name>"
+    },
+    {
+      "editFile": "cfe/Catalogs/Тест_Свой.xml",
+      "replace": "<Name>Тест_Свой</Name>",
+      "with": "<ObjectBelonging>Native</ObjectBelonging><Name>Тест_Свой</Name>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe"
+  },
+  "args_extra": [
+    "-Detailed"
+  ],
+  "noSnapshot": "навык ничего не пишет, проверяется классификация собственного реквизита",
+  "expect": {
+    "stdoutContains": [
+      "=== Result: 0 errors, 0 warnings",
+      "10. Sub-items: none found",
+      "9. Borrowed objects: 1/1 validated"
+    ],
+    "stdoutNotContains": [
+      "ObjectBelonging must be 'Adopted'"
+    ]
+  }
+}

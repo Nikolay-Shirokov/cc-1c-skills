@@ -1,0 +1,45 @@
+{
+  "name": "Check 21: заимствованный справочник с предопределёнными без состояния и кодовых свойств",
+  "setup": "empty-config-220",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": { "type": "Catalog", "name": "Спр" },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Catalog.Спр"
+      }
+    },
+    { "editFile": "cfe/Catalogs/Спр.xml", "replace": "<CodeLength>9</CodeLength>" },
+    { "editFile": "cfe/Catalogs/Спр.xml", "replace": "<CodeType>String</CodeType>" },
+    { "editFile": "cfe/Catalogs/Спр.xml", "replace": "<CodeAllowedLength>Variable</CodeAllowedLength>" },
+    {
+      "writeFile": {
+        "path": "cfe/Catalogs/Спр/Ext/Predefined.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<PredefinedData xmlns=\"http://v8.1c.ru/8.3/xcf/predef\" xmlns:v8=\"http://v8.1c.ru/8.1/data/core\" xmlns:xr=\"http://v8.1c.ru/8.3/xcf/readable\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"CatalogPredefinedItems\" version=\"2.20\">\r\n\t<Item id=\"1135fe48-c1ec-41c8-aa11-5e086fe703d1\">\r\n\t\t<Name>Один</Name>\r\n\t\t<Code>000000001</Code>\r\n\t\t<Description>Один</Description>\r\n\t\t<IsFolder>false</IsFolder>\r\n\t</Item>\r\n</PredefinedData>"
+      }
+    }
+  ],
+  "params": { "extensionPath": "cfe" },
+  "expectError": true,
+  "noSnapshot": "Проверяются ошибки Check 21 в stdout; расширение намеренно неприменимо",
+  "skipPlatformVerify": "Фикстура намеренно неприменима: без PropertyState/кодовых свойств платформа отказывает в применении расширения",
+  "expect": {
+    "stdoutContains": [
+      "[ERROR] 21. Catalog.Спр:",
+      "PropertyState> for Predefined is (missing)",
+      "CodeLength, CodeType, CodeAllowedLength",
+      "[WARN]  21. Catalog.Спр:",
+      "ExtensionState"
+    ]
+  }
+}

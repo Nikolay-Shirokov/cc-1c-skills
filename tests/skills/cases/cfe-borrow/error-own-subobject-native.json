@@ -1,0 +1,56 @@
+{
+  "name": "Собственный Native-подобъект в заимствованном объекте не считается заимствованным → ошибка вместо актуализации",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Спр",
+        "attributes": ["Цена: Number(10,2)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Catalog.Спр"
+      }
+    },
+    {
+      "script": "meta-edit/scripts/meta-edit",
+      "args": {
+        "-ObjectPath": "{workDir}/cfe/Catalogs/Спр.xml",
+        "-Operation": "add-attribute",
+        "-Value": "цена: Number(10,2)",
+        "-NoValidate": true
+      }
+    },
+    {
+      "editFile": "cfe/Catalogs/Спр.xml",
+      "replace": "<Name>цена</Name>",
+      "with": "<ObjectBelonging>Native</ObjectBelonging><Name>цена</Name>"
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Catalog.Спр.Attribute.Цена"
+  },
+  "expectError": "Extension object exists but is not borrowed (not Adopted): Catalog.Спр.Attribute.Цена",
+  "noSnapshot": "проверяется отказ до записи",
+  "expect": {
+    "fileContains": [
+      {
+        "file": "cfe/Catalogs/Спр.xml",
+        "text": [
+          "<ObjectBelonging>Native</ObjectBelonging><Name>цена</Name>"
+        ]
+      }
+    ]
+  }
+}

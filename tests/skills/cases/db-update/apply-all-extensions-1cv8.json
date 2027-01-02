@@ -1,0 +1,29 @@
+{
+  "name": "1cv8: -AllExtensions обновляет расширения по одному",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["DumpDBCfgList", "-AllExtensions"], "log": "ExtA\r\nExtB\r\n" },
+      { "require": ["UpdateDBCfg", "-Extension", "ExtA"], "log": "" },
+      { "require": ["UpdateDBCfg", "-Extension", "ExtB"], "log": "" },
+      { "require": ["UpdateDBCfg"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-AllExtensions",
+    "-NoApplyCheck"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "Extensions to update: 2",
+      "Updating extension 'ExtA' (1/2)...",
+      "Extension 'ExtA' updated successfully",
+      "Updating extension 'ExtB' (2/2)...",
+      "Extension 'ExtB' updated successfully"
+    ]
+  },
+  "noSnapshot": "проверяется список и цикл обновления"
+}

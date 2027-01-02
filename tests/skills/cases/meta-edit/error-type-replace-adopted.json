@@ -1,0 +1,47 @@
+{
+  "name": "type= на заимствованном реквизите → ошибка с подсказкой использовать type+=",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": [
+        { "type": "Catalog", "name": "НовыйСправочник" },
+        {
+          "type": "Catalog",
+          "name": "Спр",
+          "attributes": ["Цена: String(10)"]
+        }
+      ],
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Catalog.Спр.Attribute.Цена"
+      }
+    }
+  ],
+  "params": { "objectPath": "cfe/Catalogs/Спр.xml", "extensionPath": "cfe" },
+  "input": {
+    "modify": {
+      "attributes": {
+        "Цена": { "type": "CatalogRef.НовыйСправочник" }
+      }
+    }
+  },
+  "expectError": "use type+= to add types",
+  "noSnapshot": "проверяется отказ до сохранения",
+  "expect": {
+    "fileNotContains": [
+      {
+        "file": "cfe/Catalogs/Спр.xml",
+        "text": "<Type xsi:type=\"xr:ExtendedProperty\">"
+      }
+    ]
+  }
+}

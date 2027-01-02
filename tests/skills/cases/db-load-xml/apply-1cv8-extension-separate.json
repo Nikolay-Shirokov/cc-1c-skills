@@ -1,0 +1,38 @@
+{
+  "name": "1cv8: -Extension с -UpdateDB обновляется отдельным запуском",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["LoadConfigFromFiles", "UpdateDBCfg"], "exit": 23 },
+      { "require": ["LoadConfigFromFiles"], "forbid": ["UpdateDBCfg"], "log": "" },
+      { "require": ["UpdateDBCfg", "-Extension", "Demo"], "log": "" },
+      { "require": ["UpdateDBCfg"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-Extension",
+    "Demo",
+    "-UpdateDB",
+    "-NoApplyCheck"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "Updating extension 'Demo' (1/1)...",
+      "Extension 'Demo' updated successfully"
+    ]
+  },
+  "noSnapshot": "проверяется разделение запусков",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ]
+}

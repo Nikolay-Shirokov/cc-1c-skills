@@ -878,6 +878,30 @@ Form.xml заимствованной формы — **двухчастный ф
 | Пространство имён | `http://v8.1c.ru/8.3/xcf/predef` (то же) | То же |
 | `ExtensionState` | Нет | `Native` — элемент создан расширением |
 
+### 8.1. Состояние Predefined и явные свойства кода
+
+Если заимствованный объект получает собственные предопределённые элементы, платформа требует в XML объекта:
+
+```xml
+<InternalInfo>
+  <!-- GeneratedType … -->
+  <xr:PropertyState>
+    <xr:Property>Predefined</xr:Property>
+    <xr:State>Extended</xr:State>
+  </xr:PropertyState>
+</InternalInfo>
+<Properties>
+  <!-- … -->
+  <CodeLength>9</CodeLength>
+  <CodeType>String</CodeType>
+  <CodeAllowedLength>Variable</CodeAllowedLength>
+</Properties>
+```
+
+Кодовые свойства обязательны явно, со значениями базового объекта; у `ChartOfCharacteristicTypes` `CodeType` нет. Новые элементы `Predefined.xml` помечаются `<ExtensionState>Native</ExtensionState>`.
+
+Без этого расширение загружается, но не применяется: «Для заимствованного объекта конфигурации, имеющего собственные предопределенные элементы, отключать контролируемость данного свойства недопустимо». `PropertyState`/`Extended` появился в формате 2.19.
+
 ---
 
 ## 9. Языки (Languages/)

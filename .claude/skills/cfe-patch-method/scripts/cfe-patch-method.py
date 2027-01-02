@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cfe-patch-method v2.16 — Source-aware method interceptor for 1C extension (CFE)
+# cfe-patch-method v2.17 — Source-aware method interceptor for 1C extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -188,8 +188,10 @@ def format_rank(ver):
     return int(m.group(1)) * 100 + int(m.group(2)) if m else 0
 
 
-def build_property_state_xml(property_name, indent):
-    return "\n".join([
+def build_property_state_xml(property_name, indent, nl="\n"):
+    # EOL файла, а не жёсткий \n: блок вставляется в готовый CRLF-файл, иначе получаются
+    # смешанные переводы строк (снэпшот и Compare-Object этого не видят — они нормализуют EOL).
+    return nl.join([
         f"{indent}<xr:PropertyState>",
         f"{indent}\t<xr:Property>{property_name}</xr:Property>",
         f"{indent}\t<xr:State>Extended</xr:State>",
@@ -214,14 +216,14 @@ def set_property_state_flag(obj_file, property_name, format_version):
 
     if empty and (not opened or empty.start() < opened.start()):
         ind = empty.group(1)
-        block = build_property_state_xml(property_name, ind + "\t")
+        block = build_property_state_xml(property_name, ind + "\t", nl)
         replacement = f"{ind}<InternalInfo>{nl}{block}{nl}{ind}</InternalInfo>"
         text = text[:empty.start()] + replacement + text[empty.end():]
     elif opened:
         if re.search(rf"<xr:Property>{re.escape(property_name)}</xr:Property>", opened.group(2)):
             return
         ind = opened.group(1)
-        block = build_property_state_xml(property_name, ind + "\t")
+        block = build_property_state_xml(property_name, ind + "\t", nl)
         # Дописываем в КОНЕЦ InternalInfo: у Конфигуратора PropertyState идёт после GeneratedType.
         close_at = opened.end() - len("</InternalInfo>") - len(ind)
         text = text[:close_at] + block + nl + text[close_at:]

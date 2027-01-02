@@ -1,4 +1,4 @@
-﻿# meta-validate v1.48 — Validate 1C metadata object structure
+﻿# meta-validate v1.50 — Validate 1C metadata object structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -22,6 +22,7 @@ $pathList = @($ObjectPath -split '\|' | ForEach-Object { $_.Trim() } | Where-Obj
 if ($pathList.Count -gt 1) {
 	$batchOk = 0
 	$batchFail = 0
+	$batchPartial = 0
 	foreach ($singlePath in $pathList) {
 		$callArgs = @{ ObjectPath = $singlePath; MaxErrors = $MaxErrors; Detailed = $Detailed }
 		if ($OutFile) {
@@ -30,13 +31,29 @@ if ($pathList.Count -gt 1) {
 			$dir = Split-Path $OutFile
 			if (-not $dir) { $dir = "." }
 			$objLeaf = [System.IO.Path]::GetFileNameWithoutExtension($singlePath)
-			$callArgs.OutFile = Join-Path $dir "$baseName`_$objLeaf$ext"
+			$sha1 = [System.Security.Cryptography.SHA1]::Create()
+			try { $hashBytes = $sha1.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($singlePath)) } finally { $sha1.Dispose() }
+			$pathHash = -join ($hashBytes[0..3] | ForEach-Object { $_.ToString("x2") })
+			$callArgs.OutFile = Join-Path $dir "$baseName`_$objLeaf`_$pathHash$ext"
 		}
-		& $PSCommandPath @callArgs
-		if ($LASTEXITCODE -eq 0) { $batchOk++ } else { $batchFail++ }
+		$childLines = & $PSCommandPath @callArgs 6>&1 | ForEach-Object { $_.ToString() }
+		$childExit = $LASTEXITCODE
+		$childText = $childLines -join [Environment]::NewLine
+		Write-Host $childText
+		$scanText = $childText
+		if ($callArgs.ContainsKey("OutFile") -and (Test-Path -LiteralPath $callArgs.OutFile -PathType Leaf)) {
+			$scanText = Get-Content -LiteralPath $callArgs.OutFile -Raw
+		}
+		if ($childExit -eq 0) {
+			if ($scanText -match "Wrong validator: this is ") { $batchPartial++ } else { $batchOk++ }
+		} else {
+			$batchFail++
+		}
 	}
 	Write-Host ""
-	Write-Host "=== Batch: $($pathList.Count) objects, $batchOk passed, $batchFail failed ==="
+	$summary = "=== Batch: $($pathList.Count) objects, $batchOk passed, $batchFail failed"
+	if ($batchPartial -gt 0) { $summary += ", $batchPartial partial (wrong validator)" }
+	Write-Host "$summary ==="
 	if ($batchFail -gt 0) { exit 1 }
 	exit 0
 }
@@ -212,6 +229,79 @@ function Find-DumpAnchor([string]$startDir) {
 	return $null
 }
 
+# Чужой файл → подсказка правильного валидатора. Общий эталон (семья foreign_validator_hint);
+# тело копируется во все *-validate без изменений. Возвращает $null, если корень не распознан
+# или неоднозначен (Configuration без маркеров или с обоими наборами).
+function Get-ForeignValidatorHint($Root, $Path) {
+	if (-not $Root) { return $null }
+	$mdNs = "http://v8.1c.ru/8.3/MDClasses"
+	$mxNs = "http://v8.1c.ru/8.2/data/spreadsheet"
+	$mxDocNs = "http://v8.1c.ru/spreadsheet/document"
+	$typeHints = @{
+		"ExternalDataProcessor" = @("an external data processor", "epf-validate")
+		"ExternalReport"        = @("an external report", "erf-validate")
+		"Subsystem"             = @("a subsystem", "subsystem-validate")
+		"XDTOPackage"           = @("an XDTO package", "xdto-validate")
+	}
+	$rootHints = @{
+		"Form"                  = @("a managed form", "form-validate")
+		"Rights"                = @("a role", "role-validate")
+		"CommandInterface"      = @("a command interface", "interface-validate")
+		"DataCompositionSchema" = @("a data composition schema", "skd-validate")
+	}
+	$rootName = $Root.LocalName
+	$rootNs = $Root.NamespaceURI
+	$family = $null
+	$skill = $null
+	if ($rootName -eq "MetaDataObject" -and $rootNs -eq $mdNs) {
+		$typeNodes = @()
+		foreach ($c in $Root.ChildNodes) {
+			if ($c.NodeType -eq 'Element' -and $c.NamespaceURI -eq $mdNs) { $typeNodes += $c }
+		}
+		if ($typeNodes.Count -ne 1) { return $null }
+		$typeName = $typeNodes[0].LocalName
+		if ($typeName -eq "Configuration") {
+			$props = $null
+			foreach ($c in $typeNodes[0].ChildNodes) {
+				if ($c.NodeType -eq 'Element' -and $c.LocalName -ceq "Properties" -and $c.NamespaceURI -eq $mdNs) { $props = $c; break }
+			}
+			$hasExt = $false
+			$hasBase = $false
+			if ($props) {
+				foreach ($p in $props.ChildNodes) {
+					if ($p.NodeType -ne 'Element') { continue }
+					if ($p.LocalName -ceq "ObjectBelonging" -or $p.LocalName -ceq "ConfigurationExtensionPurpose") { $hasExt = $true }
+					if ($p.LocalName -ceq "CompatibilityMode" -or $p.LocalName -ceq "DataLockControlMode" -or $p.LocalName -ceq "ObjectAutonumerationMode") { $hasBase = $true }
+				}
+			}
+			if ($hasExt -and -not $hasBase) { $family = "a configuration extension root"; $skill = "cfe-validate" }
+			elseif ($hasBase -and -not $hasExt) { $family = "a configuration root"; $skill = "cf-validate" }
+			else { return $null }
+		} elseif ($typeHints.ContainsKey($typeName)) {
+			$family = $typeHints[$typeName][0]
+			$skill = $typeHints[$typeName][1]
+		} else {
+			$family = "a metadata object"
+			$skill = "meta-validate"
+		}
+	} elseif ((($rootName -ceq "document") -and ($rootNs -eq $mxNs)) -or (($rootName -ceq "SpreadsheetDocument") -and ($rootNs -eq $mxDocNs))) {
+		$family = "a spreadsheet document"
+		$skill = "mxl-validate"
+	} elseif ($rootHints.ContainsKey($rootName)) {
+		$family = $rootHints[$rootName][0]
+		$skill = $rootHints[$rootName][1]
+	} else {
+		return $null
+	}
+	$invoke = if ($Path) { "use /$skill `"$Path`"" } else { "use /$skill" }
+	return [pscustomobject]@{
+		Family  = $family
+		Skill   = $skill
+		Error   = "1. Wrong validator: this is $family — $invoke"
+		Warning = "1. Wrong validator: this is $family — $invoke; only the basic structure was checked here"
+	}
+}
+
 # --- Reference tables ---
 
 $guidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
@@ -238,6 +328,11 @@ $structuralOnlyTypes = @(
 	"FunctionalOption","FunctionalOptionsParameter","Language","Style","StyleItem",
 	"WSReference","XDTOPackage","DocumentNumerator","Sequence","PaletteColor"
 )
+
+# Виды, которые meta-validate проверяет только структурно, а полную проверку делает выделенный
+# валидатор (cf/cfe, subsystem, xdto). Отдельный список: structuralOnlyTypes feeds knownRoots
+# проверки 17, и Configuration там не место.
+$partialValidatorTypes = @("Configuration","Subsystem","XDTOPackage")
 
 # Вложенные дескрипторы объекта: Forms/<Имя>.xml и Templates/<Имя>.xml. Корень тот же MetaDataObject,
 # но в ChildObjects конфигурации они не регистрируются и первым сегментом MDObjectRef не бывают —
@@ -503,7 +598,7 @@ try {
 } catch {
 	Out-Line "=== Validation: (parse failed) ==="
 	Out-Line ""
-	Report-Error "1. XML parse failed: $($_.Exception.Message)"
+	Report-Error "1. XML parse failed: $($_.Exception.Message) — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 }
@@ -526,7 +621,13 @@ $check1Ok = $true
 
 # Root must be MetaDataObject
 if ($root.LocalName -ne "MetaDataObject") {
-	Report-Error "1. Root element is '$($root.LocalName)', expected 'MetaDataObject'"
+	$foreignHint = Get-ForeignValidatorHint $root $resolvedPath
+	if ($foreignHint) {
+		Report-Error $foreignHint.Error
+		& $finalize
+		exit 1
+	}
+	Report-Error "1. Root element is '$($root.LocalName)', expected 'MetaDataObject' — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 }
@@ -561,7 +662,7 @@ foreach ($child in $root.ChildNodes) {
 }
 
 if ($childElements.Count -eq 0) {
-	Report-Error "1. No metadata type element found inside MetaDataObject"
+	Report-Error "1. No metadata type element found inside MetaDataObject — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 } elseif ($childElements.Count -gt 1) {
@@ -572,8 +673,14 @@ if ($childElements.Count -eq 0) {
 $typeNode = $childElements[0]
 $mdType = $typeNode.LocalName
 
-if (($validTypes -notcontains $mdType) -and ($structuralOnlyTypes -notcontains $mdType) -and ($nestedDescriptorTypes -notcontains $mdType)) {
-	Report-Error "1. Unrecognized metadata type: $mdType"
+if (($validTypes -notcontains $mdType) -and ($structuralOnlyTypes -notcontains $mdType) -and ($nestedDescriptorTypes -notcontains $mdType) -and ($partialValidatorTypes -notcontains $mdType)) {
+	$gateHint = Get-ForeignValidatorHint $root $resolvedPath
+	if ($gateHint -and $gateHint.Skill -ne "meta-validate") {
+		Report-Error $gateHint.Error
+		& $finalize
+		exit 1
+	}
+	Report-Error "1. Unrecognized metadata type: $mdType — file: `"$resolvedPath`""
 	& $finalize
 	exit 1
 }
@@ -806,7 +913,7 @@ $check26 = {
 
 
 # --- Structural-only types: базовая проверка (Name) и значения перечислений, без type-specific правил ---
-if ($structuralOnlyTypes -contains $mdType) {
+if (($structuralOnlyTypes -contains $mdType) -or ($partialValidatorTypes -contains $mdType)) {
 	if ($objName -eq "(unknown)") {
 		Report-Error "3. Properties: missing or empty Name"
 	} elseif ($objName -notmatch $identPattern) {
@@ -816,6 +923,14 @@ if ($structuralOnlyTypes -contains $mdType) {
 	}
 	& $check4
 	& $check26
+	if ($partialValidatorTypes -contains $mdType) {
+		$partialHint = Get-ForeignValidatorHint $root $resolvedPath
+		if ($partialHint) {
+			Report-Warn $partialHint.Warning
+		} elseif ($mdType -eq "Configuration") {
+			Report-Warn "1. Wrong validator: this is a configuration root — use /cf-validate `"$resolvedPath`" for a base configuration or /cfe-validate `"$resolvedPath`" for an extension; only the basic structure was checked here"
+		}
+	}
 	& $finalize
 	if ($script:errors -gt 0) { exit 1 }
 	exit 0

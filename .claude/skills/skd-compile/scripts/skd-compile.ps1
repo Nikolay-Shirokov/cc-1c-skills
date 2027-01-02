@@ -1,4 +1,4 @@
-﻿# skd-compile v1.146 — Compile 1C DCS from JSON
+﻿# skd-compile v1.149 — Compile 1C DCS from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -80,6 +80,19 @@ function Get-DslBool {
 		}
 	}
 	return $Default
+}
+
+# xs:NMTOKEN в границах, одинаковых для портов: Unicode-буквы/цифры (L*, Nd) и . - _ :
+# (XML NameChar шире — комбинирующие знаки и U+203F; их не принимаем сознательно).
+function Test-NmToken {
+	param([string]$Value)
+	if ([string]::IsNullOrEmpty($Value)) { return $false }
+	foreach ($ch in $Value.ToCharArray()) {
+		if ([char]::IsLetter($ch) -or [char]::IsDigit($ch)) { continue }
+		if ($ch -eq '.' -or $ch -eq '-' -or $ch -eq '_' -or $ch -eq ':') { continue }
+		return $false
+	}
+	return $true
 }
 
 
@@ -731,6 +744,20 @@ function Parse-FieldShorthand {
 		$result.type = Resolve-TypeStr ($parts[1].Trim())
 	} else {
 		$result.dataPath = $s
+	}
+
+	# orderExpression-поля не относятся к <role>: expression/orderType/autoOrder
+	# в shorthand уходят в orderExpression, а не в roleExtras.
+	$oe = [ordered]@{}
+	foreach ($k in @('expression','orderType','autoOrder')) {
+		if ($result.roleExtras.Contains($k)) { $oe[$k] = $result.roleExtras[$k]; $result.roleExtras.Remove($k) }
+	}
+	if ($oe.Count -gt 0) {
+		if ($oe.Contains('expression')) {
+			$result.orderExpression = $oe
+		} else {
+			Write-Host "[WARN] Field `"$($result.dataPath)`": orderType/autoOrder ignored — orderExpression needs expression"
+		}
 	}
 
 	$result.field = $result.dataPath
@@ -1520,24 +1547,37 @@ function Emit-Field {
 		X "$indent`t</attributeUseRestriction>"
 	}
 
-	# Role
+	# Role — дети в порядке XSD DataSetFieldRole, а не в порядке ввода DSL.
+	# Платформа переставляет так же (замер 8.3.24/8.3.27/8.5.1); имена вне XSD она отвергает.
+	$roleOrder = @('periodNumber','periodType','dimension','parentDimension','account','accountTypeExpression',
+		'balance','balanceGroupName','balanceType','accountingBalanceType','accountField',
+		'ignoreNullValues','required','dimensionAttribute','isMain')
 	$hasExtras = $f["roleExtras"] -and $f["roleExtras"].Count -gt 0
 	if ($f.roles.Count -gt 0 -or $hasExtras) {
-		X "$indent`t<role>"
+		$roleMap = [ordered]@{}
 		foreach ($role in $f.roles) {
 			if ($role -eq "period") {
-				# @period — sugar для periodNumber=1 + periodType=Main; extras могут переопределить.
-				$pnInExtras = $hasExtras -and $f["roleExtras"].Contains('periodNumber')
-				$ptInExtras = $hasExtras -and $f["roleExtras"].Contains('periodType')
-				if (-not $pnInExtras) { X "$indent`t`t<dcscom:periodNumber>1</dcscom:periodNumber>" }
-				if (-not $ptInExtras) { X "$indent`t`t<dcscom:periodType>Main</dcscom:periodType>" }
-			} else {
-				X "$indent`t`t<dcscom:$role>true</dcscom:$role>"
+				# @period — sugar для periodNumber=1 + periodType=Main; extras переопределяют ниже.
+				if (-not $roleMap.Contains('periodNumber')) { $roleMap['periodNumber'] = '1' }
+				if (-not $roleMap.Contains('periodType')) { $roleMap['periodType'] = 'Main' }
+			} elseif (-not $roleMap.Contains($role)) {
+				$roleMap[$role] = 'true'
 			}
 		}
 		if ($hasExtras) {
-			foreach ($k in $f["roleExtras"].Keys) {
-				X "$indent`t`t<dcscom:$k>$(Esc-XmlText "$($f["roleExtras"][$k])")</dcscom:$k>"
+			foreach ($k in $f["roleExtras"].Keys) { $roleMap[$k] = "$($f["roleExtras"][$k])" }
+		}
+		X "$indent`t<role>"
+		$emitted = @{}
+		foreach ($k in $roleOrder) {
+			if ($roleMap.Contains($k)) {
+				X "$indent`t`t<dcscom:$k>$(Esc-XmlText "$($roleMap[$k])")</dcscom:$k>"
+				$emitted[$k] = $true
+			}
+		}
+		foreach ($k in $roleMap.Keys) {
+			if (-not $emitted.ContainsKey($k)) {
+				X "$indent`t`t<dcscom:$k>$(Esc-XmlText "$($roleMap[$k])")</dcscom:$k>"
 			}
 		}
 		X "$indent`t</role>"
@@ -1686,11 +1726,12 @@ function Emit-DataSetLinks {
 		if ($link.PSObject.Properties.Match('parameterListAllowed').Count -gt 0 -and $link.parameterListAllowed) {
 			X "`t`t<parameterListAllowed>true</parameterListAllowed>"
 		}
-		if ($link.PSObject.Properties.Match('startExpression').Count -gt 0 -and $null -ne $link.startExpression) {
-			X "`t`t<startExpression>$(Esc-XmlText "$($link.startExpression)")</startExpression>"
-		}
+		# Порядок XSD DataSetLink: linkConditionExpression, затем startExpression
 		if ($link.PSObject.Properties.Match('linkConditionExpression').Count -gt 0 -and $null -ne $link.linkConditionExpression) {
 			X "`t`t<linkConditionExpression>$(Esc-XmlText "$($link.linkConditionExpression)")</linkConditionExpression>"
+		}
+		if ($link.PSObject.Properties.Match('startExpression').Count -gt 0 -and $null -ne $link.startExpression) {
+			X "`t`t<startExpression>$(Esc-XmlText "$($link.startExpression)")</startExpression>"
 		}
 		X "`t</dataSetLink>"
 	}
@@ -1867,9 +1908,11 @@ function Emit-SingleParam {
 		X "`t`t<expression>$(Esc-XmlText $parsed.expression)</expression>"
 	}
 
-	# AvailableAsField
-	if ((-not (Get-DslBool $parsed @('availableAsField') $true))) {
-		X "`t`t<availableAsField>false</availableAsField>"
+	# AvailableValues — после expression, до valueListAllowed/availableAsField (порядок XSD Parameter)
+	if ($p -isnot [string] -and $p.availableValues) {
+		foreach ($av in $p.availableValues) {
+			Emit-AvailableValue -av $av -indent "`t`t" -paramType $parsed.type -isParam $true
+		}
 	}
 
 	# ValueListAllowed
@@ -1877,11 +1920,14 @@ function Emit-SingleParam {
 		X "`t`t<valueListAllowed>true</valueListAllowed>"
 	}
 
-	# AvailableValues
-	if ($p -isnot [string] -and $p.availableValues) {
-		foreach ($av in $p.availableValues) {
-			Emit-AvailableValue -av $av -indent "`t`t" -paramType $parsed.type -isParam $true
-		}
+	# AvailableAsField
+	if ((-not (Get-DslBool $parsed @('availableAsField') $true))) {
+		X "`t`t<availableAsField>false</availableAsField>"
+	}
+
+	# InputParameters на параметре (ФорматРедактирования и т.п.) — до denyIncompleteValues/use
+	if ($null -ne $p -and $p -isnot [string] -and $p.inputParameters) {
+		Emit-InputParameters -ip $p.inputParameters -indent "`t`t"
 	}
 
 	# DenyIncompleteValues
@@ -1897,11 +1943,6 @@ function Emit-SingleParam {
 	elseif ($parsed.use) { $useVal = "$($parsed.use)" }
 	if ($useVal) {
 		X "`t`t<use>$(Esc-XmlText $useVal)</use>"
-	}
-
-	# InputParameters на параметре (ФорматРедактирования и т.п.)
-	if ($null -ne $p -and $p -isnot [string] -and $p.inputParameters) {
-		Emit-InputParameters -ip $p.inputParameters -indent "`t`t"
 	}
 
 	X "`t</parameter>"
@@ -3723,7 +3764,10 @@ function Emit-StructureItem {
 		if ($item.outputParameters) {
 			Emit-OutputParameters -params $item.outputParameters -indent "$indent`t"
 		}
-		# viewMode / userSettingID / userSettingPresentation / itemsViewMode на самой таблице
+		if ($item.itemsViewMode) {
+			Write-Host "[WARN] Structure item `"$($item.name)`": itemsViewMode is not allowed on a table and was ignored"
+		}
+		# viewMode / userSettingID / userSettingPresentation на самой таблице (itemsViewMode здесь XSD не разрешает)
 		if ($item.viewMode) {
 			X "$indent`t<dcsset:viewMode>$(Esc-XmlText "$($item.viewMode)")</dcsset:viewMode>"
 		}
@@ -3740,9 +3784,6 @@ function Emit-StructureItem {
 		}
 		if ($item.rowsViewMode) {
 			X "$indent`t<dcsset:rowsViewMode>$(Esc-XmlText "$($item.rowsViewMode)")</dcsset:rowsViewMode>"
-		}
-		if ($item.itemsViewMode) {
-			X "$indent`t<dcsset:itemsViewMode>$(Esc-XmlText "$($item.itemsViewMode)")</dcsset:itemsViewMode>"
 		}
 
 		X "$indent</dcsset:item>"
@@ -3805,7 +3846,10 @@ function Emit-StructureItem {
 			Emit-OutputParameters -params $item.outputParameters -indent "$indent`t"
 		}
 
-		# viewMode / userSettingID / userSettingPresentation / itemsViewMode на самой диаграмме
+		if ($item.itemsViewMode) {
+			Write-Host "[WARN] Structure item `"$($item.name)`": itemsViewMode is not allowed on a chart and was ignored"
+		}
+		# viewMode / userSettingID / userSettingPresentation на самой диаграмме (itemsViewMode здесь XSD не разрешает)
 		if ($item.viewMode) {
 			X "$indent`t<dcsset:viewMode>$(Esc-XmlText "$($item.viewMode)")</dcsset:viewMode>"
 		}
@@ -3822,9 +3866,6 @@ function Emit-StructureItem {
 		}
 		if ($item.seriesViewMode) {
 			X "$indent`t<dcsset:seriesViewMode>$(Esc-XmlText "$($item.seriesViewMode)")</dcsset:seriesViewMode>"
-		}
-		if ($item.itemsViewMode) {
-			X "$indent`t<dcsset:itemsViewMode>$(Esc-XmlText "$($item.itemsViewMode)")</dcsset:itemsViewMode>"
 		}
 
 		X "$indent</dcsset:item>"
@@ -4152,11 +4193,30 @@ function Emit-SettingsVariants {
 		}
 
 		# <dcsset:additionalProperties> — key/value свойства варианта; до itemsViewMode (порядок XSD)
-		if ($s.additionalProperties) {
+		$addProps = @()
+		if ($s.additionalProperties) { $addProps = @($s.additionalProperties.PSObject.Properties) }
+		if ($addProps.Count -gt 0) {
 			X "`t`t`t<dcsset:additionalProperties>"
-			foreach ($prop in $s.additionalProperties.PSObject.Properties) {
+			foreach ($prop in $addProps) {
+				# @name — xs:NMTOKEN: невалидный ключ платформа молча выбрасывает при загрузке
+				$nameShown = ConvertTo-Json "$($prop.Name)" -Compress
+				if (-not (Test-NmToken "$($prop.Name)")) {
+					[Console]::Error.WriteLine("[ERROR] additionalProperties: key $nameShown is not a valid NMTOKEN; allowed: letters, digits, '.', '-', '_', ':'")
+					exit 1
+				}
+				$rawVal = $prop.Value
+				if ($null -eq $rawVal) {
+					$valText = ''
+				} elseif ($rawVal -is [string]) {
+					$valText = $rawVal
+				} elseif ($rawVal -is [bool] -or $rawVal -is [int] -or $rawVal -is [long] -or $rawVal -is [double] -or $rawVal -is [decimal]) {
+					$valText = [System.Convert]::ToString($rawVal, [System.Globalization.CultureInfo]::InvariantCulture)
+				} else {
+					[Console]::Error.WriteLine("[ERROR] additionalProperties: value for key $nameShown must be a scalar (string, number, boolean or null)")
+					exit 1
+				}
 				X "`t`t`t`t<v8:Property name=`"$(Esc-Xml $prop.Name)`">"
-				X "`t`t`t`t`t<v8:Value xsi:type=`"xs:string`">$(Esc-XmlText "$($prop.Value)")</v8:Value>"
+				X "`t`t`t`t`t<v8:Value xsi:type=`"xs:string`">$(Esc-XmlText $valText)</v8:Value>"
 				X "`t`t`t`t</v8:Property>"
 			}
 			X "`t`t`t</dcsset:additionalProperties>"

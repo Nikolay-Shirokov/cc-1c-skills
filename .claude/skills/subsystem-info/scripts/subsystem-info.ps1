@@ -1,4 +1,4 @@
-﻿# subsystem-info v1.7 — Compact summary of 1C subsystem structure
+﻿# subsystem-info v1.8 — Compact summary of 1C subsystem structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -13,6 +13,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+if ($Offset -lt 0) { $Offset = 0 }
 
 # --- Output helper ---
 $script:lines = @()
@@ -90,6 +91,7 @@ function Get-SupportStatusForPath([string]$targetPath) {
 }
 
 # --- Resolve path ---
+$rawSubsystemPath = $SubsystemPath
 if (-not [System.IO.Path]::IsPathRooted($SubsystemPath)) {
 	$SubsystemPath = Join-Path (Get-Location).ProviderPath $SubsystemPath
 }
@@ -557,6 +559,32 @@ if ($Mode -eq "tree") {
 }
 
 # --- Pagination and output ---
+# --- Paging footer: line range + ready next-page command ---
+function Format-PagingCommand([object[]]$pairs) {
+	$parts = @()
+	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
+		$name = [string]$pairs[$i]
+		$value = $pairs[$i + 1]
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
+		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
+		$s = [string]$value
+		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
+			$s = "'" + ($s -replace "'", "''") + "'"
+		}
+		$parts += "$name $s"
+	}
+	return ($parts -join ' ')
+}
+function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command) {
+	$limit = $end - $offset
+	$nextEnd = [Math]::Min($end + $limit, $total)
+	return @(
+		"",
+		"[TRUNCATED] Showing lines $($offset + 1)-$end of $total ($($total - $end) more).",
+		"NEXT PAGE (lines $($end + 1)-$nextEnd): $command"
+	)
+}
+
 $totalLines = $script:lines.Count
 $outLines = $script:lines
 
@@ -570,9 +598,9 @@ if ($Offset -gt 0) {
 
 if ($Limit -gt 0 -and $outLines.Count -gt $Limit) {
 	$shown = $outLines[0..($Limit - 1)]
-	$remaining = $totalLines - $Offset - $Limit
-	$shown += ""
-	$shown += "[ОБРЕЗАНО] Показано $Limit из $totalLines строк. Используйте -Offset $($Offset + $Limit) для продолжения."
+	$end = $Offset + $Limit
+	$pagingCmd = '/subsystem-info ' + (Format-PagingCommand @('-SubsystemPath', $rawSubsystemPath, '-Mode', $Mode, '-Name', $Name, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
+	$shown += Get-PagingFooter $totalLines $Offset $end $pagingCmd
 	$outLines = $shown
 }
 

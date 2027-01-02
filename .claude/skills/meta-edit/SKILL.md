@@ -73,6 +73,9 @@ Batch через `;;` во всех операциях.
 # Переименовать + сменить тип
 -Operation modify-attribute -Value "СтароеИмя: name=НовоеИмя, type=Строка(500)"
 
+# Добавить тип заимствованному реквизиту (type= на заимствованном не заменяет тип — нужен type+=)
+-Operation modify-attribute -Value "Валюта: type+=CatalogRef.НовыеВалюты"
+
 # Изменить свойства объекта
 -Operation modify-property -Value "CodeLength=11 ;; DescriptionLength=150"
 
@@ -84,7 +87,7 @@ Batch через `;;` во всех операциях.
 
 | Что нужно | Файл |
 |-----------|------|
-| Реквизит, измерение, ресурс, графа: флаги, составные типы, структурные свойства (`Format`, `ChoiceParameters`, `FillValue`, …) | `reference/attributes.md` |
+| Реквизит, измерение, ресурс, графа: флаги, составные типы, тип заимствованного реквизита, структурные свойства (`Format`, `ChoiceParameters`, `FillValue`, …) | `reference/attributes.md` |
 | Табличная часть и её реквизиты | `reference/tabular-sections.md` |
 | Свойства самого объекта, списочные свойства (владельцы, движения, основание, ввод по строке) | `reference/properties.md` |
 | Предопределённые элементы | `reference/predefined.md` |

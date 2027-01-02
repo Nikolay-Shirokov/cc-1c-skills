@@ -1,0 +1,41 @@
+{
+  "name": "DryRun без -Force при ссылках показывает план и ничего не меняет (exit 0)",
+  "setup": "fixture:commonform-referenced",
+  "object": "CommonForm.МояФорма",
+  "args_extra": [
+    "-DryRun"
+  ],
+  "noSnapshot": "Проверяется read-only поведение DryRun при найденных ссылках; временный путь не фиксируется снэпшотом.",
+  "expect": {
+    "stdoutContains": [
+      "--- Plan ---",
+      "Found 2 reference(s) to CommonForm.МояФорма:",
+      "[clearable] Configuration.xml — <DefaultReportForm>CommonForm.МояФорма",
+      "[DRY-RUN] Without -Force, removal would be blocked by 2 reference(s).",
+      "[DRY-RUN] With -Force: clearable form slots would be cleared; unresolved references would remain broken.",
+      "[DRY]   Would remove <CommonForm>МояФорма</CommonForm> from ChildObjects",
+      "[DRY]   With -Force would clear form slot(s) in Configuration.xml: DefaultReportForm",
+      "[DRY]   Would delete directory: CommonForms/МояФорма/",
+      "[DRY]   Would delete file: CommonForms/МояФорма.xml"
+    ],
+    "stdoutNotContains": [
+      "[OK]    Removed",
+      "[OK]    Deleted",
+      "[OK]    Cleared"
+    ],
+    "fileContains": [
+      {
+        "file": "Configuration.xml",
+        "text": "<DefaultReportForm>CommonForm.МояФорма</DefaultReportForm>"
+      },
+      {
+        "file": "Reports/Отчёт.xml",
+        "text": "<DefaultForm>CommonForm.МояФорма</DefaultForm>"
+      },
+      {
+        "file": "CommonForms/МояФорма.xml",
+        "text": "<CommonForm"
+      }
+    ]
+  }
+}

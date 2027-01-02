@@ -1,4 +1,4 @@
-﻿# form-edit v1.60 — Edit 1C managed form elements
+﻿# form-edit v1.64 — Edit 1C managed form elements
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -1267,7 +1267,8 @@ function Get-DataPathSource([string]$path) {
 $script:companionStructKeys = @(
 	'width','autoMaxWidth','maxWidth','height','autoMaxHeight','maxHeight','verticalAlign','titleHeight',
 	'horizontalStretch','verticalStretch','horizontalAlign','groupHorizontalAlign','groupVerticalAlign',
-	'visible','hidden','enabled','disabled','hyperlink','events','tooltip',
+	'visible','hidden','enabled','disabled','hyperlink','events','tooltip','displayImportance',
+	'userVisible','skipOnInput','shortcut',
 	'textColor','backColor','borderColor','font','border','цветтекста','цветфона','цветрамки','шрифт','рамка'
 )
 
@@ -3337,9 +3338,17 @@ function Emit-CompanionTitle {
 	X "$indent</Title>"
 }
 
+# DisplayImportance — атрибут открывающего тега элемента (адаптивная важность: VeryHigh/High/Usual/Low/VeryLow).
+# Возвращает ` DisplayImportance="X"` или "" (для companion-эмиттеров без $el → "" молча).
+# Панель-массив (shorthand commandBar/contextMenu) не несёт displayImportance: member enumeration
+# на массиве из ≥2 элементов вернёт truthy-массив $null'ов и испортит атрибут пробелами
+# (на одном элементе — скалярный $null). Атрибут для неё не пишем.
 function DI-Attr {
 	param($el)
-	if ($null -ne $el -and $el.displayImportance) { return " DisplayImportance=`"$(Esc-Xml "$($el.displayImportance)")`"" }
+	if (($el -is [System.Management.Automation.PSCustomObject] -or $el -is [System.Collections.IDictionary]) -and $el.displayImportance) {
+		$di = Normalize-EnumValue 'DisplayImportance' "$($el.displayImportance)"
+		return " DisplayImportance=`"$(Esc-Xml $di)`""
+	}
 	return ""
 }
 
@@ -3352,24 +3361,61 @@ function Emit-Companion {
 		return
 	}
 	$inner = "$indent`t"
+	# DI-only объект ({ displayImportance }) — self-closing, как у платформы.
+	if (($content -is [System.Collections.IDictionary]) -or ($content -is [System.Management.Automation.PSCustomObject])) {
+		$keys = @(if ($content -is [System.Collections.IDictionary]) { $content.Keys } else { $content.PSObject.Properties.Name })
+		if ($keys.Count -eq 1 -and "$($keys[0])" -ieq 'displayImportance') {
+			X "$indent<$tag name=`"$name`" id=`"$id`"$(DI-Attr $content)/>"
+			return
+		}
+	}
 	# DI-Attr берём от СОБСТВЕННОГО объекта компаньона ($content), НЕ от ambient $el родителя
 	# (PowerShell dynamic scope — иначе companion наследует DisplayImportance владельца: баг).
 	X "$indent<$tag name=`"$name`" id=`"$id`"$(DI-Attr $content)>"
+	$isObj = ($content -is [System.Collections.IDictionary]) -or ($content -is [System.Management.Automation.PSCustomObject])
+	$txtPresent = $false
+	$langMap = [ordered]@{}
+	$fmtPresent = $false
+	$fmtVal = $null
+	if ($isObj) {
+		$txtPresent = if ($content -is [System.Collections.IDictionary]) { $content.Contains('text') } else { [bool]$content.PSObject.Properties['text'] }
+		$langRe = '^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$'
+		if ($content -is [System.Collections.IDictionary]) {
+			foreach ($k in $content.Keys) { if ("$k" -match $langRe) { $langMap["$k"] = $content[$k] } }
+			if ($content.Contains('formatted')) { $fmtVal = $content['formatted'] }
+		} else {
+			foreach ($p in $content.PSObject.Properties) { if ($p.Name -match $langRe) { $langMap[$p.Name] = $p.Value } }
+			$fp = $content.PSObject.Properties['formatted']; if ($fp) { $fmtVal = $fp.Value }
+		}
+		$fmtPresent = ($null -ne $fmtVal -and "$fmtVal" -ne '')
+	}
 	if (Test-CompanionStructured $content) {
 		# структурированная форма (own-content). Порядок как у платформы: own-content (флаги/hyperlink/
 		# layout/оформление) ПЕРЕД Title (в корпусе layout-first 582 vs 10).
-		$txtPresent = if ($content -is [System.Collections.IDictionary]) { $content.Contains('text') } else { [bool]$content.PSObject.Properties['text'] }
 		Emit-CommonFlags -el $content -indent $inner
 		if ((Get-DslBool $content @('hyperlink') $false)) { X "$inner<Hyperlink>true</Hyperlink>" }
 		Emit-Layout -el $content -indent $inner
 		Emit-Appearance -el $content -indent $inner -profile 'decoration'
 		if ($txtPresent) { Emit-CompanionTitle -content $content -indent $inner }
+		elseif ($langMap.Count -gt 0) {
+			if ($fmtPresent) { Emit-CompanionTitle -content ([ordered]@{ text = $langMap; formatted = $fmtVal }) -indent $inner }
+			else { Emit-CompanionTitle -content $langMap -indent $inner }
+		}
 		# ToolTip компаньона (подсказка самой расширенной подсказки) — после Title (порядок схемы LabelDecoration)
 		if ($content.tooltip) { Emit-MLText -tag "ToolTip" -text $content.tooltip -indent $inner }
 		# События компаньона (ExtendedTooltip = LabelDecoration: напр. URLProcessing у hyperlink-подсказки)
 		Emit-Events -el $content -elementName $name -indent $inner -xmlTag 'ExtendedTooltip'
 	} else {
-		Emit-CompanionTitle -content $content -indent $inner
+		if ($isObj -and -not $txtPresent) {
+			if ($langMap.Count -gt 0) {
+				if ($fmtPresent) { Emit-CompanionTitle -content ([ordered]@{ text = $langMap; formatted = $fmtVal }) -indent $inner }
+				else { Emit-CompanionTitle -content $langMap -indent $inner }
+			} elseif (-not $fmtPresent) {
+				Emit-CompanionTitle -content $content -indent $inner
+			}
+		} else {
+			Emit-CompanionTitle -content $content -indent $inner
+		}
 	}
 	X "$indent</$tag>"
 }
@@ -3390,11 +3436,12 @@ function Emit-CompanionPanel {
 	$hasChildren = $children -and @($children).Count -gt 0
 	# Платформа пишет <Autofill> только при false; true = дефолт (тег опускается).
 	$emitAfFalse = ($autofill -eq $false)
+	$di = DI-Attr $panel
 	if (-not $emitAfFalse -and -not $hasChildren -and -not $halign) {
-		X "$indent<$tag name=`"$name`" id=`"$id`"/>"
+		X "$indent<$tag name=`"$name`" id=`"$id`"$di/>"
 		return
 	}
-	X "$indent<$tag name=`"$name`" id=`"$id`"$(DI-Attr $panel)>"
+	X "$indent<$tag name=`"$name`" id=`"$id`"$di>"
 	if ($halign) { X "$indent`t<HorizontalAlign>$halign</HorizontalAlign>" }
 	if ($emitAfFalse) { X "$indent`t<Autofill>false</Autofill>" }
 	if ($hasChildren) {
@@ -3452,7 +3499,7 @@ function Emit-TableAddition {
 	$map = $script:additionTypeMap[$typeKey]
 	$addName = "$tableName$($map.Suffix)"
 	$id = New-Id
-	X "$indent<$($map.Tag) name=`"$addName`" id=`"$id`">"
+	X "$indent<$($map.Tag) name=`"$addName`" id=`"$id`"$(DI-Attr $override)>"
 	Emit-AdditionBody -props $override -source $tableName -srcType $map.Type -addName $addName -indent $indent
 	X "$indent</$($map.Tag)>"
 }
@@ -7245,7 +7292,7 @@ function Invoke-AutoCmdBar($op, [int]$idx) {
 	$ctx = "elements[$idx] autoCmdBar"
 	$acbNode = $root.SelectSingleNode("f:AutoCommandBar", $nsMgr)
 	if ($null -eq $acbNode) { Fail "${ctx}: у формы нет командной панели" }
-	Assert-OpKeys $op @('autoCmdBar','children','autofill','horizontalAlign') $ctx
+	Assert-OpKeys $op @('autoCmdBar','children','autofill','horizontalAlign','displayImportance') $ctx
 	if ($null -ne $op.PSObject.Properties['autofill']) {
 		if ($null -eq $op.autofill) { Fail "${ctx}: autofill — true или false" }
 		$af = (ConvertTo-DslBool $op.autofill "${ctx}: autofill" $false)
@@ -7257,6 +7304,23 @@ function Invoke-AutoCmdBar($op, [int]$idx) {
 		Set-SimpleTag $acbNode 'HorizontalAlign' "$($op.horizontalAlign)"
 		$script:opLog += "  * $($acbNode.GetAttribute('name')): horizontalAlign=$($op.horizontalAlign) → HorizontalAlign"
 		$script:changedCount++
+	}
+	if ($null -ne $op.PSObject.Properties['displayImportance']) {
+		if ($null -eq $op.displayImportance -or "$($op.displayImportance)" -eq '') {
+			if ($acbNode.HasAttribute('DisplayImportance')) {
+				$acbNode.RemoveAttribute('DisplayImportance')
+				$script:opLog += "  * $($acbNode.GetAttribute('name')): displayImportance сброшено"
+				$script:changedCount++
+			} else {
+				$script:opLog += "  = $($acbNode.GetAttribute('name')): displayImportance — уже по умолчанию"
+			}
+		} else {
+			$script:objType = 'AutoCommandBar'
+			$diNorm = Normalize-EnumValue 'DisplayImportance' (Resolve-EnumInputSynonym 'AutoCommandBar' 'DisplayImportance' "$($op.displayImportance)")
+			$acbNode.SetAttribute('DisplayImportance', $diNorm)
+			$script:opLog += "  * $($acbNode.GetAttribute('name')): displayImportance=$diNorm → DisplayImportance"
+			$script:changedCount++
+		}
 	}
 	foreach ($child in @($op.children)) {
 		if ($null -eq $child) { continue }
@@ -7846,7 +7910,8 @@ function Invoke-SetByEmitter($node, $props, $context, $op, [string]$c) {
 			$owned = @(Get-ProbeOwnerTags $k)
 			$d = @{ Tags = $owned; Attrs = @(); Comps = @(); Items = $false }
 			if ($owned.Count -eq 0) {
-				foreach ($alt in @($true, $false)) {
+				$alts = if ($k -ieq 'displayImportance') { @('Low') } else { @($true, $false) }
+				foreach ($alt in $alts) {
 					$wa = [ordered]@{}; foreach ($k2 in $rest.Keys) { $wa[$k2] = $rest[$k2] }; $wa[$k] = $alt
 					$pa = Invoke-SetProbe $node $wa
 					if (@($pa.Messages | Where-Object { $_ -match "unknown key '" }).Count -gt 0) { break }

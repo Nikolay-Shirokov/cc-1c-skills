@@ -1,0 +1,21 @@
+{
+  "name": "add-parameter @hidden @valueList availableValue=: порядок XSD — availableValue до valueListAllowed, availableAsField после",
+  "preRun": [
+    {
+      "script": "skd-compile/scripts/skd-compile",
+      "input": {
+        "dataSets": [{
+          "name": "Основной",
+          "query": "ВЫБРАТЬ Т.Поле ИЗ Регистр КАК Т",
+          "fields": ["Поле: string"]
+        }]
+      },
+      "args": { "-DefinitionFile": "{inputFile}", "-OutputPath": "{workDir}/Template.xml" }
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml",
+    "operation": "add-parameter",
+    "value": "П2: string(10) @hidden @valueList availableValue=A:А,B:Б"
+  }
+}

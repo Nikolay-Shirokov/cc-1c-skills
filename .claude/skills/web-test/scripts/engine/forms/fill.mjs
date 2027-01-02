@@ -14,7 +14,7 @@ import {
   fillReferenceField, selectValue, pickFromSelectionForm,
   isTypeDialog, pickFromTypeDialog,
 } from './select-value.mjs';
-import { pasteText } from '../core/clipboard.mjs';
+import { pasteText, isClipboardLockTimeout } from '../core/clipboard.mjs';
 import { returnFormState } from '../core/helpers.mjs';
 
 /** Fill fields on the current form via Playwright page.fill(). Returns fill results + updated form. */
@@ -148,6 +148,8 @@ export async function fillFields(fields) {
         results.push({ field: r.field, ok: true, value: String(fields[r.field]), method: 'paste' });
       }
     } catch (e) {
+      // Another session is pasting: continuing would be the very race we avoid.
+      if (isClipboardLockTimeout(e)) throw e;
       results.push({ field: r.field, error: e.message });
     }
     if (highlightMode) try { await unhighlight(); } catch {}

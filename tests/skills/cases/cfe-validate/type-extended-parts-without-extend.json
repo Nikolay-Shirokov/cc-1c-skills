@@ -1,0 +1,28 @@
+{
+  "name": "ExtendedProperty только с CheckValue/NotifyValue без ExtendValue — допустимо (режимы частей типа без расширения состава)",
+  "setup": "fixture:adopted-modes",
+  "preRun": [
+    {
+      "editFile": "Catalogs/Items.xml",
+      "replace": "\t\t\t\t\t\t<xr:ExtendValue xsi:type=\"v8:TypeDescription\">\r\n\t\t\t\t\t\t\t<v8:Type>xs:string</v8:Type>\r\n\t\t\t\t\t\t\t<v8:StringQualifiers>\r\n\t\t\t\t\t\t\t\t<v8:Length>20</v8:Length>\r\n\t\t\t\t\t\t\t\t<v8:AllowedLength>Variable</v8:AllowedLength>\r\n\t\t\t\t\t\t\t</v8:StringQualifiers>\r\n\t\t\t\t\t\t</xr:ExtendValue>\r\n",
+      "with": ""
+    }
+  ],
+  "params": {
+    "extensionPath": "."
+  },
+  "args_extra": [
+    "-ConfigPath",
+    "{workDir}/src",
+    "-Detailed"
+  ],
+  "noSnapshot": "навык ничего не пишет, проверяется отсутствие ошибок",
+  "expect": {
+    "stdoutContains": [
+      "18. Source config:"
+    ],
+    "stdoutNotContains": [
+      "[ERROR]"
+    ]
+  }
+}

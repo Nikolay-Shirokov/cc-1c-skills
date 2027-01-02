@@ -1,0 +1,31 @@
+{
+  "name": "additionalProperties: комбинирующий знак в ключе — оба порта отвергают одинаково",
+  "params": {
+    "outputPath": "Template.xml"
+  },
+  "input": {
+    "dataSets": [
+      {
+        "name": "Основной",
+        "query": "ВЫБРАТЬ 1 КАК Поле1",
+        "fields": ["Поле1: Число(1,0)"]
+      }
+    ],
+    "settingsVariants": [
+      {
+        "name": "Основной",
+        "settings": {
+          "additionalProperties": {
+            "é": "Значение"
+          }
+        }
+      }
+    ]
+  },
+  "expectError": true,
+  "expect": {
+    "stderrContains": "not a valid NMTOKEN",
+    "filesAbsent": ["Template.xml"]
+  },
+  "noSnapshot": "отказ до записи — проверяется сообщение"
+}

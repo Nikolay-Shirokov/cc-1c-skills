@@ -1,0 +1,13 @@
+{
+  "name": "Ошибка: анти-объединение за границей высоты и с неизвестным columnsID",
+  "setup": "fixture:bad-unmerge",
+  "params": { "templatePath": "Template.xml" },
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "VerticalUnmerge at row=5, col=1: row >= height (1)",
+      "VerticalUnmerge at row=5, col=1: columnsID '00000000...' not found",
+      "HorizontalUnmerge at row=1: extends to row 3 >= height (1)"
+    ]
+  }
+}

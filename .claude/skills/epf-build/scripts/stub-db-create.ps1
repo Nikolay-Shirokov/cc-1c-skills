@@ -1,4 +1,4 @@
-﻿# stub-db-create v1.23 — Create temp 1C infobase with metadata stubs for EPF/ERF build
+﻿# stub-db-create v1.24 — Create temp 1C infobase with metadata stubs for EPF/ERF build
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 param(
 	[Parameter(Mandatory)]
@@ -87,8 +87,8 @@ $script:IbcmdOwnedKeys = @(
     '--import', '--export', '--apply', '--force', '--create-database',
     '--user', '--password'
 )
-$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP')
-$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd')
+$script:V8SecretKeys = @('/P', '/UC', '/WSP', '/AWSP', '/N')
+$script:IbcmdSecretKeys = @('--password', '--token', '--db-pwd', '--user')
 
 function Test-ArgKeyMatch {
     # A token matches a key when it equals the key, or starts with it and the next

@@ -249,10 +249,12 @@ export default async function({
 ✗ Проведение приходной накладной (12.7s)
   └ Заполнить табличную часть (5.2s)
     Не найден столбец "Цена" в табличной части "Товары"
-    screenshot: tests/учёт-поступлений/error-shot.png
+    screenshot: tests/учёт-поступлений/error-3-<тест>.png
 
 23 passed, 1 failed, 0 skipped (3m 42s)
 ```
+
+`screenshot` у `test` — путь внутри `reportDir` (`--report-dir` или корень набора). `exec`/`run` пишут скриншоты ошибок в каталог состояния проекта (`.web-test-state`, ключ `webTest.stateDir`).
 
 ### Прогон части набора
 

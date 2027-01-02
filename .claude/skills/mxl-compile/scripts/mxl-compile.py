@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env python3
-# mxl-compile v1.64 — Compile 1C spreadsheet from JSON
+# mxl-compile v1.67 — Compile 1C spreadsheet from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import hashlib
@@ -1911,6 +1911,8 @@ def main():
     # 7d. Rows -- main generation loop
     global_row = 0
     merges = []
+    vertical_unmerges = []
+    horizontal_unmerges = []
     named_items = []
     # Строка документа → колоночная раскладка. Нужна для вывода привязки именованной области:
     # на корпусе она совпадает с раскладкой накрытых строк у 1 021 570 областей из 1 044 339.
@@ -2239,7 +2241,7 @@ def main():
     # Нужны для всего, что блоком не выражается: области не-Rows и пересекающиеся Rows.
     # Ось, которую не указали, означает «вся» — так же устроен ТабличныйДокумент.Область().
 
-    def to_area_range(spec, axis, where):
+    def to_area_range(spec, axis, where, allow_zero=False):
         """Диапазон — та же грамматика, что у columnWidths: число или "N-M". Список через
         запятую для области бессмыслен: область непрерывна, платформа разрывную не хранит."""
         if spec is None:
@@ -2260,7 +2262,9 @@ def main():
             print(f'namedAreas: invalid \'{axis}\' value "{s}": {where}', file=sys.stderr)
             sys.exit(1)
         # Платформа трактует 0 как 1 (см. описание Область()) — принимаем так же.
-        if frm < 1:
+        # Исключение — cols: 0-N (N >= 1) это roundtrip-sentinel beginColumn=-1 у
+        # Columns-области; одиночный 0 / 0-0 остаётся ошибкой обратного диапазона.
+        if frm < 1 and not (allow_zero and frm == 0 and to >= 1):
             frm = 1
         if to < frm:
             print(f'namedAreas: \'{axis}\' range is reversed "{s}": {where}', file=sys.stderr)
@@ -2295,7 +2299,10 @@ def main():
             print(f'namedAreas: \'name\' is required: {where}', file=sys.stderr)
             sys.exit(1)
         rows = to_area_range(na.get('rows'), 'rows', where)
-        cols = to_area_range(na.get('cols'), 'cols', where)
+        cols = to_area_range(na.get('cols'), 'cols', where, allow_zero=True)
+        # 0 в cols сохраняем только у Columns-области (rows отсутствуют).
+        if rows and cols and cols[0] == 0:
+            cols = (1, cols[1])
         if not rows and not cols:
             addr = None
             for k in ('area', 'at', 'address'):
@@ -2336,7 +2343,151 @@ def main():
             'BeginCol': cols[0] - 1 if cols else -1,
             'EndCol': cols[1] - 1 if cols else -1,
             'ColumnSet': na_set,
+            'HasRows': rows is not None,
+            'HasCols': cols is not None,
         })
+
+    # 7d-bis3. Сквозные объединения и анти-объединения.
+    # columnMerges -> <merge r=-1 c w> + <verticalUnmerge> на строку из exceptRows;
+    # rowMerges -> <merge r c=-1 h> + <horizontalUnmerge> на колонку из exceptCols.
+    # Служебные verticalUnmerges/horizontalUnmerges принимаются как есть для раундтрипа
+    # нестандартных анти-объединений.
+
+    def to_merge_range(spec, axis, where, key=None):
+        """1-based число или "N-M"; обратная граница и мусор — ошибка в stderr."""
+        if spec is None or str(spec).strip() == '':
+            print(f"'{axis}' is required: {where}", file=sys.stderr)
+            sys.exit(1)
+        s = str(spec).strip()
+        m = re.match(r'^(\d+)\s*-\s*(\d+)$', s)
+        if m:
+            frm, to = int(m.group(1)), int(m.group(2))
+        elif re.match(r'^\d+$', s):
+            frm = to = int(s)
+        else:
+            print(f'Invalid \'{axis}\' value "{s}": {where}', file=sys.stderr)
+            sys.exit(1)
+        if frm < 1 or to < frm:
+            print(f'Invalid \'{axis}\' value "{s}": {where}', file=sys.stderr)
+            sys.exit(1)
+        return frm, to
+
+    def to_except_values(spec, key, where):
+        if spec is None:
+            return []
+        if not isinstance(spec, (list, tuple)):
+            spec = [spec]
+        out = []
+        seen = set()
+        for el in spec:
+            if el is None or isinstance(el, bool):
+                print(f'Invalid \'{key}\' item "{el}": {where}', file=sys.stderr)
+                sys.exit(1)
+            s = str(el).strip()
+            m = re.match(r'^(\d+)\s*-\s*(\d+)$', s)
+            if m:
+                frm, to = int(m.group(1)), int(m.group(2))
+            elif re.match(r'^\d+$', s):
+                frm = to = int(s)
+            else:
+                print(f'Invalid \'{key}\' item "{s}": {where}', file=sys.stderr)
+                sys.exit(1)
+            if frm < 1 or to < frm:
+                print(f'Invalid \'{key}\' item "{s}": {where}', file=sys.stderr)
+                sys.exit(1)
+            for v in range(frm, to + 1):
+                if v not in seen:
+                    seen.add(v)
+                    out.append(v)
+        return out
+
+    def resolve_merge_column_set(item, where):
+        name = str(item.get('columnSet') or '')
+        if not name:
+            return ''
+        layout = next((x for x in column_layouts if x['Name'] == name), None)
+        if layout is None:
+            print(f'Unknown \'columnSet\': "{name}" is not declared in columnSets: {where}',
+                  file=sys.stderr)
+            sys.exit(1)
+        return layout['Id']
+
+    for mr_idx, mr in enumerate(defn.get('mergedRanges') or [], start=1):
+        where = f'mergedRanges item {mr_idx}'
+        if not isinstance(mr, dict):
+            print(f'mergedRanges item must be an object: {where}', file=sys.stderr)
+            sys.exit(1)
+        r_from, r_to = to_merge_range(mr.get('rows'), 'rows', where)
+        c_from, c_to = to_merge_range(mr.get('cols'), 'cols', where)
+        m_set = resolve_merge_column_set(mr, where)
+        merge = {'R': r_from - 1, 'C': c_from - 1, 'H': r_to - r_from, 'W': c_to - c_from}
+        if m_set:
+            merge['ColumnSet'] = m_set
+        merges.append(merge)
+
+    for cm_idx, cm in enumerate(defn.get('columnMerges') or [], start=1):
+        where = f'columnMerges item {cm_idx}'
+        if not isinstance(cm, dict):
+            print(f'columnMerges item must be an object: {where}', file=sys.stderr)
+            sys.exit(1)
+        c_from, c_to = to_merge_range(cm.get('cols'), 'cols', where)
+        c_set = resolve_merge_column_set(cm, where)
+        merge = {'R': -1, 'C': c_from - 1, 'W': c_to - c_from}
+        if c_set:
+            merge['ColumnSet'] = c_set
+        merges.append(merge)
+        for row in to_except_values(cm.get('exceptRows'), 'exceptRows', where):
+            vertical_unmerges.append({
+                'R': row - 1, 'C': c_from - 1, 'H': 0, 'W': c_to - c_from,
+            })
+
+    for rm_idx, rm in enumerate(defn.get('rowMerges') or [], start=1):
+        where = f'rowMerges item {rm_idx}'
+        if not isinstance(rm, dict):
+            print(f'rowMerges item must be an object: {where}', file=sys.stderr)
+            sys.exit(1)
+        r_from, r_to = to_merge_range(rm.get('rows'), 'rows', where)
+        r_set = resolve_merge_column_set(rm, where)
+        merge = {'R': r_from - 1, 'C': -1, 'H': r_to - r_from}
+        if r_set:
+            merge['ColumnSet'] = r_set
+        merges.append(merge)
+        for col in to_except_values(rm.get('exceptCols'), 'exceptCols', where):
+            horizontal_unmerges.append({
+                'R': r_from - 1, 'C': col - 1, 'H': r_to - r_from, 'W': 0,
+            })
+
+    for vu_idx, vu in enumerate(defn.get('verticalUnmerges') or [], start=1):
+        where = f'verticalUnmerges item {vu_idx}'
+        if not isinstance(vu, dict):
+            print(f'verticalUnmerges item must be an object: {where}', file=sys.stderr)
+            sys.exit(1)
+        if vu.get('rows') not in (None, ''):
+            r_from, r_to = to_merge_range(vu.get('rows'), 'rows', where)
+        else:
+            r_from, r_to = to_merge_range(vu.get('row'), 'row', where)
+        c_from, c_to = to_merge_range(vu.get('cols'), 'cols', where)
+        rec = {'R': r_from - 1, 'C': c_from - 1, 'H': r_to - r_from, 'W': c_to - c_from}
+        u_set = resolve_merge_column_set(vu, where)
+        if u_set:
+            rec['ColumnSet'] = u_set
+        vertical_unmerges.append(rec)
+
+    for hu_idx, hu in enumerate(defn.get('horizontalUnmerges') or [], start=1):
+        where = f'horizontalUnmerges item {hu_idx}'
+        if not isinstance(hu, dict):
+            print(f'horizontalUnmerges item must be an object: {where}', file=sys.stderr)
+            sys.exit(1)
+        r_from, r_to = to_merge_range(hu.get('rows'), 'rows', where)
+        if hu.get('cols') not in (None, ''):
+            c_from, c_to = to_merge_range(hu.get('cols'), 'cols', where)
+        else:
+            c_from, c_to = to_merge_range(hu.get('col'), 'col', where)
+        rec = {'R': r_from - 1, 'C': c_from - 1, 'H': r_to - r_from, 'W': c_to - c_from}
+        u_set = resolve_merge_column_set(hu, where)
+        if u_set:
+            rec['ColumnSet'] = u_set
+        horizontal_unmerges.append(rec)
 
     # 7d-bis2. Рисунки идут сразу после строк, до колонтитулов. Порядок тегов снят с корпуса:
     # у всех 11 268 рисунков он один и тот же.
@@ -2503,14 +2654,53 @@ def main():
     emit_print_settings(lines, defn.get('printSettings'))
 
     # 7f. Merges
-    for m in merges:
+    # Порядок записи канонический для платформы: обычные (по строкам) -> r=-1 -> c=-1.
+    ordinary_merges = sorted(
+        (m for m in merges if m['R'] >= 0 and m['C'] >= 0), key=lambda m: (m['R'], m['C']))
+    # r=-1 сохраняем в порядке объявления: платформа их по оси не сортирует (в корпусе
+    # порядок следует за раскладками строк), а c=-1 упорядочивает по строке.
+    column_merge_objs = [m for m in merges if m['R'] == -1]
+    row_merge_objs = sorted(
+        (m for m in merges if m['C'] == -1 and m['R'] != -1),
+        key=lambda m: (m['R'], m.get('H', 0), m.get('W', 0), m.get('ColumnSet') or ''))
+    for m in ordinary_merges + column_merge_objs + row_merge_objs:
         lines.append('\t<merge>')
         lines.append(f'\t\t<r>{m["R"]}</r>')
         lines.append(f'\t\t<c>{m["C"]}</c>')
         if m.get('H'):
             lines.append(f'\t\t<h>{m["H"]}</h>')
-        lines.append(f'\t\t<w>{m["W"]}</w>')
+        if m.get('W'):
+            lines.append(f'\t\t<w>{m["W"]}</w>')
+        if m.get('ColumnSet'):
+            lines.append(f'\t\t<columnsID>{m["ColumnSet"]}</columnsID>')
         lines.append('\t</merge>')
+
+    # 7f-bis. Anti-merges. Платформа хранит их отдельными группами после merge и
+    # упорядочивает по (row, col); сортируем так же, чтобы раундтрип не давал шума.
+    for u in sorted(vertical_unmerges,
+                    key=lambda x: (x['R'], x['C'], x['W'], x['H'], x.get('ColumnSet') or '')):
+        lines.append('\t<verticalUnmerge>')
+        lines.append(f'\t\t<r>{u["R"]}</r>')
+        lines.append(f'\t\t<c>{u["C"]}</c>')
+        if u.get('H'):
+            lines.append(f'\t\t<h>{u["H"]}</h>')
+        lines.append(f'\t\t<w>{u["W"]}</w>')
+        if u.get('ColumnSet'):
+            lines.append(f'\t\t<columnsID>{u["ColumnSet"]}</columnsID>')
+        lines.append('\t</verticalUnmerge>')
+
+    for u in sorted(horizontal_unmerges,
+                    key=lambda x: (x['R'], x['C'], x['H'], x['W'], x.get('ColumnSet') or '')):
+        lines.append('\t<horizontalUnmerge>')
+        lines.append(f'\t\t<r>{u["R"]}</r>')
+        lines.append(f'\t\t<c>{u["C"]}</c>')
+        if u.get('H'):
+            lines.append(f'\t\t<h>{u["H"]}</h>')
+        if u.get('W'):
+            lines.append(f'\t\t<w>{u["W"]}</w>')
+        if u.get('ColumnSet'):
+            lines.append(f'\t\t<columnsID>{u["ColumnSet"]}</columnsID>')
+        lines.append('\t</horizontalUnmerge>')
 
     # 7g. Named items
     # Платформа хранит именованные элементы ОТСОРТИРОВАННЫМИ по имени: на выборке 541 макета
@@ -2532,8 +2722,8 @@ def main():
             continue
         # Тип области выводится из указанных осей, как в ТабличныйДокумент.Область():
         # нет колонок → полоса строк, нет строк → полоса колонок, обе → прямоугольник.
-        has_rows = int(ni['BeginRow']) >= 0
-        has_cols = int(ni.get('BeginCol', -1)) >= 0
+        has_rows = bool(ni.get('HasRows', int(ni['BeginRow']) >= 0))
+        has_cols = bool(ni.get('HasCols', int(ni.get('BeginCol', -1)) >= 0))
         area_type = 'Rectangle' if (has_rows and has_cols) else ('Columns' if has_cols else 'Rows')
         lines.append('\t<namedItem xsi:type="NamedItemCells">')
         lines.append(f'\t\t<name>{esc_xml_text(str(ni["Name"]))}</name>')

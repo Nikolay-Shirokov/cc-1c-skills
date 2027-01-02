@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# meta-edit v1.77 — Edit existing 1C metadata object XML
+# meta-edit v1.79 — Edit existing 1C metadata object XML
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -2804,8 +2804,9 @@ def process_remove(remove_def):
 def modify_properties(props_def):
     global modify_count
 
-    for prop_name, prop_value in props_def.items():
-        prop_name = canonical_name(prop_name, list(known_object_props) + list(complex_property_map))
+    for raw_prop_name, prop_value in props_def.items():
+        is_type_add = bool(re.match(r"^type\s*\+$", str(raw_prop_name), re.IGNORECASE))
+        prop_name = "Type" if is_type_add else canonical_name(raw_prop_name, list(known_object_props) + list(complex_property_map))
         # Свойство-список: наличие элемента решает get_list_property_element (тип объекта, заимствование)
         if prop_name in complex_property_map:
             values_list = []
@@ -2857,6 +2858,12 @@ def modify_properties(props_def):
         # Structural value-type property (корневой <Type> у Константы, ПВХ) —
         # перестроить дескриптор типа через build_value_type_xml (не расплющивать в скаляр)
         if prop_name == "Type":
+            if is_type_add:
+                if add_type_to_target(obj_element, properties_el, prop_value, object_is_adopted(), f"Type of {obj_type}.{obj_name}"):
+                    modify_count += 1
+                continue
+            if object_is_adopted():
+                die(f"type= replaces the type of an own property only; the type of borrowed {obj_type}.{obj_name} is inherited from the main configuration — use type+= to add types")
             type_indent = get_child_indent(properties_el)
             new_type_xml = build_value_type_xml(type_indent, value_str)
             new_type_nodes = import_fragment(new_type_xml)
@@ -3038,7 +3045,14 @@ def modify_child_elements(modify_def, child_type):
                     info(f"Renamed {xml_tag}: {old_name} -> {new_name}")
                     modify_count += 1
 
+            elif change_prop == "type+":
+                is_adopted = test_props_adopted(props_el)
+                if add_type_to_target(el, props_el, change_value, is_adopted, f"{xml_tag} '{elem_name}'"):
+                    modify_count += 1
+
             elif change_prop == "type":
+                if test_props_adopted(props_el):
+                    die(f"type= replaces the type of an own property only; the type of borrowed {xml_tag} '{elem_name}' is inherited from the main configuration — use type+= to add types")
                 # Change type
                 type_el = None
                 for gc in props_el:
@@ -3280,7 +3294,7 @@ known_object_props = {
 # Ключи веток modify дочернего элемента в их написании. Стоят перед known_child_props: при канонизации
 # первый выигрывает, и Name уходит в ветку переименования name, а не в скалярную.
 child_modify_keys = [
-    "add", "remove", "modify", "name", "type", "synonym", "Format", "EditFormat", "ToolTip", "ChoiceForm", "MinValue",
+    "add", "remove", "modify", "name", "type", "type+", "synonym", "Format", "EditFormat", "ToolTip", "ChoiceForm", "MinValue",
     "MaxValue", "LinkByType", "ChoiceParameterLinks", "ChoiceParameters", "FillValue",
 ]
 
@@ -3788,6 +3802,357 @@ def find_property_element(prop_name):
     return None
 
 
+# Объект заимствован в расширение.
+def object_is_adopted():
+    bel = find_property_element('ObjectBelonging')
+    return bool(bel is not None and (bel.text or '').strip() == 'Adopted')
+
+
+# Для заимствованного объекта с собственными предопределёнными платформа требует
+# PropertyState Predefined=Extended в InternalInfo (формат 2.19+).
+def ensure_predefined_property_state():
+    ii = None
+    for ch in obj_element:
+        if localname(ch) == 'InternalInfo':
+            ii = ch
+            break
+    obj_indent = get_child_indent(obj_element)
+    ii_indent = obj_indent + '\t'
+    if ii is None:
+        frag = (f"{obj_indent}<InternalInfo>\r\n"
+                f"{ii_indent}<xr:PropertyState>\r\n"
+                f"{ii_indent}\t<xr:Property>Predefined</xr:Property>\r\n"
+                f"{ii_indent}\t<xr:State>Extended</xr:State>\r\n"
+                f"{ii_indent}</xr:PropertyState>\r\n"
+                f"{obj_indent}</InternalInfo>")
+        nodes = import_fragment(frag)
+        insert_before_element(obj_element, nodes[0], properties_el, obj_indent)
+        return
+
+    existing = None
+    first_state = None
+    for ch in ii:
+        if localname(ch) != 'PropertyState':
+            continue
+        if first_state is None:
+            first_state = ch
+        pn = next(((gc.text or '').strip() for gc in ch if localname(gc) == 'Property'), None)
+        if pn == 'Predefined':
+            existing = ch
+            break
+    if existing is not None:
+        state = next((gc for gc in existing if localname(gc) == 'State'), None)
+        if state is not None:
+            state.text = 'Extended'
+        else:
+            st_indent = get_child_indent(existing)
+            nodes = import_fragment(f"{st_indent}<xr:State>Extended</xr:State>")
+            insert_before_element(existing, nodes[0], None, st_indent)
+        return
+
+    frag = (f"{ii_indent}<xr:PropertyState>\r\n"
+            f"{ii_indent}\t<xr:Property>Predefined</xr:Property>\r\n"
+            f"{ii_indent}\t<xr:State>Extended</xr:State>\r\n"
+            f"{ii_indent}</xr:PropertyState>")
+    nodes = import_fragment(frag)
+    insert_before_element(ii, nodes[0], first_state, ii_indent)
+
+
+# --- Расширение типа (type+=) -------------------------------------------------------------
+
+
+def test_props_adopted(props_el):
+    for ch in props_el:
+        if isinstance(ch.tag, str) and localname(ch) == "ObjectBelonging":
+            return (ch.text or "").strip() == "Adopted"
+    return False
+
+
+def xml_sig(node):
+    if not isinstance(node.tag, str):
+        return (node.text or "").strip() if node.text else ""
+    ln = localname(node)
+    parts = [ln]
+    txt = (node.text or "").strip()
+    if txt:
+        if ln in ("Type", "TypeSet"):
+            txt = re.sub(r"^(?!xs:|v8:)[A-Za-z_][\w.-]*:", "cfg:", txt)
+        parts.append(txt)
+    for ch in node:
+        if isinstance(ch.tag, str):
+            parts.append(xml_sig(ch))
+    return "(".join(parts) + ")"
+
+
+def get_type_component_sigs_from_nodes(nodes):
+    comps = []
+    cur = None
+    for n in nodes:
+        if not isinstance(n.tag, str):
+            continue
+        ln = localname(n)
+        if ln in ("Type", "TypeSet"):
+            if cur is not None:
+                comps.append(cur)
+            cur = xml_sig(n)
+        elif ln.endswith("Qualifiers") and cur is not None:
+            cur = cur + "|" + xml_sig(n)
+    if cur is not None:
+        comps.append(cur)
+    return comps
+
+
+def get_type_part_nodes(part, indent):
+    inner = build_type_content_xml(indent, part)
+    if not inner:
+        return []
+    return import_fragment(inner)
+
+
+def get_type_part_sig(part):
+    nodes = get_type_part_nodes(part, "")
+    sigs = get_type_component_sigs_from_nodes(nodes)
+    return "|".join(sigs)
+
+
+def split_type_add_value(value):
+    if value is None:
+        return []
+    parts = []
+    if isinstance(value, (list, tuple)):
+        raw = []
+        for v in value:
+            raw.extend(re.split(r"\s*\+\s*", str(v)))
+    else:
+        raw = re.split(r"\s*\+\s*", str(value))
+    for p in raw:
+        p = p.strip()
+        if p:
+            parts.append(p)
+    return parts
+
+
+def get_new_type_parts(parts, existing_sigs, label, allow_existing_base=False):
+    seen = list(existing_sigs or [])
+    existing_base = []
+    for s in seen:
+        bk = s.split("|", 1)[0]
+        if bk not in existing_base:
+            existing_base.append(bk)
+    new_base = []
+    result = []
+    for p in parts:
+        sig = get_type_part_sig(p)
+        if sig in seen:
+            warn(f"Type '{p}' is already present in {label}, skipping")
+            continue
+        bk = sig.split("|", 1)[0]
+        if not allow_existing_base and bk in existing_base:
+            die(f"Type '{p}': base type is already present in {label} with different qualifiers — a TypeDescription allows one qualifier set per base type")
+        if bk in new_base:
+            die(f"Type '{p}': base type is listed twice in type+ for {label} with different qualifiers — specify it once")
+        seen.append(sig)
+        new_base.append(bk)
+        result.append(p)
+    return result
+
+
+def ensure_type_multi_state(owner_element):
+    if format_rank < 219:
+        die(f"Borrowed type extension requires format 2.19+ (file is {format_version})")
+    ii = None
+    for ch in owner_element:
+        if isinstance(ch.tag, str) and localname(ch) == "InternalInfo":
+            ii = ch
+            break
+    owner_indent = get_child_indent(owner_element)
+    if ii is None:
+        ii_indent = owner_indent
+        frag = (f"{ii_indent}<InternalInfo>\r\n"
+                f"{ii_indent}\t<xr:PropertyState>\r\n"
+                f"{ii_indent}\t\t<xr:Property>Type</xr:Property>\r\n"
+                f"{ii_indent}\t\t<xr:State>MultiState</xr:State>\r\n"
+                f"{ii_indent}\t</xr:PropertyState>\r\n"
+                f"{ii_indent}</InternalInfo>")
+        nodes = import_fragment(frag)
+        props_ref = next((ch for ch in owner_element if isinstance(ch.tag, str) and localname(ch) == "Properties"), None)
+        insert_before_element(owner_element, nodes[0], props_ref, ii_indent)
+        return
+    existing = None
+    for ch in ii:
+        if not isinstance(ch.tag, str) or localname(ch) != "PropertyState":
+            continue
+        pn = next(((gc.text or "").strip() for gc in ch if isinstance(gc.tag, str) and localname(gc) == "Property"), None)
+        if pn == "Type":
+            existing = ch
+            break
+    if existing is not None:
+        state = next((gc for gc in existing if isinstance(gc.tag, str) and localname(gc) == "State"), None)
+        if state is not None:
+            old_state = (state.text or "").strip()
+            if old_state != "MultiState":
+                warn(f"PropertyState Type was '{old_state}' — changed to MultiState for type extension; review xr:CheckValue/xr:NotifyValue parts")
+            state.text = "MultiState"
+        else:
+            st_indent = get_child_indent(existing)
+            nodes = import_fragment(f"{st_indent}<xr:State>MultiState</xr:State>")
+            insert_before_element(existing, nodes[0], None, st_indent)
+        return
+    has_elements = any(isinstance(ch.tag, str) for ch in ii)
+    ii_indent = get_child_indent(ii) if has_elements else f"{owner_indent}\t"
+    frag = (f"{ii_indent}<xr:PropertyState>\r\n"
+            f"{ii_indent}\t<xr:Property>Type</xr:Property>\r\n"
+            f"{ii_indent}\t<xr:State>MultiState</xr:State>\r\n"
+            f"{ii_indent}</xr:PropertyState>")
+    nodes = import_fragment(frag)
+    insert_before_element(ii, nodes[0], None, ii_indent)
+
+
+def test_extension_root_dir(dir_):
+    cfg = os.path.join(dir_, "Configuration.xml")
+    if not os.path.isfile(cfg):
+        return False
+    try:
+        doc_root = etree.parse(cfg).getroot()
+    except Exception:
+        return False
+    cfg_el = next((ch for ch in doc_root if isinstance(ch.tag, str) and localname(ch) == "Configuration"), None)
+    if cfg_el is None:
+        return False
+    for ch in cfg_el:
+        if not isinstance(ch.tag, str) or localname(ch) != "Properties":
+            continue
+        for p in ch:
+            if isinstance(p.tag, str) and localname(p) in ("ObjectBelonging", "ConfigurationExtensionPurpose"):
+                return True
+    return False
+
+
+def get_extension_root(path):
+    d = os.path.dirname(os.path.abspath(path))
+    for _ in range(12):
+        if not d:
+            break
+        if test_extension_root_dir(d):
+            return d
+        parent = os.path.dirname(d)
+        if not parent or parent == d:
+            break
+        d = parent
+    return None
+
+
+def show_missing_ref_type_hints(parts):
+    root = get_extension_root(resolved_path)
+    if not root:
+        return
+    ref_map = {
+        "CatalogRef": ("Catalog", "Catalogs"), "DocumentRef": ("Document", "Documents"),
+        "EnumRef": ("Enum", "Enums"), "ChartOfAccountsRef": ("ChartOfAccounts", "ChartsOfAccounts"),
+        "ChartOfCharacteristicTypesRef": ("ChartOfCharacteristicTypes", "ChartsOfCharacteristicTypes"),
+        "ChartOfCalculationTypesRef": ("ChartOfCalculationTypes", "ChartsOfCalculationTypes"),
+        "ExchangePlanRef": ("ExchangePlan", "ExchangePlans"),
+        "BusinessProcessRef": ("BusinessProcess", "BusinessProcesses"),
+        "BusinessProcessRoutePointRef": ("BusinessProcess", "BusinessProcesses"),
+        "TaskRef": ("Task", "Tasks"), "DefinedType": ("DefinedType", "DefinedTypes"),
+        "Characteristic": ("ChartOfCharacteristicTypes", "ChartsOfCharacteristicTypes"),
+    }
+    seen = set()
+    re_ref = re.compile(r"<v8:(?:Type|TypeSet)\b[^>]*>(?:\w+:)?([A-Za-z]+)\.([^<\s]+)</v8:(?:Type|TypeSet)>")
+    for p in parts:
+        inner = build_type_content_xml("", p)
+        if not inner:
+            continue
+        for m in re_ref.finditer(inner):
+            kind_ref, name = m.group(1), m.group(2)
+            if kind_ref not in ref_map:
+                continue
+            kind, dir_ = ref_map[kind_ref]
+            key = f"{kind}.{name}"
+            if key in seen:
+                continue
+            seen.add(key)
+            file_ = os.path.join(root, dir_, f"{name}.xml")
+            if not os.path.isfile(file_):
+                warn(f"Type {kind_ref}.{name} requires {key} in the extension — borrow it: cfe-borrow -Object {key} -ConfigPath <source config>")
+
+
+def add_type_to_target(owner_element, props_el, value, is_adopted, label):
+    parts = split_type_add_value(value)
+    if not parts:
+        die(f"type+: no types specified for {label}")
+    type_el = next((ch for ch in props_el if isinstance(ch.tag, str) and localname(ch) == "Type"), None)
+    type_indent = get_child_indent(props_el)
+
+    if not is_adopted:
+        existing_sigs = get_type_component_sigs_from_nodes(list(type_el)) if type_el is not None else []
+        to_add = get_new_type_parts(parts, existing_sigs, label)
+        if not to_add:
+            return False
+        if type_el is None:
+            new_nodes = import_fragment(build_value_type_xml(type_indent, " + ".join(to_add)))
+            if new_nodes:
+                insert_property_in_order(props_el, new_nodes[0], attr_prop_order, "Type")
+        else:
+            has_children = any(isinstance(ch.tag, str) for ch in type_el)
+            child_indent = get_child_indent(type_el) if has_children else f"{type_indent}\t"
+            for p in to_add:
+                for node in get_type_part_nodes(p, child_indent):
+                    insert_before_element(type_el, node, None, child_indent)
+        info(f"Added type(s) to {label}: {', '.join(to_add)}")
+        show_missing_ref_type_hints(to_add)
+        return True
+
+    xsi_ns = "{http://www.w3.org/2001/XMLSchema-instance}type"
+    is_extended = type_el is not None and "ExtendedProperty" in (type_el.get(xsi_ns) or "")
+    if is_extended:
+        extend_el = next((ch for ch in type_el if isinstance(ch.tag, str) and localname(ch) == "ExtendValue"), None)
+        existing_sigs = get_type_component_sigs_from_nodes(list(extend_el)) if extend_el is not None else []
+        to_add = get_new_type_parts(parts, existing_sigs, label)
+        if not to_add:
+            return False
+        if extend_el is not None:
+            has_children = any(isinstance(ch.tag, str) for ch in extend_el)
+            ev_child_indent = get_child_indent(extend_el) if has_children else f"{type_indent}\t\t"
+            for p in to_add:
+                for node in get_type_part_nodes(p, ev_child_indent):
+                    insert_before_element(extend_el, node, None, ev_child_indent)
+        else:
+            has_type_children = any(isinstance(ch.tag, str) for ch in type_el)
+            ev_indent = get_child_indent(type_el) if has_type_children else f"{type_indent}\t"
+            inner_indent = f"{ev_indent}\t"
+            inner_lines = [build_type_content_xml(inner_indent, p) for p in to_add]
+            frag = (f'{ev_indent}<xr:ExtendValue xsi:type="v8:TypeDescription">\r\n'
+                    + "\r\n".join(inner_lines)
+                    + f"\r\n{ev_indent}</xr:ExtendValue>")
+            ev_nodes = import_fragment(frag)
+            ref = next((ch for ch in type_el if isinstance(ch.tag, str) and localname(ch) == "NotifyValue"), None)
+            insert_before_element(type_el, ev_nodes[0], ref, ev_indent)
+    else:
+        existing_sigs = get_type_component_sigs_from_nodes(list(type_el)) if type_el is not None else []
+        to_add = get_new_type_parts(parts, existing_sigs, label, allow_existing_base=True)
+        if not to_add:
+            return False
+        inner_indent = f"{type_indent}\t\t"
+        inner_lines = [build_type_content_xml(inner_indent, p) for p in to_add]
+        frag = (f'{type_indent}<Type xsi:type="xr:ExtendedProperty">\r\n'
+                f'{type_indent}\t<xr:ExtendValue xsi:type="v8:TypeDescription">\r\n'
+                + "\r\n".join(inner_lines)
+                + f"\r\n{type_indent}\t</xr:ExtendValue>\r\n{type_indent}</Type>")
+        nodes = import_fragment(frag)
+        if type_el is not None:
+            type_idx = list(props_el).index(type_el)
+            nodes[0].tail = type_el.tail
+            props_el.insert(type_idx, nodes[0])
+            props_el.remove(type_el)
+        else:
+            insert_property_in_order(props_el, nodes[0], attr_prop_order, "Type")
+    ensure_type_multi_state(owner_element)
+    info(f"Extended type of {label}: +{', '.join(to_add)}")
+    show_missing_ref_type_hints(to_add)
+    return True
+
+
 # Элемент свойства-списка. Свойство, которого у типа объекта нет, — ошибка (раньше на справочнике
 # add-registerRecord тихо не делал ничего). У заимствованного объекта расширения в Properties только
 # изменённые свойства, поэтому отсутствующий элемент при create создаём (в конец, как modify_properties);
@@ -4058,7 +4423,7 @@ def resolve_predef_item(val):
             'isFolder': is_folder, 'children': list(subs) if subs else []}
 
 
-def build_predef_item_xml(indent, val, code_type):
+def build_predef_item_xml(indent, val, code_type, is_extension):
     r = resolve_predef_item(val)
     parts = [f'{indent}<Item id="{new_uuid()}">']
     parts.append(f'{indent}\t<Name>{esc_xml_text(r["name"])}</Name>')
@@ -4073,10 +4438,12 @@ def build_predef_item_xml(indent, val, code_type):
     else:
         parts.append(f'{indent}\t<Description>{esc_xml_text(r["desc"])}</Description>')
     parts.append(f'{indent}\t<IsFolder>{"true" if r["isFolder"] else "false"}</IsFolder>')
+    if is_extension:
+        parts.append(f'{indent}\t<ExtensionState>Native</ExtensionState>')
     if r['children']:
         parts.append(f'{indent}\t<ChildItems>')
         for c in r['children']:
-            parts.append(build_predef_item_xml(indent + '\t\t', c, code_type).rstrip('\r\n'))
+            parts.append(build_predef_item_xml(indent + '\t\t', c, code_type, is_extension).rstrip('\r\n'))
         parts.append(f'{indent}\t</ChildItems>')
     parts.append(f'{indent}</Item>')
     return '\r\n'.join(parts) + '\r\n'
@@ -4088,11 +4455,16 @@ def add_predefined_items(items):
     if not xsi_type:
         print(f"add-predefined: тип объекта '{obj_type}' не поддержан (только Catalog, ChartOfCharacteristicTypes)", file=sys.stderr)
         sys.exit(1)
+    is_extension = object_is_adopted()
+    if is_extension:
+        if format_rank < 219:
+            die(f"add-predefined: adopted object with own predefined items requires format 2.19+ (file is {format_version})")
+        ensure_predefined_property_state()
     code_type = get_object_code_type()
     version = xml_root.get("version")
     path = get_predefined_path()
     item_list = items if isinstance(items, list) else [items]
-    items_xml = ''.join(build_predef_item_xml('\t', it, code_type) for it in item_list)
+    items_xml = ''.join(build_predef_item_xml('\t', it, code_type, is_extension) for it in item_list)
     if path in pending_writes:
         text = pending_writes[path].replace('</PredefinedData>', items_xml + '</PredefinedData>')
     elif os.path.exists(path):
@@ -4195,11 +4567,12 @@ def main():
     xml_root = xml_tree.getroot()
 
     # Префикс current-config берём из объявлений корня — им и пишем ссылочные типы.
-    global cfg_prefix, is_format_221, format_version
+    global cfg_prefix, is_format_221, format_version, format_rank
     cfg_prefix = next((p for p, u in (xml_root.nsmap or {}).items() if u == CFG_NS and p), None)
     _fv = xml_root.get("version") or "2.17"
     _m = re.match(r'^(\d+)\.(\d+)$', _fv)
     is_format_221 = bool(_m) and int(_m.group(1)) * 100 + int(_m.group(2)) >= 221
+    format_rank = (int(_m.group(1)) * 100 + int(_m.group(2))) if _m else 217
     format_version = _fv
 
     # --- Detect object type ---

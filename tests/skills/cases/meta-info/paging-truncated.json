@@ -1,0 +1,40 @@
+{
+  "name": "Обрезка: диапазон строк и готовая команда NEXT PAGE",
+  "setup": "empty-config",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Document",
+        "name": "Заказ",
+        "attributes": [
+          "Контрагент: CatalogRef.Контрагенты",
+          "Склад: CatalogRef.Склады"
+        ],
+        "tabularSections": {
+          "Товары": [
+            "Номенклатура: CatalogRef.Номенклатура",
+            "Количество: Number(15,3)",
+            "Сумма: Number(15,2)"
+          ],
+          "Услуги": [
+            "Содержание: String(150)",
+            "Сумма: Number(15,2)"
+          ]
+        }
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    }
+  ],
+  "params": { "objectPath": "Documents/Заказ" },
+  "args_extra": ["-Mode", "full", "-Limit", "14"],
+  "expect": {
+    "stdoutContains": [
+      "[TRUNCATED] Showing lines 1-14 of 24 (10 more).",
+      "NEXT PAGE (lines 15-24): /meta-info",
+      "-Mode full -Limit 14 -Offset 14"
+    ],
+    "stdoutNotContains": ["Склад"]
+  },
+  "noSnapshot": "навык только читает — проверяется вывод"
+}

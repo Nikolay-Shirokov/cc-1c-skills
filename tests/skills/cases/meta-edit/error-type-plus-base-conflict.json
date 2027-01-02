@@ -1,0 +1,32 @@
+{
+  "name": "type+= с тем же базовым типом и другими квалификаторами → ошибка (в TypeDescription один набор квалификаторов на базовый тип)",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Спр",
+        "attributes": ["Цена: Number(10,2)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    }
+  ],
+  "params": { "objectPath": "Catalogs/Спр" },
+  "input": {
+    "modify": {
+      "attributes": {
+        "Цена": { "type+": "Number(15,2)" }
+      }
+    }
+  },
+  "expectError": "base type is already present",
+  "noSnapshot": "проверяется отказ до сохранения",
+  "expect": {
+    "fileNotContains": [
+      {
+        "file": "Catalogs/Спр.xml",
+        "text": "<v8:Digits>15</v8:Digits>"
+      }
+    ]
+  }
+}

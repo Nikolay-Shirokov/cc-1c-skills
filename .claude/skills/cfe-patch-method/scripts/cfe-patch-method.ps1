@@ -1,4 +1,4 @@
-﻿# cfe-patch-method v2.16 — Source-aware method interceptor for 1C extension (CFE)
+﻿# cfe-patch-method v2.17 — Source-aware method interceptor for 1C extension (CFE)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -1030,14 +1030,17 @@ function Detect-FormatVersion([string]$dir) {
 }
 
 function Build-PropertyStateXml {
-	param([string]$propertyName, [string]$indent)
+	param([string]$propertyName, [string]$indent, [string]$nl = "`n")
 
-	$sb = New-Object System.Text.StringBuilder
-	$sb.AppendLine("${indent}<xr:PropertyState>") | Out-Null
-	$sb.AppendLine("${indent}`t<xr:Property>${propertyName}</xr:Property>") | Out-Null
-	$sb.AppendLine("${indent}`t<xr:State>Extended</xr:State>") | Out-Null
-	$sb.Append("${indent}</xr:PropertyState>") | Out-Null
-	return $sb.ToString()
+	# EOL файла, а не Environment.NewLine: блок вставляется в готовый CRLF-файл, и на другой ОС
+	# AppendLine дал бы смешанные переводы строк.
+	$lines = @(
+		"${indent}<xr:PropertyState>",
+		"${indent}`t<xr:Property>${propertyName}</xr:Property>",
+		"${indent}`t<xr:State>Extended</xr:State>",
+		"${indent}</xr:PropertyState>"
+	)
+	return ($lines -join $nl)
 }
 
 function Set-PropertyStateFlag {
@@ -1057,13 +1060,13 @@ function Set-PropertyStateFlag {
 
 	if ($empty.Success -and (-not $open.Success -or $empty.Index -lt $open.Index)) {
 		$ind = $empty.Groups[1].Value
-		$block = Build-PropertyStateXml $propertyName ($ind + "`t")
+		$block = Build-PropertyStateXml $propertyName ($ind + "`t") $nl
 		$replacement = "${ind}<InternalInfo>${nl}${block}${nl}${ind}</InternalInfo>"
 		$text = $text.Remove($empty.Index, $empty.Length).Insert($empty.Index, $replacement)
 	} elseif ($open.Success) {
 		if ($open.Groups[2].Value -match "<xr:Property>$([regex]::Escape($propertyName))</xr:Property>") { return }
 		$ind = $open.Groups[1].Value
-		$block = Build-PropertyStateXml $propertyName ($ind + "`t")
+		$block = Build-PropertyStateXml $propertyName ($ind + "`t") $nl
 		# Дописываем в КОНЕЦ InternalInfo: у Конфигуратора PropertyState идёт после GeneratedType.
 		$closeAt = $open.Index + $open.Length - "</InternalInfo>".Length - $ind.Length
 		$text = $text.Insert($closeAt, "${block}${nl}")

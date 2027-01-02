@@ -1,0 +1,56 @@
+{
+  "name": "add-predefined: заимствованный справочник — состояние расширения и ExtensionState",
+  "setup": "empty-config-220",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Спр",
+        "codeLength": 11,
+        "codeType": "Number",
+        "codeAllowedLength": "Fixed"
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "cfe-borrow/scripts/cfe-borrow",
+      "args": {
+        "-ExtensionPath": "{workDir}/cfe",
+        "-ConfigPath": "{workDir}",
+        "-Object": "Catalog.Спр"
+      }
+    }
+  ],
+  "params": { "objectPath": "cfe/Catalogs/Спр.xml", "extensionPath": "cfe" },
+  "input": {
+    "add": {
+      "predefined": [
+        "(01) Первый",
+        { "name": "Группа", "isFolder": true, "childItems": ["(02) Вложенный"] }
+      ]
+    }
+  },
+  "expect": {
+    "fileContains": [
+      {
+        "file": "cfe/Catalogs/Спр.xml",
+        "text": [
+          "<xr:Property>Predefined</xr:Property>",
+          "<xr:State>Extended</xr:State>",
+          "<CodeLength>11</CodeLength>",
+          "<CodeType>Number</CodeType>",
+          "<CodeAllowedLength>Fixed</CodeAllowedLength>"
+        ]
+      },
+      {
+        "file": "cfe/Catalogs/Спр/Ext/Predefined.xml",
+        "text": "<ExtensionState>Native</ExtensionState>"
+      }
+    ]
+  }
+}

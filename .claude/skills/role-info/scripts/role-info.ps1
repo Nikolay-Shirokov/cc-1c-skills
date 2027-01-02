@@ -1,4 +1,4 @@
-﻿# role-info v1.7 — Analyze 1C role rights
+﻿# role-info v1.8 — Analyze 1C role rights
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -11,12 +11,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+if ($Offset -lt 0) { $Offset = 0 }
 
 # --- Output helper (always collect, paginate at the end) ---
 $script:lines = @()
 function Out([string]$text) { $script:lines += $text }
 
 # --- Resolve paths ---
+$rawRightsPath = $RightsPath
 if (-not [System.IO.Path]::IsPathRooted($RightsPath)) {
 	$RightsPath = Join-Path (Get-Location).ProviderPath $RightsPath
 }
@@ -288,6 +290,32 @@ Out "---"
 Out "Total: $totalAllowed allowed, $totalDenied denied"
 
 # --- Pagination and output ---
+# --- Paging footer: line range + ready next-page command ---
+function Format-PagingCommand([object[]]$pairs) {
+	$parts = @()
+	for ($i = 0; $i + 1 -lt $pairs.Count; $i += 2) {
+		$name = [string]$pairs[$i]
+		$value = $pairs[$i + 1]
+		if ($null -eq $value -or ($value -is [string] -and $value -eq '')) { continue }
+		if ($value -is [bool]) { if ($value) { $parts += $name }; continue }
+		$s = [string]$value
+		if ($s.StartsWith('-') -or $s -notmatch '^[\w./:-]+$') {
+			$s = "'" + ($s -replace "'", "''") + "'"
+		}
+		$parts += "$name $s"
+	}
+	return ($parts -join ' ')
+}
+function Get-PagingFooter([int]$total, [int]$offset, [int]$end, [string]$command) {
+	$limit = $end - $offset
+	$nextEnd = [Math]::Min($end + $limit, $total)
+	return @(
+		"",
+		"[TRUNCATED] Showing lines $($offset + 1)-$end of $total ($($total - $end) more).",
+		"NEXT PAGE (lines $($end + 1)-$nextEnd): $command"
+	)
+}
+
 $totalLines = $script:lines.Count
 $lines = $script:lines
 
@@ -301,9 +329,9 @@ if ($Offset -gt 0) {
 
 if ($Limit -gt 0 -and $lines.Count -gt $Limit) {
 	$shown = $lines[0..($Limit - 1)]
-	$remaining = $totalLines - $Offset - $Limit
-	$shown += ""
-	$shown += "[TRUNCATED] Shown $Limit of $totalLines lines. Use -Offset $($Offset + $Limit) to continue."
+	$end = $Offset + $Limit
+	$pagingCmd = '/role-info ' + (Format-PagingCommand @('-RightsPath', $rawRightsPath, '-ShowDenied', [bool]$ShowDenied, '-Limit', $Limit, '-Offset', $end, '-OutFile', $OutFile))
+	$shown += Get-PagingFooter $totalLines $Offset $end $pagingCmd
 	$lines = $shown
 }
 

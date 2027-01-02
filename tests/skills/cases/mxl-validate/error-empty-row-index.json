@@ -1,0 +1,10 @@
+{
+  "name": "mxl-validate: empty-строка с index > 0 не маскирует height=0",
+  "setup": "fixture:empty-row-index",
+  "params": { "templatePath": "Template.xml" },
+  "noSnapshot": "проверка только читает и печатает — проверяется stdout и код возврата",
+  "expectError": true,
+  "expect": {
+    "stdoutContains": ["height=0 but max row index=5"]
+  }
+}

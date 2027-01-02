@@ -17,8 +17,9 @@
   ],
   "expect": {
     "stdoutContains": [
-      "Database configuration updated successfully",
-      "will not apply it"
+      "Updating extension 'Проба' (1/1)...",
+      "Extension 'Проба' updated successfully",
+      "may not be applied"
     ]
   },
   "noSnapshot": "навык ничего не пишет в рабочий каталог — проверяется постусловие"

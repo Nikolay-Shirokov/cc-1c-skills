@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# cf-info v1.12 — Compact summary of 1C configuration root
+# cf-info v1.13 — Compact summary of 1C configuration root
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -43,6 +43,8 @@ parser.add_argument("-Limit", type=int, default=150, help="Max lines to show")
 parser.add_argument("-Offset", type=int, default=0, help="Lines to skip")
 parser.add_argument("-OutFile", default="", help="Write output to file")
 args = ci_parse_args(parser)
+if args.Offset < 0:
+    args.Offset = 0
 
 # --- Output helper (collect all, paginate at the end) ---
 lines_buf = []
@@ -643,14 +645,50 @@ if args.Mode == "full" and not args.Section:
                     out(f"    {child.text or ''}")
 
 # --- Pagination and output ---
+# ── Paging footer: line range + ready next-page command ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value is False or (isinstance(value, str) and value == ""):
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
+            s = "'" + s.replace("'", "'\\''") + "'"
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
+    return [
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
+    ]
+
+
 total = len(lines_buf)
-if args.Offset > 0 or args.Limit < total:
+if args.Offset > 0:
+    if args.Offset >= total:
+        print(f"[INFO] Offset {args.Offset} exceeds total lines ({total}). Nothing to show.")
+        sys.exit(0)
+if args.Offset > 0 or (args.Limit > 0 and args.Limit < total):
     start = min(args.Offset, total)
-    end = min(start + args.Limit, total)
+    end = min(start + args.Limit, total) if args.Limit > 0 else total
     page = lines_buf[start:end]
     result = "\n".join(page)
     if end < total:
-        result += f"\n\n... ({end} of {total} lines, use -Offset {end} to continue)"
+        paging_cmd = "/cf-info " + format_paging_command([
+            "-ConfigPath", args.ConfigPath, "-Mode", args.Mode, "-Section", args.Section,
+            "-Limit", args.Limit, "-Offset", end, "-OutFile", args.OutFile,
+        ])
+        result += "\n" + "\n".join(paging_footer(total, start, end, paging_cmd))
 else:
     result = "\n".join(lines_buf)
 

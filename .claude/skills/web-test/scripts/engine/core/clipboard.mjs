@@ -1,14 +1,20 @@
-// web-test engine/core/clipboard v1.17 — OS-clipboard preservation around trusted paste.
+// web-test engine/core/clipboard v1.18 — OS-clipboard preservation around trusted paste.
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 //
 // pasteText() — the only path 1C respects for autocomplete and Cyrillic input.
 // saveClipboard/restoreClipboard preserve full clipboard contents (all MIME
 // types) around the writeText+Ctrl+V pair so a user's concurrent Ctrl+C isn't
 // clobbered. Blobs are stashed on `window` to avoid CDP serialization.
+// Pastes are serialized across web-test processes by clipboard-lock.mjs.
 
 import {
   page, preserveClipboard, clipboardWarnLogged, setClipboardWarnLogged,
 } from './state.mjs';
+import { acquireClipboardLock, isClipboardLockTimeout } from './clipboard-lock.mjs';
+
+export { ClipboardLockTimeout, isClipboardLockTimeout } from './clipboard-lock.mjs';
+
+let lockWarnLogged = false;
 
 export async function saveClipboard() {
   if (!page) return;
@@ -82,16 +88,33 @@ export async function restoreClipboard() {
  */
 export async function pasteText(text, { confirm = 'Control+V', postDelay = 0 } = {}) {
   if (!page) return;
-  if (preserveClipboard) await saveClipboard();
+
+  let release = null;
   try {
-    await page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(String(text))})`);
-    if (Array.isArray(confirm)) {
-      for (const key of confirm) await page.keyboard.press(key);
-    } else if (confirm) {
-      await page.keyboard.press(confirm);
+    release = await acquireClipboardLock();
+  } catch (e) {
+    if (isClipboardLockTimeout(e)) throw e;
+    // An unwritable temp/odd lock path must not brick a single-session paste.
+    if (!lockWarnLogged) {
+      lockWarnLogged = true;
+      console.error(`[web-test] clipboard lock unavailable: ${e.message}; pastes are not serialized this run`);
     }
-    if (postDelay) await page.waitForTimeout(postDelay);
+  }
+
+  try {
+    if (preserveClipboard) await saveClipboard();
+    try {
+      await page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(String(text))})`);
+      if (Array.isArray(confirm)) {
+        for (const key of confirm) await page.keyboard.press(key);
+      } else if (confirm) {
+        await page.keyboard.press(confirm);
+      }
+      if (postDelay) await page.waitForTimeout(postDelay);
+    } finally {
+      if (preserveClipboard) await restoreClipboard();
+    }
   } finally {
-    if (preserveClipboard) await restoreClipboard();
+    if (release) release();
   }
 }

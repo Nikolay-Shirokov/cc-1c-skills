@@ -1,4 +1,4 @@
-# xdto-info v1.3 — Analyze 1C XDTO package structure (Python port)
+# xdto-info v1.5 — Analyze 1C XDTO package structure (Python port)
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 import argparse
 import os
@@ -48,7 +48,7 @@ parser.add_argument("-Offset", type=int, default=0)
 parser.add_argument("-OutFile", default="")
 args = ci_parse_args(parser)
 
-LIMIT, OFFSET, DEPTH = args.Limit, args.Offset, args.Depth
+LIMIT, OFFSET, DEPTH = args.Limit, max(args.Offset, 0), args.Depth
 
 lines = []
 
@@ -58,7 +58,23 @@ def O(line=""):
 
 
 def flush_output():
-    text = "\n".join(lines).rstrip()
+    total = len(lines)
+    page = lines
+    if OFFSET > 0:
+        if OFFSET >= total:
+            print(f"[INFO] Offset {OFFSET} exceeds total lines ({total}). Nothing to show.")
+            sys.exit(0)
+        page = lines[OFFSET:]
+    if LIMIT > 0 and len(page) > LIMIT:
+        shown = page[:LIMIT]
+        end = OFFSET + LIMIT
+        cmd = "/xdto-info " + format_paging_command([
+            "-PackagePath", args.PackagePath, "-Package", args.Package, "-Namespace", args.Namespace,
+            "-Name", args.Name, "-Mode", args.Mode, "-Depth", DEPTH,
+            "-RequiredOnly", bool(args.RequiredOnly), "-Limit", LIMIT, "-Offset", end, "-OutFile", args.OutFile,
+        ])
+        page = shown + paging_footer(total, OFFSET, end, cmd)
+    text = "\n".join(page).rstrip()
     if args.OutFile:
         d = os.path.dirname(args.OutFile)
         if d and not os.path.isdir(d):
@@ -75,6 +91,34 @@ def die(msg):
     # без трассировки
     print(msg)
     sys.exit(1)
+
+
+# ── Paging command + list footer ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value is False or (isinstance(value, str) and value == ""):
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
+            s = "'" + s.replace("'", "'\\''") + "'"
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
+    return [
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
+    ]
 
 
 def _parse_xml(source, from_string=False):
@@ -459,12 +503,9 @@ def write_rows(rows):
     if not rows:
         O("  (нет свойств)")
         return
-    shown = rows
-    if OFFSET > 0 or len(rows) > LIMIT:
-        shown = rows[OFFSET:OFFSET + LIMIT]
-    w_name = max((len("  " * r["Indent"] + r["Name"]) for r in shown), default=0)
-    w_type = max((len(r["Type"]) for r in shown), default=0)
-    for r in shown:
+    w_name = max((len("  " * r["Indent"] + r["Name"]) for r in rows), default=0)
+    w_type = max((len(r["Type"]) for r in rows), default=0)
+    for r in rows:
         n = "  " * r["Indent"] + r["Name"]
         line = "  " + n.ljust(w_name + 2) + r["Type"].ljust(w_type + 2)
         if r["Flags"]:
@@ -472,8 +513,6 @@ def write_rows(rows):
         if r["Notes"]:
             line += ", ".join(r["Notes"])
         O(line.rstrip())
-    if len(rows) > len(shown):
-        O(f"  … показано {len(shown)} из {len(rows)}; листать через -Offset/-Limit")
 
 
 # ── modes ────────────────────────────────────────────────────
@@ -481,15 +520,9 @@ def write_rows(rows):
 def show_package_list():
     O(f"=== Пакеты XDTO: {len(packages)} ===")
     O("")
-    shown = packages
-    if OFFSET > 0 or len(packages) > LIMIT:
-        shown = packages[OFFSET:OFFSET + LIMIT]
-    wn = max((len(p.Name) for p in shown), default=0)
-    for p in shown:
+    wn = max((len(p.Name) for p in packages), default=0)
+    for p in packages:
         O("  " + p.Name.ljust(wn + 2) + str(len(p.Types)).rjust(4) + "  " + p.Namespace)
-    if len(packages) > len(shown):
-        O("")
-        O(f"  … показано {len(shown)} из {len(packages)}; листать через -Offset/-Limit")
     O("")
     O("Колонки: имя пакета, число типов, namespace.")
     O("Следующий шаг: -Package <имя> или -Namespace <URI> — состав пакета; "

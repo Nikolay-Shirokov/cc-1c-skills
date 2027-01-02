@@ -30,7 +30,60 @@ const SKILLS = join(ROOT, '.claude', 'skills');
 // variants[].port — вариант существует только в указанном порте (расхождение одного порта)
 // Заготовку по новой семье печатает: node debug/inline-utils/scan-dupes.mjs --stub <py>:<ps1>
 
+// secret:// resolver: db-repo is the authority, the platform-launching skills carry copies.
+const SECRET_CONSUMERS = [
+  'db-cfe-admin', 'db-dump-xml', 'db-load-git', 'db-load-xml', 'db-update',
+  'db-run', 'db-dump-cf', 'db-dump-dt', 'db-load-cf', 'db-load-dt',
+  'epf-build', 'epf-dump', 'web-publish',
+];
+
 const FAMILIES = [
+  // ─── secrets: secret:// resolver ──────────────────────────────────────────
+  ...[
+    ['Test-SecretReference', 'is_secret_ref'],
+    ['Get-SecretDisplayRef', '_show_ref'],
+    ['ConvertFrom-SecretReference', 'parse_secret_ref'],
+    ['Test-SecretAbsolutePath', '_secret_absolute_path'],
+    ['Get-SecretConfigPath', 'secret_config_path'],
+    ['Read-SecretProviderEntry', '_validate_secret_provider'],
+    ['Read-SecretConfig', 'load_secret_providers'],
+    ['Invoke-SecretProvider', 'run_provider'],
+    ['Resolve-SecretValue', 'resolve_secret'],
+    ['Assert-NoSecretReference', 'reject_secret_user'],
+  ].map(([ps1, py]) => ({
+    name: `secrets: ${py}`, py, ps1,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
+  ...[
+    'Get-SecretEnvValue',
+    'Join-Win32CommandLine',
+    'Initialize-SecretProcess',
+    'Invoke-SecretProviderProcess',
+  ].map(ps1 => ({
+    name: `secrets: ${ps1}`, py: null, ps1,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
+  ...[
+    '_normalize_timeout',
+    '_kill_provider_tree',
+    'SecretError',
+  ].map(py => ({
+    name: `secrets: ${py}`, py, ps1: null,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
+  ...[
+    ['SecretPrefix', 'SECRET_PREFIX'],
+    ['SecretConfigEnv', 'SECRET_CONFIG_ENV'],
+    ['SecretConfigVersion', 'SECRET_CONFIG_VERSION'],
+    ['SecretDefaultTimeoutMs', 'SECRET_DEFAULT_TIMEOUT_MS'],
+    ['SecretMaxStdoutBytes', 'SECRET_MAX_STDOUT_BYTES'],
+    ['SecretMaxTimeoutMs', 'SECRET_MAX_TIMEOUT_MS'],
+    ['SecretProviderRegex', 'SECRET_PROVIDER_RE'],
+  ].map(([ps1, py]) => ({
+    name: `secrets const: ${py}`, kind: 'const', py, ps1,
+    variants: [{ id: 'base', authority: 'db-repo', consumers: SECRET_CONSUMERS }],
+  })),
+
   // ─── внешние источники данных: формат файла таблицы один на всех ─────────
   // Таблица внешнего источника — отдельный файл, и создать его может как meta-compile
   // (источник целиком), так и meta-edit (добавить таблицу в существующий). Формат обязан
@@ -112,6 +165,22 @@ const FAMILIES = [
     ],
   },
 
+  // ─── Футер обрезки info-навыков: диапазон строк + готовый NEXT PAGE ───────
+  {
+    name: 'paging: footer', py: 'paging_footer', ps1: 'Get-PagingFooter',
+    variants: [
+      { id: 'base', authority: 'meta-info',
+        consumers: ['cf-info', 'subsystem-info', 'form-info', 'mxl-info', 'role-info', 'skd-info', 'xdto-info'] },
+    ],
+  },
+  {
+    name: 'paging: command', py: 'format_paging_command', ps1: 'Format-PagingCommand',
+    variants: [
+      { id: 'base', authority: 'meta-info',
+        consumers: ['cf-info', 'subsystem-info', 'form-info', 'mxl-info', 'role-info', 'skd-info', 'xdto-info'] },
+    ],
+  },
+
   // ─── Версия формата выгрузки ─────────────────────────────────────────────
   {
     name: 'detect_format_version', py: 'detect_format_version', ps1: 'Detect-FormatVersion',
@@ -131,6 +200,12 @@ const FAMILIES = [
     name: 'root_version', py: 'root_version', ps1: 'Get-RootVersion',
     variants: [
       { id: 'base', authority: 'meta-validate', consumers: ['cf-validate', 'cfe-validate', 'epf-validate', 'form-validate', 'interface-validate', 'role-validate', 'skd-validate', 'subsystem-validate'] },
+    ],
+  },
+  {
+    name: 'validator routing: foreign_validator_hint', py: 'foreign_validator_hint', ps1: 'Get-ForeignValidatorHint',
+    variants: [
+      { id: 'base', authority: 'meta-validate', consumers: ['cf-validate', 'cfe-validate', 'epf-validate', 'form-validate', 'interface-validate', 'mxl-validate', 'role-validate', 'skd-validate', 'subsystem-validate', 'xdto-validate'] },
     ],
   },
   {
@@ -395,6 +470,20 @@ const FAMILIES = [
     ],
   },
 
+  // ─── role-compile ↔ role-edit: русские типы в имени объекта ───────────────
+  // Имя объекта чередует тип и имя (Тип.Имя[.Тип.Имя…]), и переводятся только позиции типа.
+  // Иначе реквизит с именем-синонимом типа («Документ», «Обработка») уходит как
+  // Document/DataProcessor и не находится. Разойдись копия — навыки разойдутся в разборе пути.
+  {
+    name: 'role: translate_object_name', py: 'translate_object_name', ps1: 'Translate-ObjectName',
+    variants: [{ id: 'base', authority: 'role-compile', consumers: ['role-edit'] }],
+  },
+  // Права переводятся без учёта регистра и в каноничное английское написание — иначе py-порт
+  // не примет «чтение», а PS запишет «read» как ввёл пользователь.
+  {
+    name: 'role: translate_right_name', py: 'translate_right_name', ps1: 'Translate-RightName',
+    variants: [{ id: 'base', authority: 'role-compile', consumers: ['role-edit'] }],
+  },
   {
     name: 'parse_primitive_type', py: 'parse_primitive_type', ps1: 'Parse-PrimitiveType',
     // Number/String/Date: грамматика и синонимы одни на все навыки; умолчание голого типа зависит
@@ -508,6 +597,14 @@ const FAMILIES = [
       { id: 'base', authority: 'db-load-xml', consumers: ['db-load-cf', 'db-load-git', 'db-update'] },
     ],
   },
+  // ─── Отдельный /UpdateDBCfg с областью расширения ─────────────────────────
+  // Загрузка расширения и применение к БД — разные запуски; копия живёт в db-load-xml
+  // и db-load-git. У db-update свой helper шире (Dynamic/Server/WarningsAsErrors и
+  // strict-флаг), поэтому он назван иначе и в эту семью не входит.
+  {
+    name: 'db-load: update scope', py: 'run_update_scope', ps1: 'Invoke-UpdateRun',
+    variants: [{ id: 'base', authority: 'db-load-xml', consumers: ['db-load-git'] }],
+  },
   // Дополнительные аргументы: и владение ключами, и запрет пакетных команд. Разъехавшиеся копии
   // означали бы, что один навык отбивает команду, отменяющую его же операцию, а соседний — нет.
   {
@@ -589,20 +686,92 @@ const FAMILIES = [
           'db-load-xml', 'db-repo', 'db-update', 'epf-build', 'epf-dump', 'db-cfe-admin'] },
     ],
   },
+  // ─── обвязка запуска платформы и маскировка: копии были без гарда ──────────
+  // Initialize-PlatformProcess (встроенный C#) и run_platform_process — нижний слой запуска;
+  // расхождение здесь означает разное поведение портов на одном и том же сценарии.
+  {
+    name: 'platform: initialize_process', py: null, ps1: 'Initialize-PlatformProcess',
+    variants: [
+      // db-run запускает Предприятие через Start-Process: захват вывода и stdin ему не нужны.
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-repo', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  {
+    name: 'platform: run_platform_process', py: 'run_platform_process', ps1: null,
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-repo', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  {
+    name: 'platform: run_ibcmd', py: 'run_ibcmd', ps1: null,
+    variants: [
+      // db-repo работает только через 1cv8: у хранилища нет режима ibcmd.
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  {
+    name: 'platform: format_args_for_display', py: 'format_args_for_display', ps1: 'Format-ArgsForDisplay',
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-repo', 'db-run', 'db-update', 'epf-build', 'epf-dump'] },
+    ],
+  },
+  // Прототип опционального /@-транспорта (issue #143): пока только в db-dump-cf.
+  {
+    name: 'platform: secure_command_line', py: 'secure_command_line_enabled', ps1: 'Test-SecureCommandLine',
+    variants: [{ id: 'base', authority: 'db-dump-cf',
+      consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-dt', 'epf-dump',
+        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin', 'db-run'] }],
+  },
+  {
+    name: 'platform: build_platform_launch', py: 'build_platform_launch', ps1: 'Build-PlatformLaunch',
+    variants: [{ id: 'base', authority: 'db-dump-cf',
+      consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-dt', 'epf-dump',
+        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin', 'db-run'] }],
+  },
+  {
+    name: 'platform: remove_platform_launch', py: 'remove_platform_launch', ps1: 'Remove-PlatformLaunch',
+    variants: [{ id: 'base', authority: 'db-dump-cf',
+      consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-dt', 'epf-dump',
+        'db-load-cf', 'db-load-xml', 'db-update', 'db-load-git', 'db-repo', 'epf-build', 'db-cfe-admin', 'db-run'] }],
+  },
+  // Списки ключей — не функции, но копируются так же: в них расхождение значит, что навык
+  // маскирует не тот набор ключей. Варианты различаются набором ключей (хранилище, -Pwd).
+  {
+    name: 'platform: V8 secret keys', kind: 'const', py: 'V8_SECRET_KEYS', ps1: 'V8SecretKeys',
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-dump-cf', 'db-dump-dt', 'db-load-cf', 'db-load-dt', 'db-run', 'epf-build', 'epf-dump'] },
+      { id: 'repository', authority: 'db-update',
+        why: 'навыки хранилища маскируют ещё и /ConfigurationRepositoryP',
+        consumers: ['db-cfe-admin', 'db-dump-xml', 'db-load-git', 'db-load-xml'] },
+      { id: 'repository-pwd', authority: 'db-repo',
+        why: 'db-repo добавляет -Pwd — пароль пользователя хранилища',
+        consumers: [] },
+    ],
+  },
+  {
+    name: 'platform: ibcmd secret keys', kind: 'const', py: 'IBCMD_SECRET_KEYS', ps1: 'IbcmdSecretKeys',
+    variants: [
+      { id: 'base', authority: 'db-create',
+        consumers: ['db-cfe-admin', 'db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt',
+          'db-load-git', 'db-load-xml', 'db-run', 'db-update', 'epf-build', 'epf-dump'] },
+      { id: 'empty', authority: 'db-repo', why: 'db-repo не запускает ibcmd', consumers: [] },
+    ],
+  },
   {
     name: 'platform: decode_platform_bytes', py: 'decode_platform_bytes', ps1: 'ConvertFrom-PlatformBytes',
     variants: [
       { id: 'base', authority: 'db-create',
         consumers: ['db-dump-cf', 'db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt', 'db-load-git',
           'db-load-xml', 'db-repo', 'db-update', 'epf-build', 'epf-dump', 'db-cfe-admin'] },
-    ],
-  },
-  {
-    name: 'platform: redact', py: '_redact', ps1: 'Protect-Secrets',
-    variants: [
-      { id: 'base', authority: 'db-dump-cf',
-        consumers: ['db-dump-dt', 'db-dump-xml', 'db-load-cf', 'db-load-dt', 'db-load-git',
-          'db-load-xml', 'db-repo', 'db-run', 'db-update', 'epf-build', 'epf-dump', 'db-cfe-admin'] },
     ],
   },
   {
@@ -1251,9 +1420,55 @@ function copiesOf(index, skill, lang, name) {
   return index.get(`${skill}|${lang}`)?.get(name) || [];
 }
 
+// ─── Индекс констант (списки секретных ключей) ──────────────────────────────
+// Присваивание верхнего уровня: `$script:V8SecretKeys = @(...)` / `V8_SECRET_KEYS = [...]`.
+// Значение — одна строка, поэтому тело = эта строка; многострочные присваивания здесь не живут.
+function extractConsts(text, lang) {
+  const out = new Map();
+  const re = lang === 'py'
+    ? /^([A-Z_][A-Z0-9_]*)\s*=\s*(.+)$/
+    : /^\$script:([A-Za-z_]\w*)\s*=\s*(.+)$/;
+  for (const line of text.split('\n')) {
+    const m = re.exec(line);
+    if (m && !out.has(m[1])) out.set(m[1], [line]);
+  }
+  return out;
+}
+
+function buildConstIndex() {
+  const index = new Map();
+  for (const skill of readdirSync(SKILLS)) {
+    const dir = join(SKILLS, skill, 'scripts');
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir)) {
+      const lang = file.endsWith('.py') ? 'py' : file.endsWith('.ps1') ? 'ps1' : null;
+      if (!lang) continue;
+      const text = readFileSync(join(dir, file), 'utf8').replace(/^﻿/, '');
+      const key = `${skill}|${lang}`;
+      const acc = index.get(key) || new Map();
+      for (const [n, b] of extractConsts(text, lang)) {
+        acc.set(n, [...(acc.get(n) || []), { file, body: b }]);
+      }
+      index.set(key, acc);
+    }
+  }
+  return index;
+}
+
+function constCopiesOf(index, skill, lang, name) {
+  return index.get(`${skill}|${lang}`)?.get(name) || [];
+}
+
+// Сигнатуру не отбрасываем: у константы значима вся строка, включая имя.
+function hashConst(body) {
+  const sig = body.map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
+  return createHash('md5').update(sig.join(' ').replace(/\s+/g, ' ')).digest('hex').slice(0, 8);
+}
+
 // ─── Проверка ───────────────────────────────────────────────────────────────
 
 const index = buildIndex();
+const constIndex = buildConstIndex();
 const errors = [];
 const warns = [];
 
@@ -1277,6 +1492,7 @@ for (const family of FAMILIES) {
   for (const lang of ['py', 'ps1']) {
     const fnName = family[lang];
     if (!fnName) continue;
+    const isConst = family.kind === 'const';
     const effective = variantsFor(family, lang);
     const declared = new Set(effective.flatMap((e) => e.members));
 
@@ -1285,9 +1501,12 @@ for (const family of FAMILIES) {
     for (const { v, members } of effective) {
       const hashes = new Map(); // `${skill}` или `${skill} (${file})` -> хеш
       for (const skill of members) {
-        const copies = copiesOf(index, skill, lang, fnName);
+        const copies = isConst
+          ? constCopiesOf(constIndex, skill, lang, fnName)
+          : copiesOf(index, skill, lang, fnName);
         if (!copies.length) {
-          errors.push(`${family.name} [${lang}]: ${skill} объявлен в варианте '${v.id}', но функции ${fnName} в нём нет`);
+          const what = isConst ? 'константы' : 'функции';
+          errors.push(`${family.name} [${lang}]: ${skill} объявлен в варианте '${v.id}', но ${what} ${fnName} в нём нет`);
           continue;
         }
         for (const { file, body } of copies) {
@@ -1295,7 +1514,8 @@ for (const family of FAMILIES) {
           // его скрипты — такие же копии и сверяются наравне.
           const main = file.startsWith(`${skill}.`);
           const label = main ? skill : `${skill} (${file})`;
-          hashes.set(label, { hash: hashBody(body, lang), main, skill });
+          const hash = isConst ? hashConst(body) : hashBody(body, lang);
+          hashes.set(label, { hash, main, skill });
         }
       }
       const authorityHash = hashes.get(v.authority)?.hash;
@@ -1317,19 +1537,21 @@ for (const family of FAMILIES) {
       seen.set(h, id);
     }
 
-    // 3. Навык содержит функцию, но в реестре не объявлен — новая копия проехала мимо.
-    for (const [key, fns] of index) {
+    // 3. Навык содержит функцию/константу, но в реестре не объявлен — новая копия проехала мимо.
+    for (const [key, fns] of (isConst ? constIndex : index)) {
       const [skill, l] = key.split('|');
       if (l !== lang || declared.has(skill) || !fns.has(fnName)) continue;
       errors.push(`${family.name} [${lang}]: ${skill} содержит ${fnName}, но в реестре не объявлен`);
     }
 
     // 4. Копия обязана быть не только ИДЕНТИЧНОЙ, но и РАЗРЕШИМОЙ: всё, что её тело зовёт,
+    // (для констант проверка неприменима — они ничего не вызывают).
     // должно быть определено в том же навыке. Иначе получаем вызов несуществующей функции —
     // в PowerShell это тихий ложный успех (CommandNotFoundException, но код возврата 0),
     // а в python трейсбек, то есть ещё и расхождение потоков ошибок между портами.
     // Что считать «вызовом своей функции»: имя, определённое в НАВЫКЕ-ЭТАЛОНЕ. Командлеты и
     // встроенные функции в эталоне не определены, поэтому список исключений не нужен.
+    if (isConst) continue;
     for (const { v, members } of effective) {
       const authorityFns = index.get(`${v.authority}|${lang}`);
       if (!authorityFns) continue;

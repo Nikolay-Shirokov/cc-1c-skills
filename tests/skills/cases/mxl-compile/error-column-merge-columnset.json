@@ -1,0 +1,27 @@
+{
+  "name": "Ошибка: columnMerges ссылается на неизвестную раскладку",
+  "input": {
+    "columns": 3,
+    "columnMerges": [
+      {
+        "cols": "1-2",
+        "columnSet": "нет"
+      }
+    ],
+    "areas": [
+      {
+        "rows": [
+          [
+            "A",
+            "B",
+            "C"
+          ]
+        ]
+      }
+    ]
+  },
+  "params": {
+    "outputPath": "Template.xml"
+  },
+  "expectError": "Unknown 'columnSet': \"нет\" is not declared in columnSets: columnMerges item 1"
+}

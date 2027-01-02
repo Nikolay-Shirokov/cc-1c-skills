@@ -1,0 +1,31 @@
+{
+  "name": "add-filter: дубли в пачке пропускаются, отличия по use/viewMode добавляются",
+  "preRun": [
+    {
+      "script": "skd-compile/scripts/skd-compile",
+      "input": {
+        "dataSets": [{
+          "name": "Основной",
+          "query": "ВЫБРАТЬ Т.Организация, Т.Сумма ИЗ Регистр КАК Т",
+          "fields": ["Организация: CatalogRef.Организации @dimension", "Сумма: decimal(15,2)"]
+        }]
+      },
+      "args": { "-DefinitionFile": "{inputFile}", "-OutputPath": "{workDir}/Template.xml" }
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml",
+    "operation": "add-filter",
+    "value": "Организация = _ @off @user ;; Организация = _ @off @user ;; Организация = _ @user ;; Сумма >= 100 ;; Сумма >= 100 @quickAccess ;; Сумма >= 100 @normal ;; Организация <> Справочник.Организации.ПустаяСсылка ;; Организация <> справочник.Организации.ПустаяСсылка"
+  },
+  "expect": {
+    "stdoutContains": [
+      "[OK] Filter \"Организация Equal\" added to variant \"Основной\"",
+      "[WARN] Filter \"Организация Equal\" already exists in variant \"Основной\" — skipped",
+      "[OK] Filter \"Сумма GreaterOrEqual\" added to variant \"Основной\"",
+      "[WARN] Filter \"Сумма GreaterOrEqual\" already exists in variant \"Основной\" — skipped",
+      "[OK] Filter \"Организация NotEqual\" added to variant \"Основной\"",
+      "[WARN] Filter \"Организация NotEqual\" already exists in variant \"Основной\" — skipped"
+    ]
+  }
+}

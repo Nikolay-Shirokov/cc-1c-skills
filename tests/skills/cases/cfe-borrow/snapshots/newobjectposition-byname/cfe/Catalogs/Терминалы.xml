@@ -29,6 +29,9 @@
 			<Comment/>
 			<ExtendedConfigurationObject>UUID-012</ExtendedConfigurationObject>
 			<Owners><xr:Item xsi:type="xr:MDObjectRef">Catalog.Договоры</xr:Item></Owners>
+			<CodeLength>9</CodeLength>
+			<CodeType>String</CodeType>
+			<CodeAllowedLength>Variable</CodeAllowedLength>
 		</Properties>
 		<ChildObjects/>
 	</Catalog>

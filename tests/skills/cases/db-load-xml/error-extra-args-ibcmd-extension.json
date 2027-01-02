@@ -1,0 +1,34 @@
+{
+  "name": "Ошибка: --extension через -AdditionalIbcmdArguments не протаскивается",
+  "fakePlatform": {
+    "log": "",
+    "commands": []
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakeIbcmd}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AdditionalIbcmdArguments",
+    "--extension=Other"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "--extension is controlled by the skill",
+      "use -Extension <имя>"
+    ],
+    "stdoutNotContains": "Running:"
+  },
+  "noSnapshot": "проверяется отказ до платформы",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ]
+}

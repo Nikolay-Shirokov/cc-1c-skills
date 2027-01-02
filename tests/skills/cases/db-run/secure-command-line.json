@@ -1,0 +1,62 @@
+{
+  "name": "secureCommandLine в db-run: /@-файл и уборка после раннего выхода",
+  "cwd": "workDir",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": ".v8-project.json",
+        "content": {
+          "v8path": "{fakePlatform}",
+          "databases": [
+            {
+              "id": "t",
+              "name": "t",
+              "type": "file",
+              "path": "{workDir}/ib",
+              "secureCommandLine": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "writeFile": {
+        "path": "fake.cmd",
+        "content": "@echo off\r\nexit /b 0\r\n"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "fake.sh",
+        "content": "#!/bin/sh\nexit 0\n"
+      }
+    }
+  ],
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-UserName",
+    "user1",
+    "-Password",
+    "S3cretXyz"
+  ],
+  "fakePlatform": {
+    "log": "",
+    "exit": 0
+  },
+  "expect": {
+    "stdoutContains": [
+      "Running: 1cv8.exe /@",
+      "Command: ENTERPRISE",
+      "/P***"
+    ],
+    "stdoutNotContains": [
+      "Running: 1cv8.exe ENTERPRISE"
+    ],
+    "commandFileRemoved": true
+  },
+  "expectError": true,
+  "noSnapshot": "проверяется фон: /@-путь, маскированная проекция и уборка после раннего выхода"
+}

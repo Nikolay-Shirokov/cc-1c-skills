@@ -1,0 +1,21 @@
+{
+  "name": "Ошибка: -Extension и -AllExtensions вместе неоднозначны",
+  "fakePlatform": {
+    "log": ""
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-Extension",
+    "Demo",
+    "-AllExtensions"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": "-Extension and -AllExtensions are mutually exclusive",
+    "stdoutNotContains": "Running:"
+  },
+  "noSnapshot": "проверяется отказ до платформы"
+}

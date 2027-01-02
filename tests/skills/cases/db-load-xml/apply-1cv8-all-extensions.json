@@ -1,0 +1,47 @@
+{
+  "name": "1cv8: -AllExtensions с -UpdateDB применяет каждое расширение отдельно",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["LoadConfigFromFiles", "UpdateDBCfg"], "exit": 23 },
+      { "require": ["LoadConfigFromFiles", "-AllExtensions"], "log": "" },
+      { "require": ["LoadConfigFromFiles"], "exit": 23 },
+      { "require": ["UpdateDBCfg", "-Extension", "ExtA"], "log": "" },
+      { "require": ["UpdateDBCfg", "-Extension", "ExtB"], "log": "" },
+      { "require": ["UpdateDBCfg"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AllExtensions",
+    "-UpdateDB",
+    "-NoApplyCheck"
+  ],
+  "expect": {
+    "stdoutContains": [
+      "Updating extension 'ExtA' (1/2)...",
+      "Updating extension 'ExtB' (2/2)...",
+      "Extension 'ExtA' updated successfully",
+      "Extension 'ExtB' updated successfully"
+    ]
+  },
+  "noSnapshot": "проверяется разделение запусков",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/ExtA/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtA</Name></Properties></Configuration></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/ExtB/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtB</Name></Properties></Configuration></MetaDataObject>"
+      }
+    }
+  ]
+}

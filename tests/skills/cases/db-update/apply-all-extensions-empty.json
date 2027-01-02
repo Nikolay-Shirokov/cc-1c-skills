@@ -1,0 +1,28 @@
+{
+  "name": "-AllExtensions без расширений: успешный no-op",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["DumpDBCfgList", "-AllExtensions"], "log": "" }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-AllExtensions",
+    "-NoApplyCheck"
+  ],
+  "expect": {
+    "stdoutContains": "No extensions to update"
+  },
+  "noSnapshot": "проверяется пустой список",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "README.txt",
+        "content": "no extensions"
+      }
+    }
+  ]
+}

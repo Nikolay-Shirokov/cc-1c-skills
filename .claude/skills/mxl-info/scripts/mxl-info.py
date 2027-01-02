@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# mxl-info v1.7 — Analyze 1C spreadsheet structure
+# mxl-info v1.9 — Analyze 1C spreadsheet structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -46,6 +46,8 @@ parser.add_argument("-MaxParams", type=int, default=10, help="Max parameters to 
 parser.add_argument("-Limit", type=int, default=150, help="Max lines to show")
 parser.add_argument("-Offset", type=int, default=0, help="Lines to skip")
 args = ci_parse_args(parser)
+args.Offset = max(0, args.Offset)
+raw_tokens = [a.lower() for a in sys.argv[1:]]
 
 # --- Resolve template path ---
 template_path = args.TemplatePath
@@ -338,6 +340,15 @@ def truncate_list(items, max_count):
 template_name = os.path.basename(os.path.dirname(os.path.dirname(template_path)))
 
 if args.Format == "json":
+    ignored = []
+    if "-limit" in raw_tokens and args.Limit != 0:
+        ignored.append("-Limit")
+    if "-offset" in raw_tokens and args.Offset != 0:
+        ignored.append("-Offset")
+    if "-maxparams" in raw_tokens and args.MaxParams != 10:
+        ignored.append("-MaxParams")
+    if ignored:
+        print(f"[WARN] {'/'.join(ignored)} ignored with -Format json: full JSON is output.", file=sys.stderr)
     result = {
         "name": template_name,
         "rows": doc_height,
@@ -583,6 +594,34 @@ lines.append(f"  Merges: {merge_count}")
 lines.append(f"  Drawings: {drawing_count}")
 
 # --- Truncation protection ---
+# ── Paging footer: line range + ready next-page command ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value is False or (isinstance(value, str) and value == ""):
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
+            s = "'" + s.replace("'", "'\\''") + "'"
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
+    return [
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
+    ]
+
+
 total_lines = len(lines)
 
 if args.Offset > 0:
@@ -591,13 +630,23 @@ if args.Offset > 0:
         sys.exit(0)
     lines = lines[args.Offset:]
 
-if len(lines) > args.Limit:
+if args.Limit > 0 and len(lines) > args.Limit:
     shown = lines[:args.Limit]
     for l in shown:
         print(l)
-    remaining = total_lines - args.Offset - args.Limit
-    print("")
-    print(f"[TRUNCATED] Shown {args.Limit} of {total_lines} lines. Use -Offset {args.Offset + args.Limit} to continue.")
+    end = args.Offset + args.Limit
+    pairs = []
+    if args.TemplatePath:
+        pairs += ["-TemplatePath", args.TemplatePath]
+    else:
+        pairs += ["-ProcessorName", args.ProcessorName, "-TemplateName", args.TemplateName, "-SrcDir", args.SrcDir]
+    if args.Format != "text":
+        pairs += ["-Format", args.Format]
+    pairs += ["-WithText", bool(args.WithText), "-MaxParams", args.MaxParams if args.MaxParams != 10 else "",
+              "-Limit", args.Limit, "-Offset", end]
+    paging_cmd = "/mxl-info " + format_paging_command(pairs)
+    for fl in paging_footer(total_lines, args.Offset, end, paging_cmd):
+        print(fl)
 else:
     for l in lines:
         print(l)

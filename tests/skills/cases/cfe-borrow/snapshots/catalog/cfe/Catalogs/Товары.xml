@@ -28,6 +28,9 @@
 			<Name>Товары</Name>
 			<Comment/>
 			<ExtendedConfigurationObject>UUID-012</ExtendedConfigurationObject>
+			<CodeLength>11</CodeLength>
+			<CodeType>Number</CodeType>
+			<CodeAllowedLength>Fixed</CodeAllowedLength>
 		</Properties>
 		<ChildObjects/>
 	</Catalog>

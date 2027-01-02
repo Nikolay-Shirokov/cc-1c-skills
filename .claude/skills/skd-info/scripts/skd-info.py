@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# skd-info v1.15 — Analyze 1C DCS structure
+# skd-info v1.17 — Analyze 1C DCS structure
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -373,6 +373,34 @@ def get_support_status_for_path(target_path):
         return "не на поддержке"
 
 
+# ── Paging footer: line range + ready next-page command ──
+
+def format_paging_command(pairs):
+    parts = []
+    for i in range(0, len(pairs), 2):
+        name, value = pairs[i], pairs[i + 1]
+        if value is None or value is False or (isinstance(value, str) and value == ""):
+            continue
+        if value is True:
+            parts.append(name)
+            continue
+        s = str(value)
+        if s.startswith("-") or not all(c.isalnum() or c in "._/:-" for c in s):
+            s = "'" + s.replace("'", "'\\''") + "'"
+        parts.append(f"{name} {s}")
+    return " ".join(parts)
+
+
+def paging_footer(total, offset, end, command):
+    limit = end - offset
+    next_end = min(end + limit, total)
+    return [
+        "",
+        f"[TRUNCATED] Showing lines {offset + 1}-{end} of {total} ({total - end} more).",
+        f"NEXT PAGE (lines {end + 1}-{next_end}): {command}",
+    ]
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -388,6 +416,8 @@ def main():
     parser.add_argument("-OutFile", default=None)
     parser.add_argument("-Raw", action="store_true")
     args = ci_parse_args(parser)
+    args.Offset = max(0, args.Offset)
+    raw_flags = [a.lower() for a in sys.argv[1:]]
 
     # --- Resolve path ---
     original_path = args.TemplatePath
@@ -1826,8 +1856,28 @@ def main():
 
     result = lines
     total_lines = len(result)
+    if args.Raw:
+        if ("-limit" in raw_flags and args.Limit != 0) or ("-offset" in raw_flags and args.Offset != 0):
+            print("[WARN] -Limit/-Offset ignored with -Raw: full raw output is written.", file=sys.stderr)
 
-    # OutFile
+    # Pagination
+    if not args.Raw and args.Offset > 0:
+        if args.Offset >= total_lines:
+            print(f"[INFO] Offset {args.Offset} exceeds total lines ({total_lines}). Nothing to show.")
+            sys.exit(0)
+        result = result[args.Offset:]
+
+    page = result
+    if not args.Raw and args.Limit > 0 and len(page) > args.Limit:
+        shown = page[:args.Limit]
+        end = args.Offset + args.Limit
+        paging_cmd = "/skd-info " + format_paging_command([
+            "-TemplatePath", args.TemplatePath, "-Mode", args.Mode, "-Name", args.Name,
+            "-Batch", args.Batch if args.Batch > 0 else "", "-Limit", args.Limit,
+            "-Offset", end, "-Raw", bool(args.Raw), "-OutFile", args.OutFile,
+        ])
+        page = shown + paging_footer(total_lines, args.Offset, end, paging_cmd)
+
     if args.OutFile:
         out_path = args.OutFile
         if not os.path.isabs(out_path):
@@ -1836,25 +1886,10 @@ def main():
             # Хвостовой перевод строки — как у PS-порта (WriteAllLines его добавляет).
             # Это текстовый отчёт, а не XML метаданных: канон Конфигуратора сюда не
             # относится, важен лишь паритет портов.
-            fh.write("\n".join(result) + "\n")
-        print(f"Written {total_lines} lines to {args.OutFile}")
-        sys.exit(0)
-
-    # Pagination
-    if args.Offset > 0:
-        if args.Offset >= total_lines:
-            print(f"[INFO] Offset {args.Offset} exceeds total lines ({total_lines}). Nothing to show.")
-            sys.exit(0)
-        result = result[args.Offset:]
-
-    if not args.Raw and len(result) > args.Limit:
-        shown = result[:args.Limit]
-        for line in shown:
-            print(line)
-        print("")
-        print(f"[TRUNCATED] Shown {args.Limit} of {total_lines} lines. Use -Offset {args.Offset + args.Limit} to continue.")
+            fh.write("\n".join(page) + "\n")
+        print(f"Written {len(page)} lines to {args.OutFile}")
     else:
-        for line in result:
+        for line in page:
             print(line)
 
 

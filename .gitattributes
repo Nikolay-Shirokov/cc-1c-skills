@@ -8,6 +8,7 @@
 *.psm1  text eol=lf
 *.py    text eol=lf
 *.mjs   text eol=lf
+*.js    text eol=lf
 *.md    text eol=lf
 *.json  text eol=lf
 .gitignore text eol=lf

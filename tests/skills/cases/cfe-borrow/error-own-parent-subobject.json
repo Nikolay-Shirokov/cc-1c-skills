@@ -1,0 +1,52 @@
+{
+  "name": "Заимствование подобъекта при собственном объекте-родителе → ошибка, собственный объект не меняется",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Спр",
+        "attributes": ["Цена: Number(10,2)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Спр",
+        "attributes": ["СвойРеквизит: String(10)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}/cfe" }
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Catalog.Спр.Attribute.Цена"
+  },
+  "expectError": "Extension object exists but is not borrowed (not Adopted): Catalog.Спр",
+  "noSnapshot": "проверяется отказ до записи",
+  "expect": {
+    "fileContains": [
+      {
+        "file": "cfe/Catalogs/Спр.xml",
+        "text": [
+          "<Name>СвойРеквизит</Name>"
+        ]
+      }
+    ],
+    "fileNotContains": [
+      {
+        "file": "cfe/Catalogs/Спр.xml",
+        "text": [
+          "<Name>Цена</Name>",
+          "<ObjectBelonging>Adopted</ObjectBelonging>"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "name": "Roundtrip — сквозные объединения, анти-объединения и служебные записи",
+  "preRun": [
+    {
+      "script": "mxl-compile/scripts/mxl-compile",
+      "input": {
+        "columns": 7,
+        "columnSets": {
+          "таблица": {
+            "columns": 7
+          }
+        },
+        "columnMerges": [
+          {
+            "cols": "2-4",
+            "exceptRows": [
+              1,
+              "1-1"
+            ]
+          },
+          {
+            "cols": "6-7",
+            "columnSet": "таблица"
+          }
+        ],
+        "rowMerges": [
+          {
+            "rows": "3-4",
+            "exceptCols": [
+              2,
+              7
+            ]
+          }
+        ],
+        "mergedRanges": [
+          {
+            "rows": 2,
+            "cols": "5-6"
+          }
+        ],
+        "verticalUnmerges": [
+          {
+            "row": 2,
+            "cols": "6-7",
+            "columnSet": "таблица"
+          }
+        ],
+        "horizontalUnmerges": [
+          {
+            "rows": "1-2",
+            "col": 7
+          }
+        ],
+        "areas": [
+          {
+            "name": "Шапка",
+            "rows": [
+              [
+                "№",
+                "Цена",
+                "Кол-во",
+                "Сумма",
+                "Ед.",
+                "Код",
+                "Вид"
+              ]
+            ]
+          },
+          {
+            "name": "Строка",
+            "rows": [
+              [
+                "1",
+                "Наименование",
+                null,
+                null,
+                null,
+                "Код",
+                ""
+              ]
+            ]
+          },
+          {
+            "name": "Сквозная",
+            "rows": [
+              [
+                "3",
+                "A",
+                "B",
+                "C",
+                "D",
+                "E",
+                "F"
+              ],
+              [
+                null,
+                "G",
+                null,
+                null,
+                null,
+                null,
+                "H"
+              ]
+            ]
+          },
+          {
+            "name": "Хвост",
+            "columnSet": "таблица",
+            "rows": [
+              [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "args": {
+        "-JsonPath": "{inputFile}",
+        "-OutputPath": "Template.xml"
+      },
+      "cwd": "{workDir}"
+    }
+  ],
+  "params": {
+    "templatePath": "Template.xml"
+  },
+  "args_extra": [
+    "-OutputPath",
+    "{workDir}/back.json"
+  ],
+  "expect": {
+    "files": [
+      "back.json"
+    ],
+    "stdoutContains": "[OK] Decompiled:"
+  }
+}

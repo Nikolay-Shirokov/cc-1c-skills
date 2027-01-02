@@ -1,0 +1,17 @@
+{
+  "name": "add-filter: предсуществующие отборы пропускаются (GUID, use=true и явный viewMode Normal)",
+  "setup": "fixture:viewmode-normal",
+  "params": {
+    "templatePath": "Template.xml",
+    "operation": "add-filter",
+    "value": "Организация = _ @off @user ;; Сумма >= 100"
+  },
+  "idempotent": true,
+  "expect": {
+    "stdoutContains": [
+      "[WARN] Filter \"Организация Equal\" already exists in variant \"Основной\" — skipped",
+      "[WARN] Filter \"Сумма GreaterOrEqual\" already exists in variant \"Основной\" — skipped",
+      "[INFO] No changes -- file untouched"
+    ]
+  }
+}

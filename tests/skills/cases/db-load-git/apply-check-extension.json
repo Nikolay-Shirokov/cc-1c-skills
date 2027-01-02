@@ -1,0 +1,61 @@
+{
+  "name": "1cv8: apply-check без -UpdateDB идёт с именем расширения",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["LoadConfigFromFiles", "UpdateDBCfg"], "exit": 23 },
+      { "require": ["LoadConfigFromFiles", "-Extension", "Demo"], "forbid": ["UpdateDBCfg"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "Demo"], "log": "Demo: bad\r\n", "exit": 1 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-Source",
+    "Staged",
+    "-Extension",
+    "Demo",
+    "-StrictLog"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": [
+      "may not be applied",
+      "Demo: bad"
+    ]
+  },
+  "noSnapshot": "проверяется apply-check без -UpdateDB",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><ChildObjects><Catalog>Demo</Catalog></ChildObjects></Configuration></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/Catalogs/Demo.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Catalog><ChildObjects/></Catalog></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/Catalogs/Demo/Ext/ObjectModule.bsl",
+        "content": "Процедура А() КонецПроцедуры\n"
+      }
+    },
+    { "git": ["-C", "src", "init", "-q"] },
+    { "git": ["-C", "src", "add", "-A"] },
+    { "git": ["-C", "src", "commit", "-qm", "base"] },
+    {
+      "writeFile": {
+        "path": "src/Catalogs/Demo/Ext/ObjectModule.bsl",
+        "content": "Процедура А() КонецПроцедуры\nПроцедура Б() КонецПроцедуры\n"
+      }
+    },
+    { "git": ["-C", "src", "add", "-A"] }
+  ]
+}

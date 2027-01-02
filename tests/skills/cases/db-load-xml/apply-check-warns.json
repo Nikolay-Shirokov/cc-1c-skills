@@ -20,7 +20,7 @@
   "expect": {
     "stdoutContains": [
       "Load completed successfully",
-      "[warning] the extension is loaded, but the platform will not apply it:",
+      "[warning] applicability check reports problems; the extension may not be applied or may be applied partially:",
       "не соответствует методу"
     ]
   },

@@ -1,0 +1,38 @@
+{
+  "name": "1cv8: apply-check после обновления идёт с именем расширения",
+  "fakePlatform": {
+    "commands": [
+      { "require": ["LoadConfigFromFiles", "UpdateDBCfg"], "exit": 23 },
+      { "require": ["LoadConfigFromFiles"], "forbid": ["UpdateDBCfg"], "log": "" },
+      { "require": ["UpdateDBCfg", "-Extension", "Demo"], "log": "" },
+      { "require": ["UpdateDBCfg"], "exit": 23 },
+      { "require": ["CheckCanApplyConfigurationExtensions", "-Extension", "Demo"], "log": "" },
+      { "require": ["CheckCanApplyConfigurationExtensions"], "exit": 23 }
+    ]
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-Extension",
+    "Demo",
+    "-UpdateDB",
+    "-StrictLog"
+  ],
+  "expect": {
+    "stdoutContains": "Extension 'Demo' updated successfully",
+    "stdoutNotContains": "will not apply"
+  },
+  "noSnapshot": "проверяется запуск apply-check с -Extension",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/Configuration.xml",
+        "content": "<MetaDataObject/>"
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "additionalProperties: значение-массив — отказ до записи (xs:string принимает только скаляр)",
+  "params": {
+    "outputPath": "Template.xml"
+  },
+  "input": {
+    "dataSets": [
+      {
+        "name": "Основной",
+        "query": "ВЫБРАТЬ 1 КАК Поле1",
+        "fields": ["Поле1: Число(1,0)"]
+      }
+    ],
+    "settingsVariants": [
+      {
+        "name": "Основной",
+        "settings": {
+          "additionalProperties": {
+            "Ключ": ["a", "b"]
+          }
+        }
+      }
+    ]
+  },
+  "expectError": true,
+  "expect": {
+    "stderrContains": "must be a scalar",
+    "filesAbsent": ["Template.xml"]
+  },
+  "noSnapshot": "отказ до записи — проверяется сообщение"
+}

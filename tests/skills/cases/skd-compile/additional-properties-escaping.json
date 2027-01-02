@@ -1,5 +1,5 @@
 {
-  "name": "additionalProperties: ключ идёт в значение атрибута — кавычка экранируется",
+  "name": "additionalProperties: валидные NMTOKEN-ключи; спецсимволы в значении экранируются",
   "params": {
     "outputPath": "Template.xml"
   },
@@ -17,9 +17,21 @@
         "presentation": "Основной вариант",
         "settings": {
           "additionalProperties": {
-            "Ключ \"в кавычках\" & <угол>": "Значение \"в кавычках\" & <угол>"
+            "КлючСвойства": "Значение",
+            "НаименованиеСвойства": "Пример значения (1)",
+            "АдресРесурса": "e1cib/tempstorage/00000000-0000-0000-0000-000000000000?x=1",
+            "Идентификатор": "00000000-0000-0000-0000-000000000000",
+            "Проба": "A & B < C > D \"E\"",
+            "КлючПустой": null,
+            "КлючЧисло": 42,
+            "КлючДробь": 1.5,
+            "КлючФлаг": true
           }
         }
+      },
+      {
+        "name": "Пустой",
+        "settings": { "additionalProperties": {} }
       }
     ]
   },
@@ -28,8 +40,10 @@
     "fileContains": {
       "file": "Template.xml",
       "text": [
-        "<v8:Property name=\"Ключ &quot;в кавычках&quot; &amp; &lt;угол&gt;\">",
-        "<v8:Value xsi:type=\"xs:string\">Значение \"в кавычках\" &amp; &lt;угол&gt;</v8:Value>"
+        "<v8:Property name=\"КлючСвойства\">",
+        "<v8:Value xsi:type=\"xs:string\">A &amp; B &lt; C &gt; D \"E\"</v8:Value>",
+        "<v8:Property name=\"КлючПустой\">",
+        "<v8:Value xsi:type=\"xs:string\"></v8:Value>"
       ]
     }
   }

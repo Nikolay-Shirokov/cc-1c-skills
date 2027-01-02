@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# db-load-git v1.39 — Load Git changes into 1C database
+# db-load-git v1.45 — Load Git changes into 1C database
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 import argparse
@@ -10,6 +10,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,7 @@ V8_OWNED_KEYS = [
     "/UseTemplate", "/AddToList", "/Execute", "/C", "/URL", "/UC",
     "/DumpIB", "/RestoreIB", "/DumpCfg", "/LoadCfg",
     "/DumpConfigToFiles", "/LoadConfigFromFiles", "/UpdateDBCfg",
+    "-Extension", "-AllExtensions",
     "/DumpExternalDataProcessorOrReportToFiles", "/LoadExternalDataProcessorOrReportFromFiles",
 ]
 # Пакетные команды платформы. В одной командной строке DESIGNER выполняет ТОЛЬКО ПОСЛЕДНЮЮ,
@@ -90,10 +92,10 @@ V8_BATCH_KEYS = [
 IBCMD_OWNED_KEYS = [
     "--db-path", "--data", "--out", "--file", "--load", "--restore",
     "--import", "--export", "--apply", "--force", "--create-database",
-    "--user", "--password",
+    "--user", "--password", "--extension",
 ]
-V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/ConfigurationRepositoryP"]
-IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd"]
+V8_SECRET_KEYS = ["/P", "/UC", "/WSP", "/AWSP", "/N", "/ConfigurationRepositoryN", "/ConfigurationRepositoryP"]
+IBCMD_SECRET_KEYS = ["--password", "--token", "--db-pwd", "--user"]
 
 
 # --- Запись базы в .v8-project.json ---
@@ -188,6 +190,300 @@ def find_project_database(args):
                 return db
     return None
 
+
+# --- secret:// password references -----------------------------------------
+# A password may be a reference resolved by the skill itself; only `env` and providers from the
+# user's trusted config are resolved. Every other string is a literal password. The value never
+# reaches stdout/stderr or an error message.
+SECRET_PREFIX = "secret://"
+SECRET_CONFIG_ENV = "CC_1C_SKILLS_SECRETS_CONFIG"
+SECRET_CONFIG_VERSION = 1
+SECRET_DEFAULT_TIMEOUT_MS = 10000
+SECRET_MAX_STDOUT_BYTES = 1024 * 1024
+SECRET_MAX_TIMEOUT_MS = 300000
+SECRET_PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class SecretError(Exception):
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+def is_secret_ref(value):
+    return isinstance(value, str) and value.startswith(SECRET_PREFIX)
+
+
+def parse_secret_ref(value):
+    """{provider, ref} for a syntactically valid reference, None otherwise."""
+    if not is_secret_ref(value):
+        return None
+    rest = value[len(SECRET_PREFIX):]
+    i = rest.find("/")
+    if i <= 0:
+        return None
+    provider, ref = rest[:i], rest[i + 1:]
+    if not SECRET_PROVIDER_RE.match(provider) or ref == "":
+        return None
+    return {"provider": provider, "ref": ref}
+
+
+def _show_ref(value):
+    s = re.sub(r"\s+", " ", str(value)).strip()
+    return s[:197] + "..." if len(s) > 200 else s
+
+
+def _normalize_timeout(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return SECRET_DEFAULT_TIMEOUT_MS
+    return min(value, SECRET_MAX_TIMEOUT_MS)
+
+
+def _secret_absolute_path(path):
+    return isinstance(path, str) and path != "" and os.path.isabs(path)
+
+
+def secret_config_path():
+    """Path to the user-level provider config; the override must be absolute."""
+    if SECRET_CONFIG_ENV in os.environ:
+        value = os.environ.get(SECRET_CONFIG_ENV) or ""
+        if not _secret_absolute_path(value):
+            raise SecretError("%s must be an absolute path" % SECRET_CONFIG_ENV, "SECRET_CONFIG")
+        return value
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or ""
+        if not _secret_absolute_path(base):
+            home = os.path.expanduser("~")
+            if not home or home == "~":
+                raise SecretError("cannot determine the user config directory; set %s"
+                                  % SECRET_CONFIG_ENV, "SECRET_CONFIG")
+            base = os.path.join(home, "AppData", "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or ""
+        if not _secret_absolute_path(base):
+            home = os.path.expanduser("~")
+            if not home or home == "~":
+                raise SecretError("cannot determine the user config directory; set %s"
+                                  % SECRET_CONFIG_ENV, "SECRET_CONFIG")
+            base = os.path.join(home, ".config")
+    return os.path.join(base, "cc-1c-skills", "secrets.json")
+
+
+def _validate_secret_provider(config_path, name, entry):
+    if not SECRET_PROVIDER_RE.match(name):
+        raise SecretError('%s: invalid provider name "%s"' % (config_path, name), "SECRET_CONFIG")
+    if name == "env":
+        raise SecretError('%s: provider name "env" is reserved' % config_path, "SECRET_CONFIG")
+    if not isinstance(entry, dict):
+        raise SecretError('%s: provider "%s" must be an object' % (config_path, name), "SECRET_CONFIG")
+    for key in entry:
+        if key not in ("command", "args", "timeoutMs"):
+            raise SecretError('%s: provider "%s": unknown key "%s"' % (config_path, name, key),
+                              "SECRET_CONFIG")
+    command = entry.get("command")
+    if not isinstance(command, str) or command.strip() == "":
+        raise SecretError('%s: provider "%s": "command" must be a non-empty string'
+                          % (config_path, name), "SECRET_CONFIG")
+    args = entry.get("args")
+    if not isinstance(args, list) or any(not isinstance(a, str) for a in args):
+        raise SecretError('%s: provider "%s": "args" must be an array of strings'
+                          % (config_path, name), "SECRET_CONFIG")
+    if not any("{ref}" in a for a in args):
+        raise SecretError('%s: provider "%s": "args" must contain "{ref}"'
+                          % (config_path, name), "SECRET_CONFIG")
+    timeout_ms = None
+    if "timeoutMs" in entry:
+        timeout_ms = entry["timeoutMs"]
+        if (isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int)
+                or timeout_ms <= 0 or timeout_ms > SECRET_MAX_TIMEOUT_MS):
+            raise SecretError('%s: provider "%s": "timeoutMs" must be a positive integer <= %d'
+                              % (config_path, name, SECRET_MAX_TIMEOUT_MS), "SECRET_CONFIG")
+    return {"command": command.strip(), "args": list(args), "timeoutMs": timeout_ms}
+
+
+def load_secret_providers(config_path):
+    """{path, exists, providers}. A missing default file is normal; a missing override is not."""
+    if not os.path.exists(config_path):
+        return {"path": config_path, "exists": False, "providers": {}}
+    try:
+        with open(config_path, "rb") as f:
+            raw_bytes = f.read()
+    except FileNotFoundError:
+        return {"path": config_path, "exists": False, "providers": {}}
+    except OSError as e:
+        raise SecretError("%s: cannot read the config (%s)" % (config_path, e), "SECRET_CONFIG")
+    try:
+        if raw_bytes.startswith(b"\xef\xbb\xbf"):
+            raw = raw_bytes[3:].decode("utf-8")
+        elif raw_bytes.startswith(b"\xff\xfe"):
+            raw = raw_bytes[2:].decode("utf-16-le")
+        elif raw_bytes.startswith(b"\xfe\xff"):
+            raw = raw_bytes[2:].decode("utf-16-be")
+        else:
+            raw = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SecretError("%s: not valid JSON" % config_path, "SECRET_CONFIG")
+    try:
+        value = json.loads(raw)
+    except Exception:
+        # Never echo the parser text: it can quote a snippet of the file.
+        raise SecretError("%s: not valid JSON" % config_path, "SECRET_CONFIG")
+    if not isinstance(value, dict):
+        raise SecretError("%s: the top level must be an object" % config_path, "SECRET_CONFIG")
+    version = value.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != SECRET_CONFIG_VERSION:
+        if "version" not in value:
+            raise SecretError('%s: "version": %d is required (this is not a cc-1c-skills secrets config)'
+                              % (config_path, SECRET_CONFIG_VERSION), "SECRET_CONFIG")
+        raise SecretError('%s: unsupported "version": %s (expected %d)'
+                          % (config_path, json.dumps(version), SECRET_CONFIG_VERSION), "SECRET_CONFIG")
+    providers = {}
+    for name, entry in value.items():
+        if name == "version":
+            continue
+        providers[name] = _validate_secret_provider(config_path, name, entry)
+    return {"path": config_path, "exists": True, "providers": providers}
+
+
+def _kill_provider_tree(proc):
+    if proc is None or proc.pid is None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            pass
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def run_provider(provider, spec, ref, timeout_ms=None):
+    """Run a provider; stdout is the value, stderr is discarded, the value never leaks."""
+    ms = _normalize_timeout(timeout_ms if timeout_ms is not None else spec.get("timeoutMs"))
+    args = [a.replace("{ref}", ref) for a in spec["args"]]
+    label = "secret://%s/%s" % (provider, _show_ref(ref))
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.DEVNULL,
+        "shell": False,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        proc = subprocess.Popen([spec["command"]] + args, **kwargs)
+    except OSError as e:
+        hint = ""
+        if spec["command"].lower().endswith((".cmd", ".bat")):
+            hint = " (a Windows .cmd/.bat shim needs an .exe or a Node adapter; shell is disabled)"
+        raise SecretError('%s: cannot start provider "%s": %s%s' % (label, provider, e, hint),
+                          "SECRET_SPAWN")
+
+    state = {"size": 0, "overflow": False, "chunks": []}
+    lock = threading.Lock()
+
+    def reader():
+        try:
+            while True:
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                with lock:
+                    state["size"] += len(chunk)
+                    if state["size"] > SECRET_MAX_STDOUT_BYTES:
+                        state["overflow"] = True
+                        _kill_provider_tree(proc)
+                        break
+                    state["chunks"].append(chunk)
+        except OSError:
+            pass
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=ms / 1000.0)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_provider_tree(proc)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    thread.join(timeout=1.0)
+    reader_stuck = thread.is_alive()
+    with lock:
+        overflow = state["overflow"]
+        data = b"".join(state["chunks"])
+    if overflow:
+        raise SecretError('%s: provider "%s" output exceeded %d bytes'
+                          % (label, provider, SECRET_MAX_STDOUT_BYTES), "SECRET_TOO_LARGE")
+    if timed_out:
+        raise SecretError('%s: provider "%s" timed out after %d ms' % (label, provider, ms),
+                          "SECRET_TIMEOUT")
+    if reader_stuck:
+        _kill_provider_tree(proc)
+        raise SecretError('%s: provider "%s" did not finish writing stdout'
+                          % (label, provider), "SECRET_EXIT")
+    if proc.returncode is None:
+        _kill_provider_tree(proc)
+        raise SecretError('%s: provider "%s" did not exit' % (label, provider), "SECRET_EXIT")
+    if proc.returncode != 0:
+        if proc.returncode < 0:
+            raise SecretError('%s: provider "%s" failed (signal %d)'
+                              % (label, provider, -proc.returncode), "SECRET_EXIT")
+        raise SecretError('%s: provider "%s" failed (exit %d)'
+                          % (label, provider, proc.returncode), "SECRET_EXIT")
+    value = data.decode("utf-8", errors="replace")
+    if value.endswith("\r\n"):
+        value = value[:-2]
+    elif value.endswith("\n"):
+        value = value[:-1]
+    if value == "":
+        raise SecretError('%s: provider "%s" returned an empty value' % (label, provider),
+                          "SECRET_EMPTY")
+    return value
+
+
+def resolve_secret(value, timeout_ms=None):
+    """Resolve a password. Anything that is not a registered reference is a literal."""
+    if not is_secret_ref(value):
+        return value
+    parsed = parse_secret_ref(value)
+    if not parsed:
+        return value
+    provider, ref = parsed["provider"], parsed["ref"]
+    if provider == "env":
+        if ref in os.environ:
+            return os.environ[ref]
+        raise SecretError("secret://env/%s: environment variable %s is not set"
+                          % (_show_ref(ref), _show_ref(ref)), "SECRET_ENV_MISSING")
+    explicit = SECRET_CONFIG_ENV in os.environ
+    config_path = secret_config_path()
+    config = load_secret_providers(config_path)
+    if explicit and not config["exists"]:
+        raise SecretError("%s: secrets config not found (%s)" % (config_path, SECRET_CONFIG_ENV),
+                          "SECRET_CONFIG")
+    spec = config["providers"].get(provider)
+    if spec is None:
+        return value
+    return run_provider(provider, spec, ref, timeout_ms)
+
+
+def reject_secret_user(label, value):
+    if is_secret_ref(value):
+        raise SecretError("%s: secret:// references are supported for the password only" % label,
+                          "SECRET_UNSUPPORTED")
 
 def resolve_repository_settings(args):
     """Возвращает dict path/user/password/from_registry. Явные -Repository* сильнее реестра."""
@@ -639,7 +935,7 @@ def find_silent_rejections(log_text):
     return found
 
 
-def run_apply_check(exe, conn_args, extension, extra_args):
+def run_apply_check(exe, conn_args, extension, extra_args, secure=False):
     """Постусловие применимости расширения: платформа отчитывается успехом и о расширении,
     которое не применит — отказ всплывает лениво, при первом вызове метода, записью в журнал
     регистрации.
@@ -668,7 +964,11 @@ def run_apply_check(exe, conn_args, extension, extra_args):
         out_file = os.path.join(temp_dir, "check_log.txt")
         a += ["/Out", f'"{out_file}"', "/DisableStartupDialogs"]
         a += [quote_if_needed(x) for x in extra_args]
-        r = run_v8(v8, a)
+        plan = build_platform_launch(v8, a, "1cv8", secure)
+        try:
+            r = run_v8(v8, plan["arguments"])
+        finally:
+            remove_platform_launch(plan)
         lines = []
         if os.path.isfile(out_file):
             with open(out_file, encoding="utf-8-sig", errors="replace") as f:
@@ -678,15 +978,15 @@ def run_apply_check(exe, conn_args, extension, extra_args):
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def apply_check_report(exe, conn_args, extension, extra_args):
+def apply_check_report(exe, conn_args, extension, extra_args, secure=False):
     """Проверить и напечатать. True, если платформа расширение не применит — вызывающий решает,
     поднимать ли код возврата (строгий режим)."""
-    ac = run_apply_check(exe, conn_args, extension, extra_args)
+    ac = run_apply_check(exe, conn_args, extension, extra_args, secure=secure)
     if ac["skipped"]:
         print(f"[note] applicability check skipped: {ac['reason']}")
         return False
     if ac["exit"] != 0 or ac["lines"]:
-        print("[warning] the extension is loaded, but the platform will not apply it:")
+        print("[warning] applicability check reports problems; the extension may not be applied or may be applied partially:")
         for line in ac["lines"]:
             print(f"  {line}")
         return True
@@ -707,6 +1007,36 @@ def apply_check_enabled(disabled):
         except Exception:
             pass
     return True
+
+
+def run_update_scope(v8path, conn_args, extension, extra_args, secure, temp_dir):
+    """Отдельный /UpdateDBCfg: своя область расширения, свой /Out, свой /@-файл."""
+    a = ["DESIGNER"] + list(conn_args) + ["/UpdateDBCfg"]
+    if extension:
+        a += ["-Extension", f'"{extension}"']
+    out_file = os.path.join(temp_dir, "update_" + os.urandom(8).hex() + ".txt")
+    a += ["/Out", f'"{out_file}"', "/DisableStartupDialogs"]
+    a += [quote_if_needed(x) for x in extra_args]
+    plan = build_platform_launch(v8path, a, "1cv8", secure)
+    print(f"Running: 1cv8.exe {plan['display']}")
+    if plan["command_file"]:
+        print(f"Command: {plan['projection']}")
+    try:
+        r = run_v8(v8path, plan["arguments"])
+    finally:
+        remove_platform_launch(plan)
+    if os.path.isfile(out_file):
+        try:
+            with open(out_file, encoding="utf-8-sig", errors="replace") as f:
+                log = f.read()
+            if log:
+                print("--- Update log ---")
+                print(log)
+                print("--- End ---")
+        except Exception:
+            pass
+    print_platform_output(r)
+    return r.returncode
 
 
 def run_ibcmd(cmd, has_username=False, warn_no_user=True):
@@ -850,16 +1180,96 @@ def describe_exit(code):
     return ""
 
 
-def _redact(text, *secrets):
-    """Redact literal secret values (password, user) from a display string —
-    precise, never touches lookalike paths."""
-    # A secret with a quote reaches the command line doubled (quote_text), so both forms
-    # are redacted. Longest first: a shorter form replaced earlier could break a longer one
-    # that contains it and leave part of that secret visible.
-    forms = {f for s in secrets if s for f in (str(s), str(s).replace('"', '""'))}
-    for f in sorted(forms, key=len, reverse=True):
-        text = text.replace(f, "***")
-    return text
+
+
+def secure_command_line_enabled(args):
+    """Project option: pass the 1cv8 command line through a /@ file so the password never
+    reaches argv. databases[].secureCommandLine wins over the root key; only a JSON boolean
+    is accepted — bool("false") would be True, so strings and numbers are rejected."""
+    pf = _sg_find_v8project(os.getcwd())
+    if not pf:
+        return False
+    try:
+        with open(pf, encoding="utf-8-sig") as f:
+            proj = json.load(f)
+    except Exception as e:
+        print("Error: cannot parse %s: %s" % (pf, e))
+        sys.exit(1)
+    db = find_project_database(args)
+    if db is not None and "secureCommandLine" in db:
+        v = db["secureCommandLine"]
+        if isinstance(v, bool):
+            return v
+        print("Error: secureCommandLine in databases[] must be a JSON boolean (true/false), got: %r" % (v,))
+        sys.exit(1)
+    if "secureCommandLine" in proj:
+        v = proj["secureCommandLine"]
+        if isinstance(v, bool):
+            return v
+        print("Error: secureCommandLine in %s must be a JSON boolean (true/false), got: %r" % (pf, v))
+        sys.exit(1)
+    return False
+
+
+def build_platform_launch(platform_path, arguments, engine, secure):
+    """Launch plan: what to print, what to run, what to remove. Secure (1cv8 only): the whole
+    command goes into a one-line /@ file in a private temp dir; otherwise the arguments run as
+    is. The display is always a masked projection."""
+    projection = " ".join(format_args_for_display(arguments, engine))
+    if not secure:
+        return {"arguments": arguments, "display": projection,
+                "command_file": None, "projection": None}
+    if engine != "1cv8":
+        print("Error: secureCommandLine is supported for 1cv8 only (ibcmd has no parameter-file mode)")
+        sys.exit(1)
+    line = " ".join(arguments)
+    if not line:
+        print("Error: empty platform command")
+        sys.exit(1)
+    if "\r" in line or "\n" in line or "\0" in line:
+        print("Error: the platform command contains a line break or NUL; a /@ file is one line. "
+              "Disable secureCommandLine for this base.")
+        sys.exit(1)
+    # POSIX: only /tmp — the /@ path must be ASCII without spaces, otherwise the platform hangs.
+    base_dir = "/tmp" if os.name != "nt" else None
+    d = tempfile.mkdtemp(prefix="1c_secure_", dir=base_dir)
+    try:
+        if os.name == "nt":
+            user = os.environ.get("USERNAME", "")
+            # Только владелец: снимаем наследование, убираем SYSTEM, Администраторов и
+            # OWNER RIGHTS (по SID — имена локализованы) и выдаём доступ владельцу.
+            r = subprocess.run(["icacls", d, "/inheritance:r",
+                                "/grant:r", user + ":F",
+                                "/remove:g", "*S-1-5-18", "*S-1-5-32-544", "*S-1-3-4"],
+                               capture_output=True)
+            if r.returncode != 0:
+                raise RuntimeError("icacls failed: " + r.stderr.decode("cp866", "replace").strip())
+        elif not d.isascii() or " " in d:
+            raise RuntimeError("the /@ path must be ASCII without spaces: %s" % d)
+        file = os.path.join(d, "command.txt")
+        enc = "mbcs" if os.name == "nt" else "utf-8"
+        data = line.encode(enc)  # strict: a UnicodeEncodeError of the ANSI codepage is meaningful
+        fd = os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        with open(file, "rb") as f:
+            if f.read().decode(enc) != line:
+                raise RuntimeError("read-back differs from the command built")
+    except Exception as e:
+        shutil.rmtree(d, ignore_errors=True)
+        hint = (" It is written in the system ANSI codepage on Windows, so a password, path "
+                "or comment outside it cannot be used." if os.name == "nt" else "")
+        print("Error: cannot prepare the /@ file: %s.%s Disable secureCommandLine for this base "
+              "or change the value." % (e, hint))
+        sys.exit(1)
+    token = '/@"%s"' % file if os.name == "nt" else "/@%s" % file
+    return {"arguments": [token], "display": token, "command_file": file,
+            "projection": projection}
+
+
+def remove_platform_launch(plan):
+    if plan and plan.get("command_file"):
+        shutil.rmtree(os.path.dirname(plan["command_file"]), ignore_errors=True)
 
 
 def main():
@@ -926,12 +1336,26 @@ def main():
     engine = "1cv8"
     if not args.DryRun:
         engine = "ibcmd" if os.path.basename(v8path).lower().startswith("ibcmd") else "1cv8"
+        try:
+            reject_secret_user("-UserName", args.UserName)
+            args.Password = resolve_secret(args.Password)
+        except SecretError as e:
+            print("Error: %s" % e)
+            sys.exit(1)
         if engine == "ibcmd":
             if not args.InfoBasePath:
                 print("Error: ibcmd supports file infobases only (use -InfoBasePath)")
                 sys.exit(1)
         elif not args.InfoBasePath and (not args.InfoBaseServer or not args.InfoBaseRef):
             print("Error: specify -InfoBasePath or -InfoBaseServer + -InfoBaseRef")
+            sys.exit(1)
+
+    # --- Secure command line (opt-in, 1cv8 only) ---
+    secure = False
+    if not args.DryRun:
+        secure = secure_command_line_enabled(args)
+        if secure and engine != "1cv8":
+            print("Error: secureCommandLine is supported for 1cv8 only (ibcmd has no parameter-file mode)")
             sys.exit(1)
 
     # --- Resolve additional arguments for the selected engine ---
@@ -943,6 +1367,9 @@ def main():
         "--db-path": "-InfoBasePath",
         "--user": "-UserName",
         "--password": "-Password",
+        "-Extension": "-Extension <имя>",
+        "-AllExtensions": "-Extension <имя>",
+        "--extension": "-Extension <имя>",
     }
     extra_args = resolve_extra_args(engine, v8_extra, ibcmd_extra, arg_hints)
 
@@ -956,11 +1383,10 @@ def main():
         print("Error: -CommitRange required for Source=Commit")
         sys.exit(1)
 
-    # --- -AllExtensions: загрузка частями идёт по одному расширению ---
-    # Конфигуратор сочетание -AllExtensions с -listFile отвергает сам, ibcmd его не поддерживает.
+    # --- -AllExtensions: навык грузит изменения частично, по одному расширению ---
     if args.AllExtensions:
-        print("Error: -AllExtensions cannot be combined with a partial load")
-        print("  Загружайте расширения по одному: -Extension <имя>, -ConfigDir — каталог этого расширения.")
+        print("Error: db-load-git does not support -AllExtensions; use -Extension <name>")
+        print("  Загружайте расширения по одному: -Extension <имя>.")
         sys.exit(1)
 
     # --- Check git ---
@@ -1111,7 +1537,7 @@ def main():
                 arguments.append(f"--password={args.Password}")
             arguments.append(f"--data={ib_data}")
             arguments.extend(extra_args)
-            print(f"Running: ibcmd {_redact(' '.join(format_args_for_display(arguments, engine)), args.Password, args.UserName)}")
+            print(f"Running: ibcmd {' '.join(format_args_for_display(arguments, engine))}")
             result = run_ibcmd([v8path] + arguments, bool(args.UserName))
             if result.returncode != 0:
                 print(f"Error loading changes (code: {result.returncode}){describe_exit(result.returncode)}")
@@ -1120,17 +1546,22 @@ def main():
             exit_code = 0
             if args.UpdateDB:
                 apply_args = ["infobase", "config", "apply", f"--db-path={args.InfoBasePath}", "--force"]
+                if args.Extension:
+                    apply_args.append(f"--extension={args.Extension}")
                 if args.UserName:
                     apply_args.append(f"--user={args.UserName}")
                 if args.Password:
                     apply_args.append(f"--password={args.Password}")
                 apply_args.append(f"--data={ib_data}")
                 apply_args.extend(extra_args)
-                print(f"Running: ibcmd {_redact(' '.join(format_args_for_display(apply_args, engine)), args.Password, args.UserName)}")
+                print(f"Running: ibcmd {' '.join(format_args_for_display(apply_args, engine))}")
                 ar = run_ibcmd([v8path] + apply_args, bool(args.UserName))
                 exit_code = ar.returncode
                 if exit_code == 0:
-                    print("Database configuration updated successfully")
+                    if args.Extension:
+                        print(f"Extension '{args.Extension}' updated successfully")
+                    else:
+                        print("Database configuration updated successfully")
                 else:
                     print(f"Error updating database configuration (code: {exit_code}){describe_exit(exit_code)}")
                 print_platform_output(ar)
@@ -1142,7 +1573,7 @@ def main():
                     ac_conn.append('/N' + quote_text(args.UserName))
                 if args.Password:
                     ac_conn.append('/P' + quote_text(args.Password))
-                if apply_check_report(v8path, ac_conn, args.Extension, []) and args.StrictLog:
+                if apply_check_report(v8path, ac_conn, args.Extension, [], secure=secure) and args.StrictLog:
                     exit_code = 1
 
             sys.exit(exit_code)
@@ -1169,6 +1600,12 @@ def main():
         # База под хранилищем не примет НИ ОДНОЙ операции конфигуратора без этих реквизитов, а для
         # базы вне хранилища они безвредны — поэтому подставляем всегда, когда они известны.
         repo = resolve_repository_settings(args)
+        try:
+            reject_secret_user("-RepositoryUser", repo.get("user"))
+            repo["password"] = resolve_secret(repo.get("password"))
+        except SecretError as e:
+            print("Error: %s" % e)
+            sys.exit(1)
         conn_args.extend(repository_args(repo))
 
         arguments = ["DESIGNER"] + conn_args
@@ -1184,7 +1621,9 @@ def main():
             arguments += ["-Extension", f'"{args.Extension}"']
 
         # --- UpdateDB ---
-        if args.UpdateDB:
+        # Для расширения обновление идёт отдельным запуском: -Extension в строке загрузки
+        # относится к загрузке, а не к обновлению.
+        if args.UpdateDB and not args.Extension:
             arguments.append("/UpdateDBCfg")
 
         # --- Output ---
@@ -1196,9 +1635,14 @@ def main():
         # --- Execute ---
         print("")
         print("Executing partial configuration load...")
-        print(f"Running: 1cv8.exe {_redact(' '.join(format_args_for_display(arguments, engine)), args.Password, args.UserName, repo['password'])}")
-
-        result = run_v8(v8path, arguments)
+        plan = build_platform_launch(v8path, arguments, engine, secure)
+        print(f"Running: 1cv8.exe {plan['display']}")
+        if plan["command_file"]:
+            print(f"Command: {plan['projection']}")
+        try:
+            result = run_v8(v8path, plan["arguments"])
+        finally:
+            remove_platform_launch(plan)
         exit_code = result.returncode
 
         # --- Result ---
@@ -1239,10 +1683,20 @@ def main():
             if args.StrictLog:
                 exit_code = 1
 
+        # --- UpdateDB для расширения: отдельным запуском ---
+        if exit_code == 0 and args.UpdateDB and args.Extension:
+            print(f"Updating extension '{args.Extension}'...")
+            upd_exit = run_update_scope(v8path, conn_args, args.Extension, extra_args, secure, temp_dir)
+            if upd_exit != 0:
+                print(f"Error updating extension '{args.Extension}' (code: {upd_exit}){describe_exit(upd_exit)}")
+                exit_code = upd_exit
+            else:
+                print(f"Extension '{args.Extension}' updated successfully")
+
         # Расширение могло загрузиться «успешно» и остаться неприменимым — спрашиваем платформу.
         if (exit_code == 0 and args.Extension
                 and apply_check_enabled(args.NoApplyCheck)):
-            if apply_check_report(v8path, conn_args, args.Extension, extra_args) and args.StrictLog:
+            if apply_check_report(v8path, conn_args, args.Extension, extra_args, secure=secure) and args.StrictLog:
                 exit_code = 1
 
         sys.exit(exit_code)

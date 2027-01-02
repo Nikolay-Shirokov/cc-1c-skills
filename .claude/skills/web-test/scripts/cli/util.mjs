@@ -1,4 +1,4 @@
-// web-test cli/util v1.8 — generic helpers for CLI commands
+// web-test cli/util v1.10 — generic helpers for CLI commands
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 
 // Wall-clock bounds live in the engine (session.mjs needs them too, and the engine must not
@@ -107,6 +107,7 @@ Commands:
   shot [file]              Take screenshot (default: shot.png)
   stop                     Logout and close browser
   status                   Check session status
+  sessions                 List live browser sessions
   test <dir|file>...       Run regression tests (*.test.mjs); accepts multiple paths
   play <slides.mjs> --out=<file.mp4> [--no-narration] [--music=<preset|file>]
                            Slides video without 1C: blank page, recording + narration
@@ -115,13 +116,24 @@ Commands:
                            focus, uplift, uplift-soft or a file)
   preview <slides.mjs> [--out-dir=<dir>]
                            A PNG per slide step + checks (no TTS, no video)
+  deck <slides.mjs> --out=<file.html> [--no-thumbs]
+                           A live HTML presentation: manual steps, opens offline in a browser
+                           (--no-thumbs: no overview thumbnails)
 
 Options for start and run:
   --user=NAME              Log in as this infobase user instead of the publication's one
-  --password=PWD           Password of --user (omit for an empty one)
+                           (env: WEB_TEST_USER; the flag wins)
+  --password=PWD           Password of --user (omit for an empty one; env: WEB_TEST_PASSWORD)
 
 Options for exec:
+  --timeout=<ms>           Exec timeout (default 30 min); on timeout the script keeps running
+  --timeout-min=<min>      Same, in minutes (env: WEB_TEST_EXEC_TIMEOUT_MS)
   --no-record              Skip video recording (record() becomes no-op)
+
+Sessions (start, exec, shot, stop, status):
+  --session=NAME           Named browser session; default: default.
+                           Use one name per parallel task; run \`sessions\` to list live ones.
+                           run and test open their own browser and take no --session.
 
 Global options (any command):
   --no-preserve-clipboard  Don't save/restore OS clipboard around action calls.

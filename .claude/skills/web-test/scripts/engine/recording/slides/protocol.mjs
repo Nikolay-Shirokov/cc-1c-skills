@@ -1,4 +1,4 @@
-// web-test recording/slides/protocol v1.12 — step-slide protocol: base CSS + theme, page-side mount/step/lint.
+// web-test recording/slides/protocol v1.13 — step-slide protocol: base CSS + theme, page-side mount/step/lint.
 // Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 //
 // A slide is a 1920×1080 page inside a shadow root (its CSS cannot touch a neighbour slide or the
@@ -315,7 +315,7 @@ export function pageMount({ html, css, bg, vars, pushSec, animated, instant, sta
 }
 
 /** Apply one step (page side); the slide's script hears it as `ws-step` on the stage. */
-export function pageStep({ step, index, maxZoom }) {
+export function pageStep({ step, index, maxZoom, instant }) {
   const root = document.getElementById('__ws_slide')?.shadowRoot;
   if (!root) return;
   const q = (sel) => (sel ? [...root.querySelectorAll(sel)] : []);
@@ -340,7 +340,7 @@ export function pageStep({ step, index, maxZoom }) {
     root.querySelectorAll('.ws-focus').forEach((e) => e.classList.remove('ws-focus'));
     q(step.focus).forEach((e, i) => { e.style.setProperty('--fi', i); e.classList.remove('ws-dim'); e.classList.add('ws-focus'); });
   }
-  root.querySelector('.ws-stage')?.dispatchEvent(new CustomEvent('ws-step', { detail: { index, step } }));
+  root.querySelector('.ws-stage')?.dispatchEvent(new CustomEvent('ws-step', { detail: { index, step, instant: !!instant } }));
   if (step.camera === undefined) return;
   // an element is aimed at once its own entry (and its block's) has settled — measured mid-motion it is off
   // by its rise; a later camera step wins over one still waiting
@@ -462,7 +462,7 @@ export async function pageScript({ base, timeoutMs }, fn, encode) {
     $$: (sel) => [...root.querySelectorAll(sel)],
     on(event, cb) {
       if (event !== 'step') throw new Error(`slide.on: unknown event "${event}" — "step"`);
-      stage.addEventListener('ws-step', (e) => cb(e.detail.index, e.detail.step));
+      stage.addEventListener('ws-step', (e) => cb(e.detail.index, e.detail.step, !!e.detail.instant));
     },
     onDispose: (f) => { if (disposed) f(); else disposers.push(f); },
     asset: url,

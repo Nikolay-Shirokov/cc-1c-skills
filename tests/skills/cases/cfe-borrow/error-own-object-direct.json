@@ -1,0 +1,53 @@
+{
+  "name": "Явный -Object на собственный объект расширения → ошибка до записи, объект не меняется",
+  "preRun": [
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Товары",
+        "attributes": ["Цена: Number(10,2)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}" }
+    },
+    {
+      "script": "cfe-init/scripts/cfe-init",
+      "args": { "-Name": "Тест", "-OutputDir": "{workDir}/cfe", "-ConfigPath": "{workDir}" }
+    },
+    {
+      "script": "meta-compile/scripts/meta-compile",
+      "input": {
+        "type": "Catalog",
+        "name": "Товары",
+        "attributes": ["СвойРеквизит: String(10)"]
+      },
+      "args": { "-JsonPath": "{inputFile}", "-OutputDir": "{workDir}/cfe" }
+    }
+  ],
+  "params": {
+    "extensionPath": "cfe",
+    "object": "Catalog.Товары"
+  },
+  "expectError": "Extension object exists but is not borrowed (not Adopted): Catalog.Товары",
+  "noSnapshot": "проверяется отказ до записи",
+  "expect": {
+    "stderrContains": "resolve the name conflict",
+    "fileContains": [
+      {
+        "file": "cfe/Catalogs/Товары.xml",
+        "text": [
+          "<Name>СвойРеквизит</Name>"
+        ]
+      }
+    ],
+    "fileNotContains": [
+      {
+        "file": "cfe/Catalogs/Товары.xml",
+        "text": [
+          "<ObjectBelonging>Adopted</ObjectBelonging>",
+          "<ExtendedConfigurationObject>"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "Ошибка: -AllExtensions находит подкаталог без Configuration.xml",
+  "fakePlatform": {
+    "log": ""
+  },
+  "args_extra": [
+    "-V8Path",
+    "{fakePlatform}",
+    "-InfoBasePath",
+    "{workDir}/ib",
+    "-ConfigDir",
+    "{workDir}/src",
+    "-AllExtensions"
+  ],
+  "expectError": true,
+  "expect": {
+    "stdoutContains": "'ExtB' has no Configuration.xml",
+    "stdoutNotContains": "Running:"
+  },
+  "noSnapshot": "проверяется отказ до платформы",
+  "preRun": [
+    {
+      "writeFile": {
+        "path": "src/ExtA/Configuration.xml",
+        "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><MetaDataObject><Configuration><Properties><Name>ExtA</Name></Properties></Configuration></MetaDataObject>"
+      }
+    },
+    {
+      "writeFile": {
+        "path": "src/ExtB/README.txt",
+        "content": "broken extension dump"
+      }
+    }
+  ]
+}

@@ -3,9 +3,15 @@
   "preRun": [
     {
       "script": "epf-init/scripts/init",
-      "args": { "-Name": "МояОбработка", "-SrcDir": "{workDir}" }
+      "args": {
+        "-Name": "МояОбработка",
+        "-SrcDir": "{workDir}"
+      }
     }
   ],
-  "params": { "objectName": "МояОбработка", "templateName": "НесуществующийМакет" },
-  "expectError": true
+  "params": {
+    "objectName": "МояОбработка",
+    "templateName": "НесуществующийМакет"
+  },
+  "expectError": "Template metadata not found"
 }

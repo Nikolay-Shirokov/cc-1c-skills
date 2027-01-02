@@ -1,4 +1,4 @@
-﻿# mxl-compile v1.64 — Compile 1C spreadsheet from JSON
+﻿# mxl-compile v1.67 — Compile 1C spreadsheet from JSON
 # Source: https://github.com/Nikolay-Shirokov/cc-1c-skills
 [CmdletBinding(PositionalBinding=$false)]
 param(
@@ -1999,6 +1999,8 @@ foreach ($layout in $columnLayouts) {
 # 7d. Rows — main generation loop
 $globalRow = 0
 $merges = @()
+$verticalUnmerges = @()
+$horizontalUnmerges = @()
 $namedItems = @()
 # Строка документа → колоночная раскладка. Нужна для вывода привязки именованной области:
 # на корпусе она совпадает с раскладкой накрытых строк у 1 021 570 областей из 1 044 339.
@@ -2360,7 +2362,7 @@ $totalRowCount = $globalRow
 # Диапазон — та же грамматика, что у columnWidths: число или "N-M". Список через запятую
 # для области бессмыслен: область непрерывна, платформа разрывную не хранит.
 function ConvertTo-AreaRange {
-	param($spec, [string]$axis, [string]$where)
+	param($spec, [string]$axis, [string]$where, [switch]$AllowZero)
 	if ($null -eq $spec) { return $null }
 	$s = ([string]$spec).Trim()
 	if ($s -eq '') { return $null }
@@ -2377,7 +2379,9 @@ function ConvertTo-AreaRange {
 		exit 1
 	}
 	# Платформа трактует 0 как 1 (см. описание Область()) — принимаем так же.
-	if ($from -lt 1) { $from = 1 }
+	# Исключение — cols: 0-N (N >= 1) это roundtrip-sentinel beginColumn=-1 у
+	# Columns-области; одиночный 0 / 0-0 остаётся ошибкой обратного диапазона.
+	if ($from -lt 1 -and -not ($AllowZero -and $from -eq 0 -and $to -ge 1)) { $from = 1 }
 	if ($to -lt $from) {
 		[Console]::Error.WriteLine("namedAreas: '$axis' range is reversed `"$s`": $where")
 		exit 1
@@ -2419,7 +2423,9 @@ if ($def.namedAreas) {
 			exit 1
 		}
 		$rows = ConvertTo-AreaRange $na.rows 'rows' $where
-		$cols = ConvertTo-AreaRange $na.cols 'cols' $where
+		$cols = ConvertTo-AreaRange $na.cols 'cols' $where -AllowZero
+		# 0 в cols сохраняем только у Columns-области (rows отсутствуют).
+		if ($rows -and $cols -and $cols.From -eq 0) { $cols = @{ From = 1; To = $cols.To } }
 		if (-not $rows -and -not $cols) {
 			$addr = $null
 			foreach ($k in 'area', 'at', 'address') {
@@ -2470,7 +2476,183 @@ if ($def.namedAreas) {
 			BeginCol  = if ($cols) { $cols.From - 1 } else { -1 }
 			EndCol    = if ($cols) { $cols.To - 1 } else { -1 }
 			ColumnSet = $naSet
+			HasRows   = [bool]$rows
+			HasCols   = [bool]$cols
 		}
+	}
+}
+
+# 7d-bis3. Сквозные объединения и анти-объединения.
+# columnMerges -> <merge r=-1 c w> + <verticalUnmerge> на строку из exceptRows;
+# rowMerges -> <merge r c=-1 h> + <horizontalUnmerge> на колонку из exceptCols.
+# Служебные verticalUnmerges/horizontalUnmerges принимаются как есть для раундтрипа
+# нестандартных анти-объединений.
+
+function ConvertTo-MergeRange {
+	param($Spec, [string]$Axis, [string]$Where)
+	if ($null -eq $Spec -or "$Spec".Trim() -eq '') {
+		[Console]::Error.WriteLine("'$Axis' is required: $Where")
+		exit 1
+	}
+	$s = "$Spec".Trim()
+	if ($s -match '^(\d+)\s*-\s*(\d+)$') {
+		$from = [int]$Matches[1]; $to = [int]$Matches[2]
+	} elseif ($s -match '^(\d+)$') {
+		$from = [int]$Matches[1]; $to = $from
+	} else {
+		[Console]::Error.WriteLine("Invalid '$Axis' value `"$s`": $Where")
+		exit 1
+	}
+	if ($from -lt 1 -or $to -lt $from) {
+		[Console]::Error.WriteLine("Invalid '$Axis' value `"$s`": $Where")
+		exit 1
+	}
+	return @{ From = $from; To = $to }
+}
+
+function ConvertTo-ExceptValues {
+	param($Spec, [string]$Key, [string]$Where)
+	$out = @()
+	$seen = @{}
+	if ($null -eq $Spec) { return $out }
+	foreach ($el in @($Spec)) {
+		if ($null -eq $el -or $el -is [bool]) {
+			[Console]::Error.WriteLine("Invalid '$Key' item `"$el`": $Where")
+			exit 1
+		}
+		$s = "$el".Trim()
+		if ($s -match '^(\d+)\s*-\s*(\d+)$') {
+			$from = [int]$Matches[1]; $to = [int]$Matches[2]
+		} elseif ($s -match '^(\d+)$') {
+			$from = [int]$Matches[1]; $to = $from
+		} else {
+			[Console]::Error.WriteLine("Invalid '$Key' item `"$s`": $Where")
+			exit 1
+		}
+		if ($from -lt 1 -or $to -lt $from) {
+			[Console]::Error.WriteLine("Invalid '$Key' item `"$s`": $Where")
+			exit 1
+		}
+		for ($v = $from; $v -le $to; $v++) {
+			if (-not $seen.ContainsKey($v)) {
+				$seen[$v] = $true
+				$out += $v
+			}
+		}
+	}
+	return $out
+}
+
+function Resolve-MergeColumnSet {
+	param($Item, [string]$Where)
+	$name = ''
+	if ($Item.PSObject.Properties['columnSet'] -and $null -ne $Item.columnSet) { $name = "$($Item.columnSet)" }
+	if (-not $name) { return '' }
+	$layout = @($columnLayouts | Where-Object { $_.Name -ceq $name })[0]
+	if (-not $layout) {
+		[Console]::Error.WriteLine("Unknown 'columnSet': `"$name`" is not declared in columnSets: $Where")
+		exit 1
+	}
+	return "$($layout.Id)"
+}
+
+if ($def.mergedRanges) {
+	$mrIdx = 0
+	foreach ($mr in @($def.mergedRanges)) {
+		$mrIdx++
+		$where = "mergedRanges item $mrIdx"
+		if ($mr -is [string] -or $mr -is [ValueType]) {
+			[Console]::Error.WriteLine("mergedRanges item must be an object: $where")
+			exit 1
+		}
+		$rRange = ConvertTo-MergeRange $mr.rows 'rows' $where
+		$cRange = ConvertTo-MergeRange $mr.cols 'cols' $where
+		$mSet = Resolve-MergeColumnSet $mr $where
+		$merge = @{ R = $rRange.From - 1; C = $cRange.From - 1; H = $rRange.To - $rRange.From; W = $cRange.To - $cRange.From }
+		if ($mSet) { $merge.ColumnSet = $mSet }
+		$merges += $merge
+	}
+}
+
+if ($def.columnMerges) {
+	$cmIdx = 0
+	foreach ($cm in @($def.columnMerges)) {
+		$cmIdx++
+		$where = "columnMerges item $cmIdx"
+		if ($cm -is [string] -or $cm -is [ValueType]) {
+			[Console]::Error.WriteLine("columnMerges item must be an object: $where")
+			exit 1
+		}
+		$cols = ConvertTo-MergeRange $cm.cols 'cols' $where
+		$cSet = Resolve-MergeColumnSet $cm $where
+		$merge = @{ R = -1; C = $cols.From - 1; W = $cols.To - $cols.From }
+		if ($cSet) { $merge.ColumnSet = $cSet }
+		$merges += $merge
+		$excepts = @(ConvertTo-ExceptValues $cm.exceptRows 'exceptRows' $where)
+		foreach ($row in $excepts) {
+			$verticalUnmerges += @{ R = $row - 1; C = $cols.From - 1; H = 0; W = $cols.To - $cols.From }
+		}
+	}
+}
+
+if ($def.rowMerges) {
+	$rmIdx = 0
+	foreach ($rm in @($def.rowMerges)) {
+		$rmIdx++
+		$where = "rowMerges item $rmIdx"
+		if ($rm -is [string] -or $rm -is [ValueType]) {
+			[Console]::Error.WriteLine("rowMerges item must be an object: $where")
+			exit 1
+		}
+		$rows = ConvertTo-MergeRange $rm.rows 'rows' $where
+		$rSet = Resolve-MergeColumnSet $rm $where
+		$merge = @{ R = $rows.From - 1; C = -1; H = $rows.To - $rows.From }
+		if ($rSet) { $merge.ColumnSet = $rSet }
+		$merges += $merge
+		$excepts = @(ConvertTo-ExceptValues $rm.exceptCols 'exceptCols' $where)
+		foreach ($col in $excepts) {
+			$horizontalUnmerges += @{ R = $rows.From - 1; C = $col - 1; H = $rows.To - $rows.From; W = 0 }
+		}
+	}
+}
+
+if ($def.verticalUnmerges) {
+	$vuIdx = 0
+	foreach ($vu in @($def.verticalUnmerges)) {
+		$vuIdx++
+		$where = "verticalUnmerges item $vuIdx"
+		if ($vu -is [string] -or $vu -is [ValueType]) {
+			[Console]::Error.WriteLine("verticalUnmerges item must be an object: $where")
+			exit 1
+		}
+		$hasRows = $vu.PSObject.Properties['rows'] -and $null -ne $vu.rows -and "$($vu.rows)".Trim() -ne ''
+		if ($hasRows) { $rRange = ConvertTo-MergeRange $vu.rows 'rows' $where }
+		else { $rRange = ConvertTo-MergeRange $vu.row 'row' $where }
+		$cRange = ConvertTo-MergeRange $vu.cols 'cols' $where
+		$rec = @{ R = $rRange.From - 1; C = $cRange.From - 1; H = $rRange.To - $rRange.From; W = $cRange.To - $cRange.From }
+		$uSet = Resolve-MergeColumnSet $vu $where
+		if ($uSet) { $rec.ColumnSet = $uSet }
+		$verticalUnmerges += $rec
+	}
+}
+
+if ($def.horizontalUnmerges) {
+	$huIdx = 0
+	foreach ($hu in @($def.horizontalUnmerges)) {
+		$huIdx++
+		$where = "horizontalUnmerges item $huIdx"
+		if ($hu -is [string] -or $hu -is [ValueType]) {
+			[Console]::Error.WriteLine("horizontalUnmerges item must be an object: $where")
+			exit 1
+		}
+		$rRange = ConvertTo-MergeRange $hu.rows 'rows' $where
+		$hasCols = $hu.PSObject.Properties['cols'] -and $null -ne $hu.cols -and "$($hu.cols)".Trim() -ne ''
+		if ($hasCols) { $cRange = ConvertTo-MergeRange $hu.cols 'cols' $where }
+		else { $cRange = ConvertTo-MergeRange $hu.col 'col' $where }
+		$rec = @{ R = $rRange.From - 1; C = $cRange.From - 1; H = $rRange.To - $rRange.From; W = $cRange.To - $cRange.From }
+		$uSet = Resolve-MergeColumnSet $hu $where
+		if ($uSet) { $rec.ColumnSet = $uSet }
+		$horizontalUnmerges += $rec
 	}
 }
 
@@ -2651,13 +2833,80 @@ Emit-Groups 'hg' $colGroups
 Emit-PrintSettings $def.printSettings
 
 # 7f. Merges
+# Порядок записи канонический для платформы: обычные (по строкам) -> r=-1 -> c=-1.
+$ordinaryPairs = @()
+$ordIdx = 0
 foreach ($m in $merges) {
+	if ($m.R -ge 0 -and $m.C -ge 0) {
+		$ordinaryPairs += @{ M = $m; R = [int]$m.R; C = [int]$m.C; I = $ordIdx }
+		$ordIdx++
+	}
+}
+$sortedOrdinary = @($ordinaryPairs | Sort-Object -Property `
+	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.C } }, @{ Expression = { [int]$_.I } } | `
+	ForEach-Object { $_.M })
+# Ordinal-ключ для строковых сортировок (GUID раскладок): Sort-Object без него
+# сортирует по текущей культуре и расходится с py-портом.
+function Get-MergeOrdinalKey {
+	param([string]$S)
+	if ([string]::IsNullOrEmpty($S)) { return '' }
+	return (($S.ToCharArray() | ForEach-Object { '{0:X4}' -f [int]$_ }) -join '')
+}
+$orderedMerges = @()
+$orderedMerges += $sortedOrdinary
+# r=-1 сохраняем в порядке объявления: платформа их по оси не сортирует (в корпусе
+# порядок следует за раскладками строк), а c=-1 упорядочивает по строке.
+foreach ($m in $merges) { if ($m.R -eq -1) { $orderedMerges += $m } }
+$rowPairs = @()
+$rowOrdIdx = 0
+foreach ($m in $merges) {
+	if ($m.C -eq -1 -and $m.R -ne -1) {
+		$rowPairs += @{ M = $m; R = [int]$m.R; H = [int]$m.H; K = (Get-MergeOrdinalKey "$($m.ColumnSet)"); I = $rowOrdIdx }
+		$rowOrdIdx++
+	}
+}
+$sortedRow = @($rowPairs | Sort-Object -Property `
+	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.H } }, `
+	@{ Expression = { $_.K } }, @{ Expression = { [int]$_.I } } | ForEach-Object { $_.M })
+$orderedMerges += $sortedRow
+foreach ($m in $orderedMerges) {
 	X "`t<merge>"
 	X "`t`t<r>$($m.R)</r>"
 	X "`t`t<c>$($m.C)</c>"
 	if ($m.H) { X "`t`t<h>$($m.H)</h>" }
-	X "`t`t<w>$($m.W)</w>"
+	if ($m.W) { X "`t`t<w>$($m.W)</w>" }
+	if ($m.ColumnSet) { X "`t`t<columnsID>$($m.ColumnSet)</columnsID>" }
 	X "`t</merge>"
+}
+
+# 7f-bis. Anti-merges. Платформа хранит их отдельными группами после merge и
+# упорядочивает по (row, col); сортируем так же, чтобы раундтрип не давал шума.
+$sortedVertical = @($verticalUnmerges | Sort-Object -Property `
+	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.C } }, `
+	@{ Expression = { [int]$_.W } }, @{ Expression = { [int]$_.H } }, `
+	@{ Expression = { Get-MergeOrdinalKey "$($_.ColumnSet)" } })
+foreach ($u in $sortedVertical) {
+	X "`t<verticalUnmerge>"
+	X "`t`t<r>$($u.R)</r>"
+	X "`t`t<c>$($u.C)</c>"
+	if ($u.H) { X "`t`t<h>$($u.H)</h>" }
+	X "`t`t<w>$($u.W)</w>"
+	if ($u.ColumnSet) { X "`t`t<columnsID>$($u.ColumnSet)</columnsID>" }
+	X "`t</verticalUnmerge>"
+}
+
+$sortedHorizontal = @($horizontalUnmerges | Sort-Object -Property `
+	@{ Expression = { [int]$_.R } }, @{ Expression = { [int]$_.C } }, `
+	@{ Expression = { [int]$_.H } }, @{ Expression = { [int]$_.W } }, `
+	@{ Expression = { Get-MergeOrdinalKey "$($_.ColumnSet)" } })
+foreach ($u in $sortedHorizontal) {
+	X "`t<horizontalUnmerge>"
+	X "`t`t<r>$($u.R)</r>"
+	X "`t`t<c>$($u.C)</c>"
+	if ($u.H) { X "`t`t<h>$($u.H)</h>" }
+	if ($u.W) { X "`t`t<w>$($u.W)</w>" }
+	if ($u.ColumnSet) { X "`t`t<columnsID>$($u.ColumnSet)</columnsID>" }
+	X "`t</horizontalUnmerge>"
 }
 
 # 7g. Named items
@@ -2688,8 +2937,8 @@ foreach ($ni in $sortedNamedItems) {
 	}
 	# Тип области выводится из указанных осей, как в ТабличныйДокумент.Область():
 	# нет колонок → полоса строк, нет строк → полоса колонок, обе → прямоугольник.
-	$hasRows = $ni.BeginRow -ge 0
-	$hasCols = $ni.BeginCol -ge 0
+	$hasRows = if ($ni.ContainsKey('HasRows')) { [bool]$ni.HasRows } else { $ni.BeginRow -ge 0 }
+	$hasCols = if ($ni.ContainsKey('HasCols')) { [bool]$ni.HasCols } else { $ni.BeginCol -ge 0 }
 	$type = if ($hasRows -and $hasCols) { 'Rectangle' } elseif ($hasCols) { 'Columns' } else { 'Rows' }
 	X "`t<namedItem xsi:type=`"NamedItemCells`">"
 	X "`t`t<name>$(Esc-XmlText $ni.Name)</name>"

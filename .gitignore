@@ -38,6 +38,8 @@ __pycache__/
 # web-test: Node.js зависимости и runtime-артефакты
 .claude/skills/web-test/scripts/node_modules/
 .claude/skills/web-test/.browser-session.json
+# Сеансы и скриншоты ошибок /web-test (рядом с .v8-project.json)
+.web-test-state/
 
 # Маркер отработавшего prepare() в фикстуре _suite-root
 tests/web-test/_suite-root/prepare-ran.txt
