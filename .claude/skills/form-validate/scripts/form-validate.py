@@ -2155,16 +2155,21 @@ def main():
         for node, typ, label in enum_check_nodes(enum_scope_types):
             if stopped:
                 break
+            enum_values = []
             for c in node:
                 if not isinstance(c.tag, str) or etree.QName(c.tag).namespace != F_NS:
                     continue
                 if any(isinstance(x.tag, str) for x in c) or not (c.text or ''):
                     continue
-                prop = etree.QName(c.tag).localname
+                enum_values.append((etree.QName(c.tag).localname, c.text))
+            # Some enum properties are serialized as XML attributes rather than child tags
+            # (for example, Table.DisplayImportance). Validate both representations.
+            for attr_name, val in node.attrib.items():
+                enum_values.append((attr_name.rsplit('}', 1)[-1], val))
+            for prop, val in enum_values:
                 allowed = valid_enum_values.get(f'{typ}.{prop}') or valid_enum_values.get(prop)
                 if not allowed:
                     continue
-                val = c.text
                 enum_checked += 1
                 if val in enum_value_aliases and enum_value_aliases[val] in allowed and val in allowed:
                     report_warn(f"15. {label}: {prop} '{val}' is an old name — the platform converts it to '{enum_value_aliases[val]}'")

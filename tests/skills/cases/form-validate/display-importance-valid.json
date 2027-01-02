@@ -1,0 +1,6 @@
+{
+  "name": "Допустимое значение DisplayImportance в атрибуте принимается",
+  "setup": "fixture:display-importance-valid",
+  "params": { "formPath": "DataProcessors/Valid/Forms/Форма" },
+  "expect": { "stdoutContains": ["Enum values: 1 checked"] }
+}

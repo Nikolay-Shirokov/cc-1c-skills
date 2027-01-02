@@ -1957,29 +1957,38 @@ if (-not $stopped) {
 	foreach ($it in (Get-EnumCheckNodes $script:enumScopeTypes)) {
 		if ($stopped) { break }
 		$label = $it.Label
+		$enumValues = New-Object System.Collections.ArrayList
 		foreach ($c in $it.Node.ChildNodes) {
 			if ($c.NodeType -ne 'Element' -or $c.NamespaceURI -ne 'http://v8.1c.ru/8.3/xcf/logform') { continue }
 			if ($c.SelectSingleNode("*") -or -not $c.InnerText) { continue }
-			$prop = $c.LocalName
+			[void]$enumValues.Add(@{ Property = $c.LocalName; Value = $c.InnerText })
+		}
+		# Some enum properties are serialized as XML attributes rather than child tags
+		# (for example, Table.DisplayImportance). Validate both representations.
+		foreach ($a in $it.Node.Attributes) {
+			[void]$enumValues.Add(@{ Property = $a.LocalName; Value = $a.Value })
+		}
+		foreach ($enumValue in $enumValues) {
+			$prop = $enumValue.Property
+			$val = [string]$enumValue.Value
 			$allowed = $script:validEnumValues["$($it.Type).$prop"]
 			if (-not $allowed) { $allowed = $script:validEnumValues[$prop] }
 			if (-not $allowed) { continue }
-			$val = $c.InnerText
 			$enumChecked++
 			if ($script:enumValueAliases.ContainsKey($val) -and $allowed -ccontains $script:enumValueAliases[$val] -and $allowed -ccontains $val) {
-				Report-Warn "15. $label`: $prop '$val' is an old name — the platform converts it to '$($script:enumValueAliases[$val])'"
+				Report-Warn "15. $($label): $prop '$val' is an old name — the platform converts it to '$($script:enumValueAliases[$val])'"
 			} elseif ($allowed -cnotcontains $val) {
 				$hint = @($allowed | Where-Object { $_ -ieq $val })
 				if ($hint.Count -gt 0) {
-					Report-Error "15. $label`: $prop '$val' — wrong case, the platform will not load it; use '$($hint[0])'"
+					Report-Error "15. $($label): $prop '$val' — wrong case, the platform will not load it; use '$($hint[0])'"
 				} else {
 					# Значение из соседнего перечисления (у кнопки PictureAndText, у команды TextPicture) — подсказать замену
 					$syn = $script:enumInputSynonyms["$($it.Type).$prop"]
 					$use = @(if ($syn) { $syn.Keys | Where-Object { $_ -ieq $val } | ForEach-Object { $syn[$_] } })
 					if ($use.Count -gt 0) {
-						Report-Error "15. $label`: $prop '$val' is not valid for $($it.Type), the platform will not load it; use '$($use[0])'"
+						Report-Error "15. $($label): $prop '$val' is not valid for $($it.Type), the platform will not load it; use '$($use[0])'"
 					} else {
-						Report-Error "15. $label`: $prop has invalid value '$val' (allowed: $($allowed -join ', '))"
+						Report-Error "15. $($label): $prop has invalid value '$val' (allowed: $($allowed -join ', '))"
 					}
 				}
 				$check15Ok = $false
